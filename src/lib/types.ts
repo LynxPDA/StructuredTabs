@@ -45,6 +45,18 @@ export interface TreeNode {
   /** Firefox container (`cookieStoreId`), e.g. "firefox-container-1". */
   cookieStoreId?: string;
 
+  /**
+   * Free-form properties, kept on every node type.
+   *
+   * Dates are `YYYY-MM-DD` strings rather than timestamps: they are calendar
+   * days, and storing an instant would shift the day across time zones.
+   */
+  startDate?: string;
+  dueDate?: string;
+  labels?: string[];
+  /** A short note edited in the row card; long text belongs in a doc. */
+  inlineNote?: string;
+
   // type === 'doc'
   docId?: string;
   tasksTotal?: number;

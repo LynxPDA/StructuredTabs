@@ -44,6 +44,25 @@ function uniqueName(used: Set<string>, desired: string, extension = ''): string 
   return `${desired} (${Date.now()})`;
 }
 
+/**
+ * YAML front matter for properties Obsidian understands.
+ *
+ * Written only when the node actually carries properties: an empty block would
+ * show up as noise at the top of every exported note. Values are quoted so a
+ * label containing `#` or a colon does not break the YAML.
+ */
+export function frontMatter(node: TreeNode): string {
+  const lines: string[] = [];
+  if (node.startDate) lines.push(`start: ${node.startDate}`);
+  if (node.dueDate) lines.push(`due: ${node.dueDate}`);
+  if (node.status) lines.push(`status: ${node.status}`);
+  if (node.labels?.length) {
+    lines.push(`labels: [${node.labels.map((label) => JSON.stringify(label)).join(', ')}]`);
+  }
+  if (!lines.length) return '';
+  return ['---', ...lines, '---', '', ''].join('\n');
+}
+
 function urlShortcut(url: string): string {
   return `[InternetShortcut]\r\nURL=${url}\r\n`;
 }
@@ -89,7 +108,8 @@ export async function buildFolderZip(nodeId: string): Promise<ZipExport> {
   const addLeaf = (node: TreeNode, path: string): boolean => {
     if (node.type === 'doc') {
       const doc = node.docId ? docs.get(node.docId) : undefined;
-      files[`${path}.md`] = encoder.encode(doc?.content ?? '');
+      const front = frontMatter(node);
+      files[`${path}.md`] = encoder.encode(front + (doc?.content ?? ''));
       return true;
     }
     // `createNode` stores `about:blank` for a tab that had no URL yet; such a

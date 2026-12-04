@@ -1,0 +1,196 @@
+/**
+ * End-to-end check: the row properties card edits the live database.
+ *
+ *   npm run build:chrome && node scripts/e2e-props.mjs
+ */
+import path from 'node:path';
+import puppeteer from 'puppeteer';
+import { seed } from './seed.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const EXT = path.join(ROOT, '.output/chrome-mv3');
+
+async function extensionIdOf(browser) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const worker = browser.targets().find((t) => t.type() === 'service_worker');
+    const match = worker && /^chrome-extension:\/\/([a-z]+)\//.exec(worker.url());
+    if (match) return match[1];
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('extension service worker never appeared');
+}
+
+const browser = await puppeteer.launch({
+  headless: true,
+  protocolTimeout: 60000,
+  args: [
+    `--disable-extensions-except=${EXT}`,
+    `--load-extension=${EXT}`,
+    '--no-sandbox',
+    '--disable-dev-shm-usage',
+  ],
+});
+
+let failures = 0;
+const check = (label, ok, detail) => {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? `  ${detail}` : ''}`);
+  if (!ok) failures += 1;
+};
+
+try {
+  const id = await extensionIdOf(browser);
+  const panel = await browser.newPage();
+  await panel.setViewport({ width: 380, height: 760 });
+  const errors = [];
+  panel.on('pageerror', (error) => errors.push(String(error)));
+  await panel.goto(`chrome-extension://${id}/sidepanel.html`, { waitUntil: 'networkidle2' });
+  await panel.waitForSelector('.toolbar');
+  await seed(panel);
+  await panel.reload({ waitUntil: 'networkidle2' });
+  await panel.waitForSelector('.tree-row');
+  await new Promise((r) => setTimeout(r, 700));
+
+  /** Hovers a row so its action buttons render, then opens the card. */
+  const openCard = async (title) => {
+    const point = await panel.evaluate((label) => {
+      const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+        r.textContent.includes(label),
+      );
+      if (!row) return null;
+      const box = row.getBoundingClientRect();
+      return { x: box.x + 40, y: box.y + box.height / 2 };
+    }, title);
+    if (!point) return false;
+    await panel.mouse.move(point.x, point.y);
+    await new Promise((r) => setTimeout(r, 300));
+    return panel.evaluate((label) => {
+      const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+        r.textContent.includes(label),
+      );
+      const button = row?.querySelector('[title="Свойства"]');
+      button?.click();
+      return Boolean(button);
+    }, title);
+  };
+
+  const nodeOf = (title) =>
+    panel.evaluate(
+      (label) =>
+        new Promise((resolve) => {
+          const request = indexedDB.open('structuredtabs');
+          request.onsuccess = () => {
+            const all = request.result.transaction('nodes').objectStore('nodes').getAll();
+            all.onsuccess = () => {
+              const node = all.result.find((n) => n.title === label);
+              resolve(
+                node
+                  ? {
+                      status: node.status,
+                      startDate: node.startDate,
+                      dueDate: node.dueDate,
+                      labels: node.labels,
+                      inlineNote: node.inlineNote,
+                      type: node.type,
+                    }
+                  : null,
+              );
+            };
+          };
+        }),
+      title,
+    );
+
+  check('the properties card opens', await openCard('План спринта'));
+  await new Promise((r) => setTimeout(r, 400));
+  const drawer = await panel.evaluate(() => ({
+    open: Boolean(document.querySelector('.props-drawer')),
+    segments: document.querySelectorAll('.props-segment').length,
+    dates: document.querySelectorAll('.props-input--date').length,
+    colors: document.querySelectorAll('.props-color').length,
+  }));
+  check('the card shows status segments', drawer.segments === 4, `segments=${drawer.segments}`);
+  check('the card shows two date fields', drawer.dates === 2);
+  check('the card shows the palette', drawer.colors === 8, `colors=${drawer.colors}`);
+  // A card wider than the panel would be unusable in the sidebar.
+  const fits = await panel.evaluate(() => {
+    const card = document.querySelector('.props-drawer')?.getBoundingClientRect();
+    return Boolean(card) && card.right <= window.innerWidth && card.width > 200;
+  });
+  check('the card fits inside the panel', fits);
+
+  // Status.
+  await panel.evaluate(() => {
+    [...document.querySelectorAll('.props-segment')]
+      .find((b) => b.textContent === 'In Progress')
+      ?.click();
+  });
+  await new Promise((r) => setTimeout(r, 400));
+  check('a status segment is saved', (await nodeOf('План спринта'))?.status === 'in_progress');
+
+  // Dates: React tracks its own value, so the native setter is used.
+  await panel.evaluate(() => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    const inputs = document.querySelectorAll('.props-input--date');
+    setter.call(inputs[0], '2026-01-05');
+    inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
+    setter.call(inputs[1], '2026-01-19');
+    inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await new Promise((r) => setTimeout(r, 500));
+  const dated = await nodeOf('План спринта');
+  check('the start date is saved', dated?.startDate === '2026-01-05', dated?.startDate);
+  check('the due date is saved', dated?.dueDate === '2026-01-19', dated?.dueDate);
+
+  // Label via Enter.
+  await panel.evaluate(() => {
+    const input = document.querySelector('.props-input--label');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(input, 'release');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  await new Promise((r) => setTimeout(r, 500));
+  check('a label is saved', (await nodeOf('План спринта'))?.labels?.includes('release'));
+
+  // The note is debounced; wait past it.
+  await panel.evaluate(() => {
+    const area = document.querySelector('.props-textarea');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(area, 'Свериться с командой');
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await new Promise((r) => setTimeout(r, 900));
+  check(
+    'the short note is saved',
+    (await nodeOf('План спринта'))?.inlineNote === 'Свериться с командой',
+  );
+
+  const pills = await panel.evaluate(() => {
+    const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+      r.textContent.includes('План спринта'),
+    );
+    return [...(row?.querySelectorAll('.row-pill') ?? [])].map((p) => p.textContent);
+  });
+  check('the row shows a due pill', pills.some((p) => p.includes('01-19')), pills.join(' | '));
+  check('the row shows a label pill', pills.some((p) => p.includes('release')), pills.join(' | '));
+
+  // Searching by a label must find the row.
+  await panel.evaluate(() => {
+    const input = document.querySelector('.tree-search input, .toolbar input');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(input, 'release');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await new Promise((r) => setTimeout(r, 600));
+  const found = await panel.evaluate(() =>
+    [...document.querySelectorAll('.tree-row')].map((r) => r.textContent),
+  );
+  check('a label is searchable', found.some((t) => t.includes('План спринта')), `${found.length} rows`);
+
+  check('no page errors in panel', errors.length === 0, errors.join('; '));
+} finally {
+  await browser.close();
+}
+
+console.log(failures === 0 ? 'ALL CHECKS PASSED' : `${failures} CHECK(S) FAILED`);
+process.exit(failures === 0 ? 0 : 1);

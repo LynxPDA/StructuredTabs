@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { Icon } from './Icon';
+import { NodePropsDrawer, todayIso } from './NodePropsDrawer';
 import { StatusDot, TaskBadge } from './Badges';
 import { useDropState, dropPositionFor, asDragSource, type DragSource } from '@/lib/dnd';
 import {
@@ -46,6 +47,12 @@ export interface TreeRowProps {
   /** Resolved accent: own hue or the one inherited from an ancestor. */
   accent?: NodeAccent;
   onPickColor: (node: TreeNode, color: AccentKey | undefined) => void;
+  expanded: boolean;
+  onToggleExpand: (node: TreeNode) => void;
+  /** Labels already used in the workspace, for autocompletion. */
+  knownLabels: string[];
+  onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
+  onPromoteNote: (node: TreeNode) => void;
 }
 
 function Favicon({ node, isActive }: { node: TreeNode; isActive: boolean }) {
@@ -91,6 +98,11 @@ export function TreeRow(props: TreeRowProps) {
     lockDrifted,
     accent,
     onPickColor,
+    expanded,
+    onToggleExpand,
+    knownLabels,
+    onPatchNode,
+    onPromoteNote,
   } = props;
 
   const rowRef = useRef<HTMLDivElement>(null);
@@ -163,6 +175,7 @@ export function TreeRow(props: TreeRowProps) {
   const sleeping = node.type === 'tab' && node.tabState !== 'active';
   const [paletteOpen, setPaletteOpen] = useState(false);
   const accentPaint = accentStyle(accent);
+  const note = node.inlineNote ?? '';
 
   const classes = [
     'tree-row',
@@ -186,7 +199,8 @@ export function TreeRow(props: TreeRowProps) {
   };
 
   return (
-    <div
+    <div className="tree-row-wrap">
+      <div
       ref={rowRef}
       className={classes}
       style={{
@@ -438,6 +452,38 @@ export function TreeRow(props: TreeRowProps) {
             </button>
           </>
         )}
+        {note.trim() && (
+          <span className="row-pill" title={note.trim()}>
+            {node.type === 'doc' ? '' : '\u{1F4AC}'} заметка
+          </span>
+        )}
+        {node.dueDate && (
+          <span
+            className={`row-pill row-pill--due${
+              node.dueDate < todayIso() && node.status !== 'done' ? ' is-overdue' : ''
+            }`}
+            title={`Срок: ${node.dueDate}`}
+          >
+            {node.dueDate.slice(5)}
+          </span>
+        )}
+        {node.labels?.length ? (
+          <span className="row-pill" title={node.labels.join(', ')}>
+            {node.labels[0]}
+            {node.labels.length > 1 ? ` +${node.labels.length - 1}` : ''}
+          </span>
+        ) : null}
+        <button
+          type="button"
+          className={`row-action${expanded ? ' is-active' : ''}`}
+          title={expanded ? 'Свернуть свойства' : 'Свойства'}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleExpand(node);
+          }}
+        >
+          <Icon name="sliders" size={12} />
+        </button>
         {hovered && (
           <StatusDot value={node.status} onChange={(status) => onToggleStatus(node, status)} />
         )}
@@ -445,6 +491,19 @@ export function TreeRow(props: TreeRowProps) {
           <span className={`status-pill status-pill--${node.status}`} title={node.status} />
         )}
       </span>
+      </div>
+
+      {expanded && (
+        <NodePropsDrawer
+          node={node}
+          accent={accent?.own}
+          knownLabels={knownLabels}
+          onPatch={(patch) => onPatchNode(node, patch)}
+          onPickColor={(color) => onPickColor(node, color)}
+          onPromoteNote={() => onPromoteNote(node)}
+          onClose={() => onToggleExpand(node)}
+        />
+      )}
     </div>
   );
 }

@@ -93,6 +93,34 @@ function assertParentLinks(nodes: unknown[]): void {
   }
 }
 
+/**
+ * Checks the free-form node properties.
+ *
+ * These fields are optional, so an unknown shape is a corrupt file rather than
+ * an old backup: a `labels` string would break every later `.join()` and a
+ * non-string date would silently compare wrong against today.
+ */
+function assertNodeProps(nodes: unknown[]): void {
+  for (const node of nodes) {
+    if (!isRecord(node)) continue;
+    for (const key of ['startDate', 'dueDate']) {
+      const value = node[key];
+      if (value !== undefined && typeof value !== 'string') {
+        fail(`Повреждённая копия: поле «${key}» должно быть строкой.`);
+      }
+    }
+    if (node.inlineNote !== undefined && typeof node.inlineNote !== 'string') {
+      fail('Повреждённая копия: заметка узла должна быть строкой.');
+    }
+    if (node.labels !== undefined) {
+      const labels = node.labels;
+      if (!Array.isArray(labels) || labels.some((label) => typeof label !== 'string')) {
+        fail('Повреждённая копия: лейблы должны быть списком строк.');
+      }
+    }
+  }
+}
+
 function assertDocs(docs: unknown[]): void {
   for (const doc of docs) {
     if (!isRecord(doc) || typeof doc.id !== 'string' || typeof doc.content !== 'string') {
@@ -116,6 +144,7 @@ export function parseBackup(raw: unknown): BackupFile {
   }
   assertWorkspacesAndNodes(workspaces, nodes);
   assertParentLinks(nodes);
+  assertNodeProps(nodes);
   assertDocs(docs);
 
   return {

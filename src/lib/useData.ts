@@ -122,7 +122,17 @@ export function matchingNodeIds(
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const result = new Set<string>();
   for (const node of nodes) {
-    const haystack = `${node.title} ${node.customTitle ?? ''} ${node.url ?? ''}`.toLowerCase();
+    // Labels and the short note are as searchable as the title: they are how
+    // the user names things the title does not say.
+    const haystack = [
+      node.title,
+      node.customTitle ?? '',
+      node.url ?? '',
+      node.inlineNote ?? '',
+      (node.labels ?? []).join(' '),
+    ]
+      .join(' ')
+      .toLowerCase();
     const bodyMatches = node.docId ? docMatches?.has(node.docId) === true : false;
     if (!haystack.includes(q) && !bodyMatches) continue;
     let current: TreeNode | undefined = node;

@@ -13,6 +13,7 @@ import {
   isFirefox,
   moveNodeAndSyncOrder,
   openNodeTab,
+  promoteInlineNoteToDoc,
   renameDoc,
   renameWorkspace,
   returnNodeToInbox,
@@ -126,9 +127,11 @@ export function App() {
   /* ------------------------------- helpers ------------------------------ */
 
   /** Notes open as a full page on the right, not in a sheet inside the panel. */
-  const openDocPage = useCallback(async (docId: string): Promise<void> => {
+  const openDocPage = useCallback(async (docId: string, nodeId?: string): Promise<void> => {
     const url = editorUrl(docId);
-    const node = nodes.find((n) => n.docId === docId);
+    // Callers that just promoted a note pass the id: the live query may not
+    // have re-rendered yet, and a stale `nodes` would open an unbound tab.
+    const node = nodes.find((n) => n.id === nodeId || n.docId === docId);
     if (!node) {
       await browser.tabs.create({ url });
       return;
@@ -255,6 +258,27 @@ export function App() {
     }
     return drift;
   }, [bindings, nodes]);
+
+  /** Which row has its properties card open; only one at a time. */
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const knownLabels = useMemo(
+    () => [...new Set(nodes.flatMap((node) => node.labels ?? []))].sort((a, b) => a.localeCompare(b)),
+    [nodes],
+  );
+
+  const handleToggleExpand = useCallback((node: TreeNode) => {
+    setExpandedId((current) => (current === node.id ? null : node.id));
+  }, []);
+
+  const handlePatchNode = useCallback(async (node: TreeNode, patch: Partial<TreeNode>) => {
+    await updateNode(node.id, patch);
+  }, []);
+
+  const handlePromoteNote = useCallback(async (node: TreeNode) => {
+    const docId = await promoteInlineNoteToDoc(node.id);
+    if (docId) await openDocPage(docId, node.id);
+  }, []);
 
   const handlePickColor = useCallback(async (node: TreeNode, color: AccentKey | undefined) => {
     await setNodeColor(node.id, color);
@@ -612,6 +636,11 @@ export function App() {
           onWakeSubtree={(node) => void handleWakeSubtree(node)}
           driftedLockIds={driftedLockIds}
           onPickColor={(node, color) => void handlePickColor(node, color)}
+          expandedId={expandedId}
+          onToggleExpand={handleToggleExpand}
+          knownLabels={knownLabels}
+          onPatchNode={(node, patch) => void handlePatchNode(node, patch)}
+          onPromoteNote={(node) => void handlePromoteNote(node)}
         />
 
         {settings.showInbox && (

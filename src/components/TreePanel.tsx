@@ -50,6 +50,11 @@ export interface TreePanelProps {
   /** Node ids whose live tab sits on a different address than the pinned one. */
   driftedLockIds: ReadonlySet<string>;
   onPickColor: (node: TreeNode, color: AccentKey | undefined) => void;
+  expandedId: string | null;
+  onToggleExpand: (node: TreeNode) => void;
+  knownLabels: string[];
+  onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
+  onPromoteNote: (node: TreeNode) => void;
   onMoveNode: (input: {
     nodeId: string;
     parentId: string | null;
@@ -131,6 +136,11 @@ export function TreePanel(props: TreePanelProps) {
     onWakeSubtree,
     driftedLockIds,
     onPickColor,
+    expandedId,
+    onToggleExpand,
+    knownLabels,
+    onPatchNode,
+    onPromoteNote,
     onMoveNode,
     onAdoptTab,
   } = props;
@@ -300,6 +310,11 @@ export function TreePanel(props: TreePanelProps) {
         lockDrifted={driftedLockIds.has(node.id)}
         accent={accents.get(node.id)}
         onPickColor={onPickColor}
+        expanded={expandedId === node.id}
+        onToggleExpand={onToggleExpand}
+        knownLabels={knownLabels}
+        onPatchNode={onPatchNode}
+        onPromoteNote={onPromoteNote}
       />,
     );
 

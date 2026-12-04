@@ -259,6 +259,42 @@ export async function renameDoc(docId: string, title: string): Promise<void> {
   }
 }
 
+/**
+ * Turns a node's short inline note into a full markdown doc.
+ *
+ * The note is consumed rather than copied: keeping both would leave two places
+ * to edit the same text. The node keeps its position and, when it already is a
+ * doc, only gains the content.
+ */
+export async function promoteInlineNoteToDoc(nodeId: string): Promise<string | null> {
+  const node = await db.nodes.get(nodeId);
+  const content = node?.inlineNote?.trim();
+  if (!node || !content) return null;
+
+  const docId = node.docId ?? crypto.randomUUID();
+  const existing = node.docId ? await db.docs.get(node.docId) : undefined;
+  await db.docs.put({
+    id: docId,
+    workspaceId: node.workspaceId,
+    title: node.title,
+    content: existing?.content ? `${existing.content}\n\n${content}` : content,
+    updatedAt: Date.now(),
+  });
+  const { total, done } = countTasksLocal(content);
+  await db.nodes.update(nodeId, {
+    type: 'doc',
+    docId,
+    url: undefined,
+    favIconUrl: undefined,
+    inlineNote: undefined,
+    tasksTotal: Math.max(node.tasksTotal ?? 0, total),
+    tasksDone: node.tasksDone ?? done,
+    updatedAt: Date.now(),
+  });
+  broadcastChange();
+  return docId;
+}
+
 /** ---------- Tab bindings ---------- */
 
 export async function bindTab(tabId: number, nodeId: string, tab?: BrowserTab): Promise<void> {

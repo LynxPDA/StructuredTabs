@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { unzipSync } from 'fflate';
 import { db } from '@/lib/db';
 import { createNode, updateDocContent } from '@/lib/actions';
-import { buildFolderZip, safeName } from '@/lib/export-zip';
+import { buildFolderZip, frontMatter, safeName } from '@/lib/export-zip';
 
 const decoder = new TextDecoder();
 
@@ -128,5 +128,66 @@ describe('buildFolderZip', () => {
     await createNode({ workspaceId, parentId: root.id, type: 'tab', title: 'Без ссылки' });
     const { data } = await buildFolderZip(root.id);
     expect(Object.keys(unzipSync(data)).some((name) => name.endsWith('.url'))).toBe(false);
+  });
+});
+
+describe('front matter', () => {
+  const base = {
+    id: 'n',
+    workspaceId: 'w',
+    parentId: null,
+    type: 'doc' as const,
+    order: 'a1',
+    title: 'T',
+    collapsed: false,
+    createdAt: 0,
+    updatedAt: 0,
+  };
+
+  it('is omitted for a plain note', () => {
+    expect(frontMatter(base)).toBe('');
+  });
+
+  it('lists properties Obsidian understands', () => {
+    const block = frontMatter({
+      ...base,
+      startDate: '2026-01-05',
+      dueDate: '2026-01-19',
+      status: 'in_progress',
+      labels: ['release', 'срочно'],
+    });
+    expect(block).toContain('start: 2026-01-05');
+    expect(block).toContain('due: 2026-01-19');
+    expect(block).toContain('status: in_progress');
+    // Quoted, so a label with a colon or a hash cannot break the YAML.
+    expect(block).toContain('labels: ["release", "срочно"]');
+    expect(block.startsWith('---\n')).toBe(true);
+    expect(block.endsWith('---\n\n')).toBe(true);
+  });
+
+  it('is prepended to an exported note', async () => {
+    await makeWorkspace();
+    const folder = await createNode({
+      workspaceId: 'w',
+      parentId: null,
+      type: 'folder',
+      title: 'F',
+    });
+    const doc = await createNode({
+      workspaceId: 'w',
+      parentId: folder.id,
+      type: 'doc',
+      title: 'Задача',
+    });
+    await updateDocContent(doc.docId!, '# Тело');
+    await db.nodes.update(doc.id, { dueDate: '2026-02-01', labels: ['x'] });
+
+    const zip = await buildFolderZip(folder.id);
+    const files = unzipSync(zip.data);
+    const name = Object.keys(files).find((key) => key.endsWith('Задача.md'))!;
+    const text = decoder.decode(files[name]);
+    expect(text.startsWith('---\n')).toBe(true);
+    expect(text).toContain('due: 2026-02-01');
+    expect(text).toContain('# Тело');
   });
 });
