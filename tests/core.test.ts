@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { generateKeyBetween } from 'fractional-indexing';
 import { countTasks, compareOrder } from '@/lib/db';
 import { toggleNthTask, taskLineNumbers } from '@/components/MarkdownView';
+import { subtreeTotals } from '@/components/TreePanel';
+import type { TreeNode } from '@/lib/types';
 
 describe('fractional ordering', () => {
   it('keeps appending after the last sibling monotonic', () => {
@@ -84,5 +86,56 @@ describe('taskLineNumbers', () => {
 
   it('ignores non-task lines that merely contain brackets', () => {
     expect(taskLineNumbers('[ ] not a task\nplain text')).toEqual([]);
+  });
+});
+
+describe('subtreeTotals', () => {
+  const node = (over: Partial<TreeNode> & { id: string }): TreeNode => ({
+    workspaceId: 'w',
+    parentId: null,
+    type: 'folder',
+    order: 'a0',
+    title: over.id,
+    collapsed: false,
+    createdAt: 0,
+    updatedAt: 0,
+    ...over,
+  });
+
+  it('rolls tab counts up to the root folder', () => {
+    const nodes = [
+      node({ id: 'root' }),
+      node({ id: 'sub', parentId: 'root' }),
+      node({ id: 'tab1', parentId: 'root', type: 'tab' }),
+      node({ id: 'tab2', parentId: 'sub', type: 'tab' }),
+    ];
+    const totals = subtreeTotals(nodes);
+    expect(totals.get('root')?.tabs).toBe(2);
+    expect(totals.get('sub')?.tabs).toBe(1);
+    expect(totals.get('tab1')?.tabs).toBe(1);
+  });
+
+  it('sums checklist progress of nested notes', () => {
+    const nodes = [
+      node({ id: 'root' }),
+      node({ id: 'sub', parentId: 'root' }),
+      node({ id: 'note1', parentId: 'root', type: 'doc', tasksDone: 2, tasksTotal: 3 }),
+      node({ id: 'note2', parentId: 'sub', type: 'doc', tasksDone: 1, tasksTotal: 4 }),
+    ];
+    const totals = subtreeTotals(nodes);
+    expect(totals.get('root')?.tasksDone).toBe(3);
+    expect(totals.get('root')?.tasksTotal).toBe(7);
+    expect(totals.get('sub')?.tasksTotal).toBe(4);
+  });
+
+  it('reports zero for an empty folder and ignores notes outside the subtree', () => {
+    const nodes = [
+      node({ id: 'empty' }),
+      node({ id: 'other' }),
+      node({ id: 'note', parentId: 'other', type: 'doc', tasksDone: 5, tasksTotal: 5 }),
+    ];
+    const totals = subtreeTotals(nodes);
+    expect(totals.get('empty')).toEqual({ tabs: 0, tasksDone: 0, tasksTotal: 0 });
+    expect(totals.get('other')?.tasksTotal).toBe(5);
   });
 });

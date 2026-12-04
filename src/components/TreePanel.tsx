@@ -35,23 +35,47 @@ export interface TreePanelProps {
   onAdoptTab: (tabId: number, parentId: string | null) => void;
 }
 
-/** Counts tab nodes inside a subtree. */
-function tabCountsByNode(nodes: TreeNode[]): Map<string, number> {
+export interface SubtreeTotals {
+  /** Tab nodes at any depth, used for the folder counter. */
+  tabs: number;
+  /** Checklist items across every note in the subtree. */
+  tasksDone: number;
+  tasksTotal: number;
+}
+
+/**
+ * Rolls counters up the tree in one pass.
+ *
+ * Notes keep their own task counters denormalised on the node, so a folder only
+ * has to add up what its descendants already computed; no note body is parsed
+ * here. A folder's own counter is therefore the sum of everything below it,
+ * which is what a Jira-style epic shows.
+ */
+export function subtreeTotals(nodes: TreeNode[]): Map<string, SubtreeTotals> {
   const byParent = new Map<string | null, TreeNode[]>();
   for (const node of nodes) {
     const bucket = byParent.get(node.parentId) ?? [];
     bucket.push(node);
     byParent.set(node.parentId, bucket);
   }
-  const counts = new Map<string, number>();
-  const walk = (node: TreeNode): number => {
-    let total = node.type === 'tab' ? 1 : 0;
-    for (const child of byParent.get(node.id) ?? []) total += walk(child);
-    counts.set(node.id, total);
-    return total;
+  const totals = new Map<string, SubtreeTotals>();
+  const walk = (node: TreeNode): SubtreeTotals => {
+    const sum: SubtreeTotals = {
+      tabs: node.type === 'tab' ? 1 : 0,
+      tasksDone: node.tasksDone ?? 0,
+      tasksTotal: node.tasksTotal ?? 0,
+    };
+    for (const child of byParent.get(node.id) ?? []) {
+      const below = walk(child);
+      sum.tabs += below.tabs;
+      sum.tasksDone += below.tasksDone;
+      sum.tasksTotal += below.tasksTotal;
+    }
+    totals.set(node.id, sum);
+    return sum;
   };
   for (const root of byParent.get(null) ?? []) walk(root);
-  return counts;
+  return totals;
 }
 
 export function TreePanel(props: TreePanelProps) {
@@ -79,7 +103,7 @@ export function TreePanel(props: TreePanelProps) {
 
   const tree = useMemo(() => buildTree(nodes), [nodes]);
   const visible = useMemo(() => matchingNodeIds(nodes, query), [nodes, query]);
-  const counts = useMemo(() => tabCountsByNode(nodes), [nodes]);
+  const totals = useMemo(() => subtreeTotals(nodes), [nodes]);
 
   /* ------------------------- drop handling ------------------------- */
   useEffect(() => {
@@ -176,7 +200,7 @@ export function TreePanel(props: TreePanelProps) {
         node={node}
         depth={depth}
         hasChildren={children.length > 0}
-        tabCount={node.type === 'folder' ? (counts.get(node.id) ?? 0) : undefined}
+        totals={totals.get(node.id)}
         isSelected={selectedNodeId === node.id}
         isActiveTab={activeTabNodeId === node.id}
         isCollapsed={isCollapsed && visible === null}

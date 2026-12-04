@@ -10,7 +10,8 @@ export interface TreeRowProps {
   depth: number;
   hasChildren: boolean;
   /** Number of tab nodes inside this folder's subtree (active + sleeping). */
-  tabCount?: number;
+  /** Tab count and aggregated checklist progress for this subtree. */
+  totals?: { tabs: number; tasksDone: number; tasksTotal: number };
   isSelected: boolean;
   isActiveTab: boolean;
   isCollapsed: boolean;
@@ -48,7 +49,7 @@ export function TreeRow(props: TreeRowProps) {
     node,
     depth,
     hasChildren,
-    tabCount,
+    totals,
     isSelected,
     isActiveTab,
     isCollapsed,
@@ -196,8 +197,13 @@ export function TreeRow(props: TreeRowProps) {
 
       {node.type === 'doc' && <TaskBadge done={node.tasksDone} total={node.tasksTotal} />}
 
-      {node.type === 'folder' && tabCount ? (
-        <span className="row-count">{tabCount}</span>
+      {node.type === 'folder' && totals ? (
+        <>
+          {totals.tasksTotal > 0 && (
+            <TaskBadge done={totals.tasksDone} total={totals.tasksTotal} />
+          )}
+          {totals.tabs > 0 && <span className="row-count">{totals.tabs}</span>}
+        </>
       ) : null}
 
       <span className="row-actions">
