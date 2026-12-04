@@ -90,10 +90,11 @@ npm run check            # types + tests + both builds
 ```bash
 npm run build:chrome
 npm run screens            # → docs/screens/*.png
-npm run e2e                # real Chrome: tabs, Inbox and note pages
+npm run e2e                # real Chrome: tabs, Inbox, notes, selection
 npm run e2e:tabs           # new-tab placement modes
 npm run e2e:inbox          # node back to the Inbox
 npm run e2e:notes          # note page, checkbox writes to IndexedDB
+npm run e2e:select         # multi-select, batch bar, filter chips
 ```
 
 `screens` loads the built extension into headless Chrome, seeds a demo tree
@@ -103,7 +104,8 @@ document is opened as a normal tab at sidebar size — same React tree, same Dex
 data, same CSS. The `e2e:*` scripts are real-browser counterparts of the unit
 tests: `e2e:tabs` opens a link from a bound tab and asserts where the new node
 lands, `e2e:inbox` returns a node to the Inbox and checks the tab comes back,
-`e2e:notes` opens a note page and toggles a checkbox against IndexedDB.
+`e2e:notes` opens a note page and toggles a checkbox against IndexedDB,
+`e2e:select` exercises multi-select, the batch bar and the filter chips.
 
 Screenshots live in `docs/screens/`:
 
