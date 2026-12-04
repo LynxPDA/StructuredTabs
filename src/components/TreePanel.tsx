@@ -41,6 +41,7 @@ export interface TreePanelProps {
   onDelete: (node: TreeNode) => void;
   onSendToInbox: (node: TreeNode) => void;
   onCreateChild: (node: TreeNode) => void;
+  onExportFolder: (node: TreeNode) => void;
   onMoveNode: (input: {
     nodeId: string;
     parentId: string | null;
@@ -115,6 +116,7 @@ export function TreePanel(props: TreePanelProps) {
     onDelete,
     onSendToInbox,
     onCreateChild,
+    onExportFolder,
     onMoveNode,
     onAdoptTab,
   } = props;
@@ -275,6 +277,7 @@ export function TreePanel(props: TreePanelProps) {
         onDelete={onDelete}
         onSendToInbox={onSendToInbox}
         onCreateChild={onCreateChild}
+        onExportFolder={onExportFolder}
       />,
     );
 

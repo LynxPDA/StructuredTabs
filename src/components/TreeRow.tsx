@@ -28,6 +28,7 @@ export interface TreeRowProps {
   onDelete: (node: TreeNode) => void;
   onSendToInbox: (node: TreeNode) => void;
   onCreateChild: (node: TreeNode) => void;
+  onExportFolder: (node: TreeNode) => void;
 }
 
 function Favicon({ node, isActive }: { node: TreeNode; isActive: boolean }) {
@@ -66,6 +67,7 @@ export function TreeRow(props: TreeRowProps) {
     onDelete,
     onSendToInbox,
     onCreateChild,
+    onExportFolder,
   } = props;
 
   const rowRef = useRef<HTMLDivElement>(null);
@@ -279,6 +281,19 @@ export function TreeRow(props: TreeRowProps) {
             >
               <Icon name="inbox" size={12} />
             </button>
+            {node.type !== 'tab' && (
+              <button
+                type="button"
+                className="row-action"
+                title="Экспортировать в ZIP (Obsidian)"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onExportFolder(node);
+                }}
+              >
+                <Icon name="external" size={12} />
+              </button>
+            )}
             <button
               type="button"
               className="row-action row-action--danger"

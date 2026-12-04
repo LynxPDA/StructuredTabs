@@ -1,3 +1,4 @@
+import { INTERNAL_URL } from './urls';
 import { useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { db } from '@/lib/db';
@@ -19,7 +20,6 @@ export interface LiveTab {
  * useful in the Inbox: the sidebar document would list the sidebar, and a blank
  * tab is not something a user files into a workspace.
  */
-const INTERNAL_URL = /^(?:chrome|moz|safari-web)-extension:\/\/|^(?:about|chrome|devtools|edge):/i;
 
 function toLiveTab(tab: BrowserTab & { id?: number }): LiveTab | null {
   if (tab.id == null) return null;

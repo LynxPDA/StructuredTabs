@@ -20,6 +20,7 @@ import {
   updateNode,
 } from '@/lib/actions';
 import { db, getSettings, saveSettings } from '@/lib/db';
+import { buildFolderZip, safeName } from '@/lib/export-zip';
 import {
   type BackupFile,
   backupFileName,
@@ -383,6 +384,22 @@ export function App() {
     );
   }, [nodes.length, workspaces.length]);
 
+  /** Downloads one branch as a ZIP laid out for an Obsidian vault. */
+  const handleExportFolder = useCallback(async (node: TreeNode) => {
+    try {
+      const { data } = await buildFolderZip(node.id);
+      const blob = new Blob([data as BlobPart], { type: 'application/zip' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${safeName(node.customTitle || node.title)}.zip`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Не удалось собрать архив.');
+    }
+  }, []);
+
   const handleCollapseAll = useCallback(async () => {
     for (const node of nodes) {
       if (node.type === 'folder' && !node.collapsed) {
@@ -444,6 +461,7 @@ export function App() {
           onCreateChild={(node) => void handleCreateChild(node)}
           onMoveNode={handleMoveNode}
           onAdoptTab={(tabId, parentId) => void handleAdoptTab(tabId, parentId)}
+          onExportFolder={(node) => void handleExportFolder(node)}
         />
 
         {settings.showInbox && (
