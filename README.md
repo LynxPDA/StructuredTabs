@@ -15,12 +15,12 @@ next to the page you are working on.
   it: the node stays in place as a sleeping entry (URL, title and favicon kept).
   Closing the last browser window works the same way. Explicit delete is a
   separate action.
-- **Markdown notes.** Any folder can hold `.md` files. A note opens in the bottom
-  sheet of the sidebar — resize it, edit it, tick `- [ ]` checkboxes — while the
-  site on the right stays visible. The same note can be opened as a full tab with
-  Edit / Split / Preview.
+- **Markdown notes.** Any folder can hold `.md` files. A note opens as its own
+  page on the right, next to the site you are reading: Edit / Split / Preview,
+  clickable `- [ ]` checkboxes, autosave, live sync with the tree. Clicking the
+  same note again focuses its page instead of opening a second copy.
 - **Workspaces.** Independent trees ("Work", "Pet project", …) with their own
-  folders, notes and peek-note state.
+  folders and notes.
 - **Inbox.** Every open browser tab that is not part of a workspace is listed at
   the bottom; drag it into the tree to file it. Pages that belong to the browser
   or to this extension itself (`about:`, `chrome://`, extension pages) are never
@@ -50,8 +50,6 @@ next to the page you are working on.
 │ │   ○ Spec       (asleep) │ │                                  │
 │ ├─────────────────────────┤ │                                  │
 │ │ 📥 Не распределены (3)  │ │                                  │
-│ ├─────────────────────────┤ │                                  │
-│ │ 📄 Plan.md  [Ред|Просм] │ │  ← peek sheet, resizable         │
 │ └─────────────────────────┘ │                                  │
 └─────────────────────────────┴──────────────────────────────────┘
 ```
@@ -95,12 +93,12 @@ where the new node lands.
 
 Screenshots live in `docs/screens/`:
 
-| File           | Shows                                             |
-| -------------- | ------------------------------------------------- |
-| `01-empty.png` | first run, empty workspace                        |
-| `02-tree.png`  | folders, sleeping tabs, `2/4` task badges         |
-| `03-peek.png`  | note open in the peek sheet, preview mode         |
-| `04-menu.png`  | workspace menu with the new tab-placement options |
+| File            | Shows                                             |
+| --------------- | ------------------------------------------------- |
+| `01-empty.png`  | first run, empty workspace                        |
+| `02-tree.png`   | folders, sleeping tabs, `2/4` task badges         |
+| `03-editor.png` | note opened as a page on the right, split mode    |
+| `04-menu.png`   | workspace menu with the new tab-placement options |
 
 ## Architecture
 
@@ -118,7 +116,7 @@ src/
     browser-api.ts       typed access to Firefox/Chromium-only APIs
     useData.ts           live Dexie queries
     useLiveTabs.ts       live tab list for Inbox
-  components/            TreePanel, TreeRow, InboxPanel, PeekPanel, EditorPage…
+  components/            TreePanel, TreeRow, InboxPanel, EditorPage…
 tests/                   vitest suites over the real (fake) IndexedDB layer
 ```
 

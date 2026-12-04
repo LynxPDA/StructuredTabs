@@ -40,7 +40,6 @@ export async function createWorkspace(name: string, icon = ''): Promise<Workspac
     name,
     icon,
     order: newOrder(last, null),
-    activePeekDocId: null,
     createdAt: now,
     updatedAt: now,
   };

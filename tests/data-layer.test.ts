@@ -22,7 +22,6 @@ async function makeWorkspace(): Promise<string> {
     name: 'Test',
     icon: '🧪',
     order: newOrder(null, null),
-    activePeekDocId: null,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   });

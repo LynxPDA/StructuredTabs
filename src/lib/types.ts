@@ -17,7 +17,6 @@ export interface Workspace {
   icon: string;
   color?: string;
   order: string;
-  activePeekDocId: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -76,8 +75,6 @@ export interface MetaRecord {
 
 export interface Settings {
   activeWorkspaceId: string | null;
-  peekHeight: number;
-  peekCollapsed: boolean;
   showInbox: boolean;
   autoBindOnRestore: boolean;
   inboxOpen: boolean;
@@ -96,8 +93,6 @@ export type NewTabPlacement = 'child' | 'sibling' | 'inbox';
 
 export const DEFAULT_SETTINGS: Settings = {
   activeWorkspaceId: null,
-  peekHeight: 260,
-  peekCollapsed: false,
   showInbox: true,
   autoBindOnRestore: true,
   inboxOpen: true,

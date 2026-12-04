@@ -181,7 +181,8 @@ try {
   await new Promise((r) => setTimeout(r, 800));
   await shot('02-tree');
 
-  // Open a note in the peek panel.
+  // Clicking a note opens it as a page on the right, in its own tab.
+  const pagesBefore = (await browser.pages()).length;
   const docRow = await page.$$eval('.tree-row', (rows) => {
     const target = rows.find((r) => r.textContent?.includes('План спринта'));
     if (!target) return false;
@@ -189,8 +190,29 @@ try {
     return true;
   });
   console.log('clicked doc row:', docRow);
-  await new Promise((r) => setTimeout(r, 900));
-  await shot('03-peek');
+
+  let editorPage = null;
+  for (let i = 0; i < 60; i += 1) {
+    const pages = await browser.pages();
+    if (pages.length > pagesBefore) {
+      editorPage = pages.find((p) => p.url().includes('/editor.html'));
+      if (editorPage) break;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+
+  if (editorPage) {
+    await editorPage.setViewport({ width: 1100, height: 760, deviceScaleFactor: 2 });
+    await editorPage.waitForSelector('.editor-page', { timeout: 20000 });
+    await new Promise((r) => setTimeout(r, 900));
+    await editorPage.screenshot({ path: path.join(OUT, '03-editor.png') });
+    console.log('saved docs/screens/03-editor.png');
+    await editorPage.bringToFront();
+  } else {
+    console.log('note page did not open');
+  }
+
+  await page.bringToFront();
 
   // Settings menu lives behind the workspace name button.
   const menu = await page.$('.workspace-select');
@@ -205,10 +227,22 @@ try {
 
   const metrics = await page.evaluate(() => ({
     rows: document.querySelectorAll('.tree-row').length,
-    peek: Boolean(document.querySelector('.peek')),
     bodyHeight: document.body.scrollHeight,
     overflowX: document.documentElement.scrollWidth > window.innerWidth,
   }));
+
+  // A second click must focus the existing note page, not open another one.
+  const pagesAfterFirst = (await browser.pages()).length;
+  await page.$$eval('.tree-row', (rows) => {
+    const target = rows.find((r) => r.textContent?.includes('План спринта'));
+    target?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+  await new Promise((r) => setTimeout(r, 800));
+  const pagesAfterSecond = (await browser.pages()).length;
+  console.log('note page reused:', pagesAfterFirst === pagesAfterSecond, {
+    before: pagesAfterFirst,
+    after: pagesAfterSecond,
+  });
   console.log('metrics:', metrics);
 
   console.log('errors:', errors.length ? errors : 'none');

@@ -3,9 +3,9 @@ import { browser } from 'wxt/browser';
 import { Toolbar } from './Toolbar';
 import { TreePanel } from './TreePanel';
 import { InboxPanel } from './InboxPanel';
-import { PeekPanel } from './PeekPanel';
 import {
   adoptInboxTab,
+  bindTab,
   createNode,
   createWorkspace,
   deleteNode,
@@ -54,15 +54,6 @@ export function App() {
     return bindings.find((b) => b.tabId === activeTabId)?.nodeId ?? null;
   }, [bindings, activeTabId]);
 
-  const peekDocId = useMemo(() => {
-    const docNode = nodes.find((n) => n.docId && n.docId === activeWorkspace?.activePeekDocId);
-    if (activeWorkspace?.activePeekDocId && !docNode) {
-      // The peek doc may point at a doc node that was removed; fall back to none.
-      return null;
-    }
-    return activeWorkspace?.activePeekDocId ?? null;
-  }, [nodes, activeWorkspace?.activePeekDocId]);
-
   /* ------------------------------ settings ------------------------------ */
 
   const patchSettings = useCallback(async (patch: Partial<Settings>) => {
@@ -91,26 +82,40 @@ export function App() {
 
   /* ------------------------------- helpers ------------------------------ */
 
-  const setPeekDoc = useCallback(
-    async (docId: string | null) => {
-      if (!workspaceId) return;
-      await db.workspaces.update(workspaceId, {
-        activePeekDocId: docId,
-        updatedAt: Date.now(),
-      });
-      if (docId) await saveSettings({ peekCollapsed: false });
-    },
-    [workspaceId],
-  );
-
-  const openFullEditor = useCallback((docId: string) => {
-    void browser.tabs.create({ url: editorUrl(docId) });
-  }, []);
+  /** Notes open as a full page on the right, not in a sheet inside the panel. */
+  const openDocPage = useCallback(async (docId: string): Promise<void> => {
+    const url = editorUrl(docId);
+    const node = nodes.find((n) => n.docId === docId);
+    if (!node) {
+      await browser.tabs.create({ url });
+      return;
+    }
+    const existing = bindings.find((b) => b.nodeId === node.id);
+    if (existing) {
+      try {
+        const tab = await browser.tabs.update(existing.tabId, { active: true });
+        if (tab?.windowId != null) await browser.windows.update(tab.windowId, { focused: true });
+        return;
+      } catch {
+        // The bound tab is gone; fall through and open a fresh one.
+        await db.bindings.delete(existing.tabId);
+      }
+    }
+    const current = await browser.tabs.query({ active: true, currentWindow: true });
+    const tab = await browser.tabs.create({
+      url,
+      active: true,
+      windowId: current[0]?.windowId,
+    });
+    // Binding the editor tab to the node keeps the tree's active-tab highlight
+    // working and lets a second click focus the page instead of opening it twice.
+    if (tab?.id != null) await bindTab(tab.id, node.id, tab as never);
+  }, [bindings, nodes]);
 
   const handleOpenNode = useCallback(
     (node: TreeNode) => {
       if (node.type === 'doc' && node.docId) {
-        void setPeekDoc(node.docId);
+        void openDocPage(node.docId);
         return;
       }
       if (node.type === 'tab') {
@@ -119,7 +124,7 @@ export function App() {
       }
       void updateNode(node.id, { collapsed: !node.collapsed });
     },
-    [setPeekDoc],
+    [openDocPage],
   );
 
   const handleDelete = useCallback(async (node: TreeNode) => {
@@ -243,9 +248,9 @@ export function App() {
       type: 'doc',
       title: 'Заметка.md',
     });
-    if (created.docId) await setPeekDoc(created.docId);
+    if (created.docId) await openDocPage(created.docId);
     setSelectedNodeId(created.id);
-  }, [workspaceId, setPeekDoc]);
+  }, [workspaceId, openDocPage]);
 
   const handleCollapseAll = useCallback(async () => {
     for (const node of nodes) {
@@ -306,15 +311,6 @@ export function App() {
             open={settings.inboxOpen}
             onToggleOpen={() => void patchSettings({ inboxOpen: !settings.inboxOpen })}
             onSendToInbox={(nodeId) => void handleSendToInbox(nodeId)}
-          />
-        )}
-
-        {peekDocId && (
-          <PeekPanel
-            docId={peekDocId}
-            settings={settings}
-            onOpenFull={openFullEditor}
-            onClose={() => void setPeekDoc(null)}
           />
         )}
       </main>

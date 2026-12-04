@@ -163,7 +163,6 @@ export async function ensureInitialData(): Promise<void> {
       name: 'Работа',
       icon: '',
       order: newOrder(null, null),
-      activePeekDocId: null,
       createdAt: now,
       updatedAt: now,
     };
