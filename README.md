@@ -35,9 +35,16 @@ next to the page you are working on.
   with the tree. Can be turned off from the same menu.
 - **Search.** The toolbar filter matches tab titles, custom titles, URLs, folder
   names and the text inside notes, keeping matched branches visible.
-- **Backup.** The workspace menu saves every workspace, node and note into one
-  JSON file and restores it back. A restore replaces the current data, so it
-  validates the file first and asks for confirmation.
+- **Backup and exchange.** The workspace menu saves every workspace, node and
+  note into one JSON file and restores it back; a single folder can be exported
+  as an Obsidian-ready ZIP, and a folder of `.md` files can be imported as a new
+  workspace. A restore replaces the current data, so it validates the file first
+  and asks for confirmation.
+- **Firefox containers.** A tab remembers the container it was opened in and
+  returns there after a sleep; a workspace can set a default container for tabs
+  that never had one. The section is hidden on Chromium, which has no containers.
+- **Multi-select.** Ctrl/Cmd-click toggles a row, Shift-click takes a run, and a
+  batch bar sleeps, files or deletes the whole selection.
 
 ## Layout
 

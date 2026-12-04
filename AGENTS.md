@@ -41,7 +41,8 @@ src/
                    sidepanel/ (дерево), editor/ (полноэкранный редактор .md)
   lib/             types.ts, db.ts (Dexie, схема, порядок), actions.ts (мутации),
                    tab-sync.ts (события браузера), browser-api.ts (типизация API),
-                   backup.ts (JSON-копия и восстановление), sync-channel.ts
+                   backup.ts (JSON-копия и восстановление), export-zip.ts,
+                   import-folder.ts, markdown-insert.ts, urls.ts, sync-channel.ts
                    (оповещение контекстов), useData.ts, useLiveTabs.ts, dnd.ts
   components/      дерево, тулбар, Inbox, шторка заметки, редактор
   styles/main.css  единственный файл стилей, переменные темы в :root
@@ -131,3 +132,7 @@ scripts/           генерация иконок, скриншоты, e2e-пр
 - Панель не узнаёт об изменениях сама: после мутаций, влияющих на список вкладок, нужен `broadcastChange()`. Без него Inbox обновляется только по событиям браузера.
 - Чекбоксы в Markdown не имеют `position` от `react-markdown`: индекс берётся по порядку `.task-checkbox` в DOM. `readOnly`-чекбокс не шлёт `change`, нужен `onClick`.
 - Восстановление копии заменяет всю базу: сначала `parseBackup` проверяет файл целиком, и только потом пишется первая строка. Восстановленные узлы-вкладки получают `tabState: 'saved'`.
+- `@wxt-dev/browser` читает `globalThis.chrome` **один раз при импорте** и кэширует. Подменить глобальный `chrome` в тесте после первого импорта нельзя даже через `vi.resetModules` — мокать сам модуль `wxt/browser` через `vi.doMock`.
+- Панель и страница заметки — разные документы. Данные Pragmatic DnD между ними не переходят, нужен нативный payload (`NODE_DRAG_TYPE` + `dataTransfer.setData`).
+- Подсветку drop-зоны в e2e проверять **после** перерисовки React, а не синхронно в том же `evaluate`: класс появится только на следующем рендере.
+- Puppeteer не умеет отдавать файлы в `input[webkitdirectory]` (принятый chooser не доходит до `change`). Проверять импорт, перехватив создаваемый input и подложив `DataTransfer` с `webkitRelativePath`.
