@@ -18,6 +18,7 @@ import {
   returnNodeToInbox,
   returnToLockedUrl,
   setLockUrl,
+  setNodeColor,
   sleepNode,
   sleepSubtree,
   subtreeIds,
@@ -46,6 +47,7 @@ import {
   useWorkspaces,
 } from '@/lib/useData';
 import { useLiveTabs } from '@/lib/useLiveTabs';
+import type { AccentKey } from '@/lib/colors';
 import type { NodeStatus, Settings, TreeNode, Workspace } from '@/lib/types';
 
 function editorUrl(docId: string): string {
@@ -253,6 +255,10 @@ export function App() {
     }
     return drift;
   }, [bindings, nodes]);
+
+  const handlePickColor = useCallback(async (node: TreeNode, color: AccentKey | undefined) => {
+    await setNodeColor(node.id, color);
+  }, []);
 
   const handleToggleLock = useCallback(
     async (node: TreeNode) => {
@@ -605,6 +611,7 @@ export function App() {
           onReturnToLockedUrl={(node) => void handleReturnToLockedUrl(node)}
           onWakeSubtree={(node) => void handleWakeSubtree(node)}
           driftedLockIds={driftedLockIds}
+          onPickColor={(node, color) => void handlePickColor(node, color)}
         />
 
         {settings.showInbox && (

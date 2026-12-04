@@ -16,6 +16,7 @@ import {
   type QuickFilter,
   useNoteMatches,
 } from '@/lib/useData';
+import { resolveAccents, type AccentKey } from '@/lib/colors';
 import type { TreeNode } from '@/lib/types';
 
 export interface TreePanelProps {
@@ -48,6 +49,7 @@ export interface TreePanelProps {
   onWakeSubtree: (node: TreeNode) => void;
   /** Node ids whose live tab sits on a different address than the pinned one. */
   driftedLockIds: ReadonlySet<string>;
+  onPickColor: (node: TreeNode, color: AccentKey | undefined) => void;
   onMoveNode: (input: {
     nodeId: string;
     parentId: string | null;
@@ -128,6 +130,7 @@ export function TreePanel(props: TreePanelProps) {
     onReturnToLockedUrl,
     onWakeSubtree,
     driftedLockIds,
+    onPickColor,
     onMoveNode,
     onAdoptTab,
   } = props;
@@ -144,6 +147,8 @@ export function TreePanel(props: TreePanelProps) {
     [nodes, query, docMatches],
   );
   const totals = useMemo(() => subtreeTotals(nodes), [nodes]);
+  // Rows paint their own hue or the nearest one set on an ancestor.
+  const accents = useMemo(() => resolveAccents(nodes), [nodes]);
 
   /**
    * Chips narrow the tree the same way the text query does: matching rows stay,
@@ -293,6 +298,8 @@ export function TreePanel(props: TreePanelProps) {
         onReturnToLockedUrl={onReturnToLockedUrl}
         onWakeSubtree={onWakeSubtree}
         lockDrifted={driftedLockIds.has(node.id)}
+        accent={accents.get(node.id)}
+        onPickColor={onPickColor}
       />,
     );
 

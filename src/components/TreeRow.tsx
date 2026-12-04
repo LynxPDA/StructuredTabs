@@ -7,6 +7,14 @@ import {
   NODE_DRAG_TYPE,
   type DragPayload,
 } from '@/lib/markdown-insert';
+import {
+  ACCENT_COLORS,
+  ACCENT_KEYS,
+  ACCENT_LABELS,
+  accentStyle,
+  type AccentKey,
+  type NodeAccent,
+} from '@/lib/colors';
 import type { TreeNode } from '@/lib/types';
 
 export interface TreeRowProps {
@@ -35,6 +43,9 @@ export interface TreeRowProps {
   onWakeSubtree: (node: TreeNode) => void;
   /** True when the live tab sits on a different address than the pinned one. */
   lockDrifted: boolean;
+  /** Resolved accent: own hue or the one inherited from an ancestor. */
+  accent?: NodeAccent;
+  onPickColor: (node: TreeNode, color: AccentKey | undefined) => void;
 }
 
 function Favicon({ node, isActive }: { node: TreeNode; isActive: boolean }) {
@@ -78,6 +89,8 @@ export function TreeRow(props: TreeRowProps) {
     onReturnToLockedUrl,
     onWakeSubtree,
     lockDrifted,
+    accent,
+    onPickColor,
   } = props;
 
   const rowRef = useRef<HTMLDivElement>(null);
@@ -148,8 +161,13 @@ export function TreeRow(props: TreeRowProps) {
   }, [node.id, canContain]);
 
   const sleeping = node.type === 'tab' && node.tabState !== 'active';
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const accentPaint = accentStyle(accent);
+
   const classes = [
     'tree-row',
+    accentPaint.color ? 'has-accent' : '',
+    accent?.inherited ? 'has-inherited-accent' : '',
     isSelected ? 'is-selected' : '',
     isActiveTab ? 'is-active-tab' : '',
     dragging ? 'is-dragging' : '',
@@ -171,7 +189,15 @@ export function TreeRow(props: TreeRowProps) {
     <div
       ref={rowRef}
       className={classes}
-      style={{ paddingLeft: 4 + depth * 14 }}
+      style={{
+        paddingLeft: 4 + depth * 14,
+        ...(accentPaint.color
+          ? {
+              ['--row-accent' as string]: accentPaint.color,
+              ['--row-accent-opacity' as string]: String(accentPaint.opacity),
+            }
+          : {}),
+      }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onClick={(event) => {
@@ -281,6 +307,36 @@ export function TreeRow(props: TreeRowProps) {
         </>
       ) : null}
 
+      {paletteOpen && (
+        <div className="row-palette" onClick={(event) => event.stopPropagation()}>
+          {ACCENT_KEYS.map((key) => (
+            <button
+              key={key}
+              type="button"
+              className={`row-palette__swatch${accent?.own === key ? ' is-on' : ''}`}
+              style={{ background: ACCENT_COLORS[key] }}
+              title={ACCENT_LABELS[key]}
+              aria-label={ACCENT_LABELS[key]}
+              onClick={() => {
+                onPickColor(node, key);
+                setPaletteOpen(false);
+              }}
+            />
+          ))}
+          <button
+            type="button"
+            className="row-palette__clear"
+            title="Сбросить (наследовать от папки)"
+            onClick={() => {
+              onPickColor(node, undefined);
+              setPaletteOpen(false);
+            }}
+          >
+            <Icon name="close" size={10} />
+          </button>
+        </div>
+      )}
+
       <span className="row-actions">
         {(hovered || isSelected) && (
           <>
@@ -344,6 +400,17 @@ export function TreeRow(props: TreeRowProps) {
               }}
             >
               <Icon name="inbox" size={12} />
+            </button>
+            <button
+              type="button"
+              className="row-action"
+              title="Цвет акцента"
+              onClick={(event) => {
+                event.stopPropagation();
+                setPaletteOpen((open) => !open);
+              }}
+            >
+              <Icon name="palette" size={12} />
             </button>
             {node.type !== 'tab' && (
               <button

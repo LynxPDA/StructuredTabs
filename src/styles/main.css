@@ -1049,3 +1049,67 @@ button {
 .row-drift:hover {
   background: rgba(209, 36, 47, 0.2);
 }
+
+/* Accent stripe. Drawn as a pseudo-element so it can hug the row edge without
+   shifting text when a colour is added or removed. */
+.tree-row.has-accent {
+  position: relative;
+}
+
+.tree-row.has-accent::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  /* Inset enough to read as one marker per row rather than a single bar. */
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: var(--row-accent);
+  opacity: var(--row-accent-opacity, 1);
+}
+
+.tree-row.has-inherited-accent::before {
+  width: 2px;
+}
+
+.row-palette {
+  position: absolute;
+  right: 8px;
+  top: calc(100% + 2px);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+}
+
+.row-palette__swatch {
+  width: 14px;
+  height: 14px;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  outline-offset: 1px;
+}
+
+.row-palette__swatch.is-on {
+  outline: 2px solid var(--fg);
+}
+
+.row-palette__clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--fg-dim);
+  cursor: pointer;
+}

@@ -633,3 +633,13 @@ export async function adoptInboxTab(tabId: number, workspaceId: string, parentId
 export async function setNodeStatus(nodeId: string, status: NodeStatus | undefined): Promise<void> {
   await updateNode(nodeId, { status });
 }
+
+/**
+ * Sets or clears the accent hue of a node.
+ *
+ * Clearing stores no field at all rather than a sentinel string, so the
+ * inheritance walk in `lib/colors.ts` stays a plain "is there a value" check.
+ */
+export async function setNodeColor(nodeId: string, color: string | undefined): Promise<void> {
+  await updateNode(nodeId, { color });
+}
