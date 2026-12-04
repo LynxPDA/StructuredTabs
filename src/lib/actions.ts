@@ -464,14 +464,18 @@ export async function sleepNode(nodeId: string): Promise<void> {
   await markTabSaved(nodeId);
 }
 
-/** Sleeps all open tabs in a node's subtree (folders included). */
-export async function sleepSubtree(nodeId: string, nodes?: TreeNode[]): Promise<void> {
-  const all = nodes ?? (await db.nodes.where('workspaceId').equals((await db.nodes.get(nodeId))!.workspaceId).toArray());
+/**
+ * Ids of a subtree in depth-first order, the node itself included.
+ *
+ * Takes the workspace rows when the caller already loaded them, because every
+ * bulk action on a folder needs both the subtree and the surrounding rows.
+ */
+export function subtreeIds(nodeId: string, nodes: TreeNode[]): string[] {
   const children = new Map<string | null, TreeNode[]>();
-  for (const n of all) {
-    const arr = children.get(n.parentId) ?? [];
-    arr.push(n);
-    children.set(n.parentId, arr);
+  for (const node of nodes) {
+    const bucket = children.get(node.parentId) ?? [];
+    bucket.push(node);
+    children.set(node.parentId, bucket);
   }
   const ids: string[] = [];
   const walk = (id: string) => {
@@ -479,33 +483,89 @@ export async function sleepSubtree(nodeId: string, nodes?: TreeNode[]): Promise<
     for (const child of children.get(id) ?? []) walk(child.id);
   };
   walk(nodeId);
-  for (const id of ids) {
-    await sleepNode(id);
-  }
+  return ids;
 }
 
-/** Opens every tab node in a subtree. */
-export async function wakeSubtree(nodeId: string): Promise<void> {
+/** Sleeps all open tabs in a node's subtree (folders included). */
+export async function sleepSubtree(nodeId: string, nodes?: TreeNode[]): Promise<void> {
   const root = await db.nodes.get(nodeId);
   if (!root) return;
+  const all =
+    nodes ?? (await db.nodes.where('workspaceId').equals(root.workspaceId).toArray());
+  for (const id of subtreeIds(nodeId, all)) await sleepNode(id);
+  broadcastChange();
+}
+
+/**
+ * Opens every sleeping tab in a subtree and reports how many were opened.
+ *
+ * Tabs are opened in the background (`active: false`) so waking a folder does
+ * not yank the user away from the page they are reading; the caller decides
+ * whether to focus the first one.
+ */
+export async function wakeSubtree(nodeId: string): Promise<number> {
+  const root = await db.nodes.get(nodeId);
+  if (!root) return 0;
   const all = await db.nodes.where('workspaceId').equals(root.workspaceId).toArray();
-  const children = new Map<string | null, TreeNode[]>();
-  for (const n of all) {
-    const arr = children.get(n.parentId) ?? [];
-    arr.push(n);
-    children.set(n.parentId, arr);
+  const byId = new Map(all.map((node) => [node.id, node]));
+  const sleeping = subtreeIds(nodeId, all)
+    .map((id) => byId.get(id))
+    .filter((node): node is TreeNode => node?.type === 'tab' && node.tabState === 'saved');
+
+  let opened = 0;
+  for (const node of sleeping) {
+    if ((await openNodeTab(node.id, { active: false })) != null) opened += 1;
   }
-  const ids: string[] = [];
-  const walk = (id: string) => {
-    ids.push(id);
-    for (const child of children.get(id) ?? []) walk(child.id);
-  };
-  walk(nodeId);
-  for (const id of ids) {
-    const node = all.find((n) => n.id === id);
-    if (node?.type === 'tab' && node.tabState === 'saved') {
-      await openNodeTab(id, { active: false });
-    }
+  if (opened > 0) broadcastChange();
+  return opened;
+}
+
+/**
+ * Pins a tab node to its current address, or releases it.
+ *
+ * Pinning captures the address the tab is on right now, so "make this a
+ * bookmark" works while the page is open. Releasing keeps the address the node
+ * already has; the next navigation is free to overwrite it again.
+ */
+export async function setLockUrl(nodeId: string, locked: boolean): Promise<void> {
+  const node = await db.nodes.get(nodeId);
+  if (!node || node.type !== 'tab') return;
+  if (!locked) {
+    await db.nodes.update(nodeId, { lockUrl: false, updatedAt: Date.now() });
+    broadcastChange();
+    return;
+  }
+  // Prefer the live tab's address: the node may be pointing somewhere else.
+  const binding = await db.bindings.where('nodeId').equals(nodeId).first();
+  const live = binding ? await browser.tabs.get(binding.tabId).catch(() => null) : null;
+  await db.nodes.update(nodeId, {
+    lockUrl: true,
+    url: live?.url ?? node.url,
+    ...(live?.title && !node.customTitle ? { title: live.title } : {}),
+    updatedAt: Date.now(),
+  });
+  broadcastChange();
+}
+
+/**
+ * Sends a pinned tab back to its stored address.
+ *
+ * A pinned node keeps the original URL when the live tab wanders off, so the
+ * user needs a one-click way home. Navigating the existing tab instead of
+ * opening a new one keeps the binding intact.
+ */
+export async function returnToLockedUrl(nodeId: string): Promise<boolean> {
+  const node = await db.nodes.get(nodeId);
+  if (!node?.url || !node.lockUrl) return false;
+  const binding = await db.bindings.where('nodeId').equals(nodeId).first();
+  // A sleeping or closed pinned tab has no live tab to navigate.
+  if (!binding) return (await openNodeTab(nodeId)) != null;
+  try {
+    await browser.tabs.update(binding.tabId, { url: node.url, active: true });
+    return true;
+  } catch {
+    // The tab is gone; opening it fresh is the honest fallback.
+    return (await openNodeTab(nodeId)) != null;
   }
 }
 

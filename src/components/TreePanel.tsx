@@ -42,6 +42,11 @@ export interface TreePanelProps {
   onSendToInbox: (node: TreeNode) => void;
   onCreateChild: (node: TreeNode) => void;
   onExportFolder: (node: TreeNode) => void;
+  onToggleLock: (node: TreeNode) => void;
+  onReturnToLockedUrl: (node: TreeNode) => void;
+  onWakeSubtree: (node: TreeNode) => void;
+  /** Node ids whose live tab sits on a different address than the pinned one. */
+  driftedLockIds: ReadonlySet<string>;
   onMoveNode: (input: {
     nodeId: string;
     parentId: string | null;
@@ -117,6 +122,10 @@ export function TreePanel(props: TreePanelProps) {
     onSendToInbox,
     onCreateChild,
     onExportFolder,
+    onToggleLock,
+    onReturnToLockedUrl,
+    onWakeSubtree,
+    driftedLockIds,
     onMoveNode,
     onAdoptTab,
   } = props;
@@ -278,6 +287,10 @@ export function TreePanel(props: TreePanelProps) {
         onSendToInbox={onSendToInbox}
         onCreateChild={onCreateChild}
         onExportFolder={onExportFolder}
+        onToggleLock={onToggleLock}
+        onReturnToLockedUrl={onReturnToLockedUrl}
+        onWakeSubtree={onWakeSubtree}
+        lockDrifted={driftedLockIds.has(node.id)}
       />,
     );
 

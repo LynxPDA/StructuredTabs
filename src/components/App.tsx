@@ -16,9 +16,13 @@ import {
   renameDoc,
   renameWorkspace,
   returnNodeToInbox,
+  returnToLockedUrl,
+  setLockUrl,
   sleepNode,
   sleepSubtree,
+  subtreeIds,
   updateNode,
+  wakeSubtree,
 } from '@/lib/actions';
 import { db, getSettings, saveSettings } from '@/lib/db';
 import { buildFolderZip, safeName } from '@/lib/export-zip';
@@ -231,6 +235,58 @@ export function App() {
       selectOnly(node.id);
     },
     [workspaceId],
+  );
+
+  /**
+   * Nodes whose live tab has navigated away from the pinned address.
+   *
+   * Only live tabs can drift: a sleeping pinned node has no browser tab, and its
+   * stored URL is the pinned one by definition. `lastKnownUrl` on the binding is
+   * the address the browser reports, while `node.url` keeps the pinned value.
+   */
+  const driftedLockIds = useMemo(() => {
+    const drift = new Set<string>();
+    for (const binding of bindings) {
+      const node = nodes.find((n) => n.id === binding.nodeId);
+      if (!node?.lockUrl || !node.url || node.tabState === 'saved') continue;
+      if (binding.lastKnownUrl && binding.lastKnownUrl !== node.url) drift.add(node.id);
+    }
+    return drift;
+  }, [bindings, nodes]);
+
+  const handleToggleLock = useCallback(
+    async (node: TreeNode) => {
+      await setLockUrl(node.id, !node.lockUrl);
+    },
+    [],
+  );
+
+  const handleReturnToLockedUrl = useCallback(async (node: TreeNode) => {
+    const ok = await returnToLockedUrl(node.id);
+    if (!ok) window.alert('Не удалось вернуться на закреплённый адрес.');
+  }, []);
+
+  /**
+   * Opens every sleeping tab in a folder. A large branch asks first: opening
+   * forty tabs by accident is hard to undo, while the confirm is one click.
+   */
+  const handleWakeSubtree = useCallback(
+    async (node: TreeNode) => {
+      const all = nodes;
+      const sleeping = subtreeIds(node.id, all).filter((id) => {
+        const candidate = all.find((n) => n.id === id);
+        return candidate?.type === 'tab' && candidate.tabState === 'saved';
+      });
+      if (sleeping.length === 0) return;
+      if (
+        sleeping.length > 15 &&
+        !window.confirm(`Открыть ${sleeping.length} вкладок из папки «${node.title}»?`)
+      ) {
+        return;
+      }
+      await wakeSubtree(node.id);
+    },
+    [nodes],
   );
 
   /** Takes a node out of the tree and returns its tab to the Inbox. */
@@ -530,6 +586,10 @@ export function App() {
           onMoveNode={handleMoveNode}
           onAdoptTab={(tabId, parentId) => void handleAdoptTab(tabId, parentId)}
           onExportFolder={(node) => void handleExportFolder(node)}
+          onToggleLock={(node) => void handleToggleLock(node)}
+          onReturnToLockedUrl={(node) => void handleReturnToLockedUrl(node)}
+          onWakeSubtree={(node) => void handleWakeSubtree(node)}
+          driftedLockIds={driftedLockIds}
         />
 
         {settings.showInbox && (

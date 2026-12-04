@@ -242,7 +242,9 @@ export function createTabSync(): Promise<void> {
       patch.url = node.lockUrl ? node.url : info.url;
       patch.favIconUrl = tab.favIconUrl;
     }
-    if (info.title != null && info.title !== node.title && !node.customTitle) {
+    // A pinned node keeps the title it was pinned with: otherwise following a
+    // link inside the tab renames the bookmark to the destination page.
+    if (info.title != null && info.title !== node.title && !node.customTitle && !node.lockUrl) {
       patch.title = info.title;
     }
     if (tab.discarded) patch.tabState = 'discarded';

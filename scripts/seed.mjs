@@ -57,6 +57,7 @@ export async function seed(page) {
       url: over.url,
       favIconUrl: undefined,
       tabState: over.tabState,
+      lockUrl: over.lockUrl,
       docId: over.docId,
       tasksTotal: over.tasksTotal,
       tasksDone: over.tasksDone,
@@ -68,7 +69,7 @@ export async function seed(page) {
     const nodes = [
       node({ id: 'n-proj', type: 'folder', order: 'a0', title: 'Проект Atlas', status: 'in_progress' }),
       node({ id: 'n-spec', type: 'tab', parentId: 'n-proj', order: 'a0', title: 'Atlas — тех. задание', url: 'https://example.com/atlas/spec', tabState: 'active' }),
-      node({ id: 'n-repo', type: 'tab', parentId: 'n-proj', order: 'a1', title: 'atlas/core — GitHub', url: 'https://github.com/example/atlas', tabState: 'active' }),
+      node({ id: 'n-repo', type: 'tab', parentId: 'n-proj', order: 'a1', title: 'atlas/core — GitHub', url: 'https://github.com/example/atlas', tabState: 'active', lockUrl: true }),
       node({ id: 'n-plan', type: 'doc', parentId: 'n-proj', order: 'a2', title: 'План спринта', docId: 'd-plan', tasksTotal: 4, tasksDone: 2 }),
       node({ id: 'n-research', type: 'folder', parentId: 'n-proj', order: 'a3', title: 'Исследования', collapsed: false }),
       node({ id: 'n-mdn', type: 'tab', parentId: 'n-research', order: 'a0', title: 'MDN — tabs API', url: 'https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/API/tabs', tabState: 'saved' }),

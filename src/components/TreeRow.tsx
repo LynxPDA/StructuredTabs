@@ -29,6 +29,12 @@ export interface TreeRowProps {
   onSendToInbox: (node: TreeNode) => void;
   onCreateChild: (node: TreeNode) => void;
   onExportFolder: (node: TreeNode) => void;
+  onToggleLock: (node: TreeNode) => void;
+  onReturnToLockedUrl: (node: TreeNode) => void;
+  /** Wakes every sleeping tab in the subtree; folders only. */
+  onWakeSubtree: (node: TreeNode) => void;
+  /** True when the live tab sits on a different address than the pinned one. */
+  lockDrifted: boolean;
 }
 
 function Favicon({ node, isActive }: { node: TreeNode; isActive: boolean }) {
@@ -68,6 +74,10 @@ export function TreeRow(props: TreeRowProps) {
     onSendToInbox,
     onCreateChild,
     onExportFolder,
+    onToggleLock,
+    onReturnToLockedUrl,
+    onWakeSubtree,
+    lockDrifted,
   } = props;
 
   const rowRef = useRef<HTMLDivElement>(null);
@@ -232,6 +242,34 @@ export function TreeRow(props: TreeRowProps) {
         </span>
       )}
 
+      {node.type === 'tab' && node.lockUrl && (
+        <button
+          type="button"
+          className={`row-lock${lockDrifted ? ' is-drifted' : ''}`}
+          title={lockDrifted ? 'Вкладка ушла с закреплённого адреса' : 'Адрес закреплён'}
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleLock(node);
+          }}
+        >
+          <Icon name="lock" size={10} />
+        </button>
+      )}
+
+      {node.type === 'tab' && lockDrifted && (
+        <button
+          type="button"
+          className="row-drift"
+          title={`Вернуться на ${node.url}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onReturnToLockedUrl(node);
+          }}
+        >
+          вернуть
+        </button>
+      )}
+
       {node.type === 'doc' && <TaskBadge done={node.tasksDone} total={node.tasksTotal} />}
 
       {node.type === 'folder' && totals ? (
@@ -268,6 +306,32 @@ export function TreeRow(props: TreeRowProps) {
                 }}
               >
                 <Icon name={sleeping ? 'sun' : 'moon'} size={12} />
+              </button>
+            )}
+            {node.type === 'tab' && (
+              <button
+                type="button"
+                className={`row-action${node.lockUrl ? ' is-active' : ''}`}
+                title={node.lockUrl ? 'Открепить адрес' : 'Закрепить адрес (режим закладки)'}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onToggleLock(node);
+                }}
+              >
+                <Icon name={node.lockUrl ? 'lock' : 'unlock'} size={12} />
+              </button>
+            )}
+            {node.type === 'folder' && (
+              <button
+                type="button"
+                className="row-action"
+                title="Открыть все спящие вкладки папки"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onWakeSubtree(node);
+                }}
+              >
+                <Icon name="wake" size={12} />
               </button>
             )}
             <button

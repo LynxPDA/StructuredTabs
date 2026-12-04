@@ -1004,3 +1004,48 @@ button {
   flex: 0 0 auto;
   margin-left: 2px;
 }
+
+/* A pinned node keeps a bookmark: the lock stays visible so the row does not
+   look like an ordinary tab that merely refuses to update. */
+.row-lock {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 2px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fg-faint);
+  cursor: pointer;
+}
+
+.row-lock:hover {
+  color: var(--accent);
+  background: var(--bg-active);
+}
+
+/* The live tab left the pinned address; clicking sends it back. */
+.row-lock.is-drifted {
+  color: var(--status-blocked, #d1242f);
+}
+
+.row-drift {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 8px;
+  background: rgba(209, 36, 47, 0.12);
+  color: var(--status-blocked, #d1242f);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.row-drift:hover {
+  background: rgba(209, 36, 47, 0.2);
+}

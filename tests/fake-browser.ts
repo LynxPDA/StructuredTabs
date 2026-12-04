@@ -102,10 +102,15 @@ export class FakeBrowser {
       this.moveTab(tabId, props.index);
       return { ...tab, index: props.index };
     },
-    update: async (tabId: number, props: { active?: boolean }) => {
+    update: async (tabId: number, props: { active?: boolean; url?: string }) => {
       const tab = this.tabs.get(tabId);
       if (!tab) throw new Error(`No tab with id: ${tabId}`);
       if (props.active) tab.active = true;
+      // Navigating a tab rewrites its URL and title, mirroring the browser.
+      if (props.url) {
+        tab.url = props.url;
+        tab.title = props.url;
+      }
       return { ...tab };
     },
   };
