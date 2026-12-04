@@ -35,6 +35,7 @@ import {
   type SelectionState,
   useBindings,
   useSettings,
+  useContainers,
   useWorkspaceNodes,
   useWorkspaces,
 } from '@/lib/useData';
@@ -51,6 +52,7 @@ export function App() {
   const settings = useSettings();
   const workspaces = useWorkspaces();
   const bindings = useBindings();
+  const containers = useContainers();
   const { tabs, boundTabIds, activeTabId } = useLiveTabs();
 
   const [query, setQuery] = useState('');
@@ -431,6 +433,11 @@ export function App() {
         onAddDoc={() => void handleAddDoc()}
         onOpenSearch={() => undefined}
         onCollapseAll={() => void handleCollapseAll()}
+        containers={containers}
+        onSetWorkspaceContainer={(cookieStoreId) => {
+          if (!activeWorkspace) return;
+          void renameWorkspace(activeWorkspace.id, { cookieStoreId });
+        }}
         onExportBackup={() => void handleExportBackup()}
         onImportBackup={() => void handleImportBackup()}
       />

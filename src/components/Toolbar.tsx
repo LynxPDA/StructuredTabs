@@ -43,6 +43,15 @@ export interface ToolbarProps {
   onCollapseAll: () => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
+  /** Firefox containers; empty in Chromium, where the section stays hidden. */
+  containers: ContainerOption[];
+  onSetWorkspaceContainer: (cookieStoreId: string | undefined) => void;
+}
+
+export interface ContainerOption {
+  cookieStoreId: string;
+  name: string;
+  color: string;
 }
 
 export function Toolbar(props: ToolbarProps) {
@@ -64,6 +73,8 @@ export function Toolbar(props: ToolbarProps) {
     onCollapseAll,
     onExportBackup,
     onImportBackup,
+    containers,
+    onSetWorkspaceContainer,
   } = props;
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -206,6 +217,45 @@ export function Toolbar(props: ToolbarProps) {
                       )}
                     </button>
                   ))}
+                  {containers.length > 0 && (
+                    <>
+                      <div className="menu__sep" />
+                      <div className="menu__label">Контейнер пространства</div>
+                      <button
+                        type="button"
+                        className="menu__item"
+                        onClick={() => {
+                          onSetWorkspaceContainer(undefined);
+                          setMenuOpen(false);
+                        }}
+                      >
+                        <span>{activeWorkspace.cookieStoreId ? '' : '•'}</span>
+                        <span className="menu__item-text">Без контейнера</span>
+                        {!activeWorkspace.cookieStoreId && <Icon name="check" size={12} />}
+                      </button>
+                      {containers.map((container) => (
+                        <button
+                          key={container.cookieStoreId}
+                          type="button"
+                          className="menu__item"
+                          onClick={() => {
+                            onSetWorkspaceContainer(container.cookieStoreId);
+                            setMenuOpen(false);
+                          }}
+                        >
+                          <span
+                            className="container-dot"
+                            style={{ background: container.color }}
+                            aria-hidden="true"
+                          />
+                          <span className="menu__item-text">{container.name}</span>
+                          {activeWorkspace.cookieStoreId === container.cookieStoreId && (
+                            <Icon name="check" size={12} />
+                          )}
+                        </button>
+                      ))}
+                    </>
+                  )}
                   <div className="menu__sep" />
                   <button
                     type="button"

@@ -16,6 +16,8 @@ export interface Workspace {
   name: string;
   icon: string;
   color?: string;
+  /** Firefox container new tabs of this workspace open in. */
+  cookieStoreId?: string;
   order: string;
   createdAt: number;
   updatedAt: number;
@@ -40,6 +42,8 @@ export interface TreeNode {
   favIconUrl?: string;
   lockUrl?: boolean;
   tabState?: TabLifecycleState;
+  /** Firefox container (`cookieStoreId`), e.g. "firefox-container-1". */
+  cookieStoreId?: string;
 
   // type === 'doc'
   docId?: string;

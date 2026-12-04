@@ -1,5 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
+import { useEffect, useState } from 'react';
 import { db, getSettings } from './db';
+import { contextualIdentities, type ContextualIdentity } from './browser-api';
 import type { DocRecord, Settings, TabBinding, TreeNode, Workspace } from './types';
 
 export function useSettings(): Settings | undefined {
@@ -179,4 +181,32 @@ export function applySelection(
     return { ids, anchor: clickedId };
   }
   return { ids: new Set([clickedId]), anchor: clickedId };
+}
+
+/**
+ * Firefox containers, or an empty list where they do not exist.
+ *
+ * The API is Firefox-only, so a missing namespace is the normal Chromium case
+ * rather than an error: the UI simply hides the container section.
+ */
+export function useContainers(): ContextualIdentity[] {
+  const [containers, setContainers] = useState<ContextualIdentity[]>([]);
+  useEffect(() => {
+    const api = contextualIdentities();
+    if (!api) return;
+    let cancelled = false;
+    api
+      .query()
+      .then((list) => {
+        if (!cancelled) setContainers(list);
+      })
+      .catch(() => {
+        // Containers may be disabled by preference; an empty list is enough.
+        if (!cancelled) setContainers([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return containers;
 }

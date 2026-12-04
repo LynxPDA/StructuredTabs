@@ -49,7 +49,10 @@ export async function createWorkspace(name: string, icon = ''): Promise<Workspac
   return ws;
 }
 
-export async function renameWorkspace(id: string, patch: Partial<Pick<Workspace, 'name' | 'icon' | 'color'>>) {
+export async function renameWorkspace(
+  id: string,
+  patch: Partial<Pick<Workspace, 'name' | 'icon' | 'color' | 'cookieStoreId'>>,
+) {
   await db.workspaces.update(id, { ...patch, updatedAt: Date.now() });
 }
 
@@ -278,6 +281,10 @@ export async function bindTab(tabId: number, nodeId: string, tab?: BrowserTab): 
   });
   await db.nodes.update(nodeId, {
     tabState: 'active',
+    // Remember the container so a sleeping tab reopens in the same identity.
+    ...(info && 'cookieStoreId' in info && typeof info.cookieStoreId === 'string'
+      ? { cookieStoreId: info.cookieStoreId }
+      : {}),
     url: node.lockUrl ? node.url : (info?.url ?? node.url),
     favIconUrl: info?.favIconUrl ?? node.favIconUrl,
     lastAccessedAt: Date.now(),
@@ -392,6 +399,18 @@ export async function moveNodeAndSyncOrder(
   await syncBrowserTabOrder(node.workspaceId);
 }
 
+/**
+ * Adds `cookieStoreId` to a `tabs.create` payload.
+ *
+ * Chromium rejects the unknown property, so it is only attached when a
+ * container was actually chosen — on Chromium that is never the case, because
+ * containers cannot be queried there in the first place.
+ */
+function withContainer<T extends object>(payload: T, cookieStoreId?: string): T {
+  if (!cookieStoreId) return payload;
+  return { ...payload, cookieStoreId };
+}
+
 /** Opens (or focuses) a tab for the given node. */
 export async function openNodeTab(nodeId: string, options?: { active?: boolean }): Promise<number | null> {
   const node = await db.nodes.get(nodeId);
@@ -410,11 +429,20 @@ export async function openNodeTab(nodeId: string, options?: { active?: boolean }
   }
 
   const current = await browser.tabs.query({ active: true, currentWindow: true });
-  const tab = await browser.tabs.create({
-    url: node.url,
-    active: options?.active ?? true,
-    windowId: current[0]?.windowId,
-  });
+  const workspace = await db.workspaces.get(node.workspaceId);
+  // A node remembers the container it was captured from; the workspace default
+  // applies to nodes that never had one (imported, or created in Chromium).
+  const cookieStoreId = node.cookieStoreId ?? workspace?.cookieStoreId;
+  const tab = await browser.tabs.create(
+    withContainer(
+      {
+        url: node.url,
+        active: options?.active ?? true,
+        windowId: current[0]?.windowId,
+      },
+      cookieStoreId,
+    ),
+  );
   if (tab.id != null) {
     await bindTab(tab.id, nodeId, tab as BrowserTab);
     return tab.id;
