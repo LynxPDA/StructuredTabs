@@ -1,4 +1,3 @@
-import { useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Components } from 'react-markdown';
@@ -22,30 +21,35 @@ export function taskLineNumbers(content: string): number[] {
 }
 
 /**
- * Renders GitHub-flavoured markdown. A checkbox is mapped back to its source
- * line via the hast position, so toggling never depends on render order (which
- * StrictMode and partial re-renders make unreliable).
+ * Renders GitHub-flavoured markdown with clickable checkboxes.
+ *
+ * `react-markdown` does not attach a source position to the generated task
+ * inputs, so a checkbox cannot find its own line from its own props. The index
+ * is taken from the rendered DOM instead: boxes are numbered in document order
+ * (`.task-checkbox`), which matches `taskLineNumbers()`, because remark-gfm emits
+ * one checkbox per task-list line in the same order.
  */
 export function MarkdownView({ content, onToggleTask, className }: MarkdownViewProps) {
-  const taskLines = useMemo(() => taskLineNumbers(content), [content]);
-
   const components: Components = {
     input(props) {
-      const { type, checked, node, ...rest } = props as {
-        type?: string;
-        checked?: boolean;
-        node?: { position?: { start?: { line?: number } } };
-      };
+      const { type, checked, ...rest } = props as { type?: string; checked?: boolean };
       if (type !== 'checkbox') return <input type={type} checked={checked} readOnly {...rest} />;
-      const line = node?.position?.start?.line;
+      if (!onToggleTask) {
+        return <input type="checkbox" checked={Boolean(checked)} readOnly />;
+      }
       return (
         <input
           type="checkbox"
+          className="task-checkbox"
           checked={Boolean(checked)}
           readOnly
-          onChange={() => {
-            if (!onToggleTask || line == null) return;
-            onToggleTask(toggleTaskAtLine(content, line, taskLines));
+          onClick={(event) => {
+            const list = event.currentTarget.closest('.md-preview');
+            if (!list) return;
+            const boxes = [...list.querySelectorAll('input.task-checkbox')];
+            const index = boxes.indexOf(event.currentTarget);
+            if (index === -1) return;
+            onToggleTask(toggleNthTask(content, index));
           }}
         />
       );
@@ -59,12 +63,6 @@ export function MarkdownView({ content, onToggleTask, className }: MarkdownViewP
       </ReactMarkdown>
     </div>
   );
-}
-
-/** Maps a source line to its task ordinal, then flips that checkbox. */
-function toggleTaskAtLine(content: string, line: number, taskLines: number[]): string {
-  const index = taskLines.indexOf(line);
-  return index === -1 ? content : toggleNthTask(content, index);
 }
 
 /** Flips the checkbox of the n-th task line, leaving everything else untouched. */

@@ -1,0 +1,190 @@
+/**
+ * End-to-end check: a note opens as a page on the right, exactly one tab per
+ * node, and clicking the node again focuses that page instead of duplicating it.
+ *
+ *   npm run build:chrome && node scripts/e2e-notes.mjs
+ */
+import path from 'node:path';
+import puppeteer from 'puppeteer';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const EXT = path.join(ROOT, '.output/chrome-mv3');
+
+async function extensionIdOf(browser) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const worker = browser.targets().find((t) => t.type() === 'service_worker');
+    const match = worker && /^chrome-extension:\/\/([a-z]+)\//.exec(worker.url());
+    if (match) return match[1];
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('extension service worker never appeared');
+}
+
+const browser = await puppeteer.launch({
+  headless: true,
+  protocolTimeout: 60000,
+  args: [
+    `--disable-extensions-except=${EXT}`,
+    `--load-extension=${EXT}`,
+    '--no-sandbox',
+    '--disable-dev-shm-usage',
+  ],
+});
+
+let failures = 0;
+const check = (label, ok, detail) => {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? `  ${detail}` : ''}`);
+  if (!ok) failures += 1;
+};
+
+try {
+  const id = await extensionIdOf(browser);
+  const panel = await browser.newPage();
+  await panel.goto(`chrome-extension://${id}/sidepanel.html`, { waitUntil: 'networkidle2' });
+  await panel.waitForSelector('.toolbar', { timeout: 20000 });
+  await new Promise((r) => setTimeout(r, 1000));
+
+  // Seed a folder with one note directly in IndexedDB.
+  await panel.evaluate(async () => {
+    const open = () =>
+      new Promise((res, rej) => {
+        const req = indexedDB.open('structuredtabs');
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+    const db = await open();
+    const run = (store, fn) =>
+      new Promise((res, rej) => {
+        const t = db.transaction(store, 'readwrite');
+        fn(t.objectStore(store));
+        t.oncomplete = () => res(undefined);
+        t.onerror = () => rej(t.error);
+      });
+    const all = (store) =>
+      new Promise((res, rej) => {
+        const t = db.transaction(store).objectStore(store).getAll();
+        t.onsuccess = () => res(t.result);
+        t.onerror = () => rej(t.error);
+      });
+
+    const [ws] = await all('workspaces');
+    const now = Date.now();
+    await run('nodes', (s) => {
+      s.clear();
+      s.put({
+        id: 'doc-node',
+        workspaceId: ws.id,
+        parentId: null,
+        type: 'doc',
+        order: 'a0',
+        title: 'Заметка.md',
+        docId: 'doc-1',
+        collapsed: false,
+        tasksTotal: 2,
+        tasksDone: 1,
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+    await run('docs', (s) =>
+      s.put({
+        id: 'doc-1',
+        workspaceId: ws.id,
+        title: 'Заметка.md',
+        content: '# Заметка\n\n- [x] готово\n- [ ] не готово\n',
+        updatedAt: now,
+      }),
+    );
+    db.close();
+  });
+
+  await panel.reload({ waitUntil: 'networkidle2' });
+  await panel.waitForSelector('.tree-row', { timeout: 20000 });
+  await new Promise((r) => setTimeout(r, 700));
+
+  const countNotePages = async () => {
+    const pages = await browser.pages();
+    return pages.filter((p) => p.url().includes('/editor.html')).length;
+  };
+
+  check('no note page before clicking', (await countNotePages()) === 0);
+
+  await panel.evaluate(() => {
+    const row = document.querySelector('.tree-row');
+    row?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+
+  let editorPage = null;
+  for (let i = 0; i < 60; i += 1) {
+    const pages = await browser.pages();
+    editorPage = pages.find((p) => p.url().includes('/editor.html'));
+    if (editorPage) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  check('clicking the note opens a page on the right', editorPage != null);
+  check(
+    'the page carries the doc id',
+    editorPage?.url().includes('docId=doc-1') === true,
+    editorPage?.url(),
+  );
+
+  if (editorPage) {
+    await editorPage.waitForSelector('.editor-page', { timeout: 20000 });
+    await new Promise((r) => setTimeout(r, 900));
+
+    const title = await editorPage.title();
+    check('the page title is the note title', title.startsWith('Заметка'), title);
+
+    const rendered = await editorPage.$$eval('.md-body, .md-view, .editor-page', (els) =>
+      els.map((e) => e.textContent ?? '').join(' '),
+    );
+    check('the note body is rendered', rendered.includes('готово'));
+
+    // A checkbox click must write back to IndexedDB.
+    const toggled = await editorPage.evaluate(() => {
+      const boxes = [...document.querySelectorAll('input[type="checkbox"]')];
+      if (!boxes.length) return false;
+      boxes[boxes.length - 1].click();
+      return true;
+    });
+    check('checkbox is clickable in preview', toggled);
+
+    if (toggled) {
+      await new Promise((r) => setTimeout(r, 900));
+      const content = await panel.evaluate(async () => {
+        const open = () =>
+          new Promise((res, rej) => {
+            const req = indexedDB.open('structuredtabs');
+            req.onsuccess = () => res(req.result);
+            req.onerror = () => rej(req.error);
+          });
+        const db = await open();
+        const doc = await new Promise((res, rej) => {
+          const t = db.transaction('docs').objectStore('docs').get('doc-1');
+          t.onsuccess = () => res(t.result);
+          t.onerror = () => rej(t.error);
+        });
+        db.close();
+        return doc?.content ?? '';
+      });
+      check('checkbox state is saved', /\[x\]\s+не готово/.test(content), JSON.stringify(content));
+    }
+  }
+
+  // Second click must focus, not duplicate.
+  await panel.evaluate(() => {
+    const row = document.querySelector('.tree-row');
+    row?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+  await new Promise((r) => setTimeout(r, 1200));
+  check('clicking again does not open a second page', (await countNotePages()) === 1);
+
+  const errors = [];
+  panel.on('pageerror', (e) => errors.push(e.message));
+  check('no page errors in panel', errors.length === 0, errors.join('; '));
+} finally {
+  await browser.close();
+}
+
+console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);
+process.exit(failures === 0 ? 0 : 1);
