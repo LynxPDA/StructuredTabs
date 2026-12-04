@@ -166,11 +166,11 @@ Design decisions worth knowing before changing things:
    id is parked in a `pendingCreate` map and the node is built when the URL
    arrives; without that, such tabs silently landed in the Inbox.
 
-## Not implemented yet
+## Roadmap
 
-Statuses/badges are stored and editable per node, but aggregation up the tree,
-full-text search inside `.md` bodies, JSON/ZIP export and Firefox Containers are
-still on the roadmap (see `SPEC.md`, stages v1.1/v1.2).
+Planned work is tracked in `todo.md` (URL locking and folder wake-up, inherited
+accent colours, expandable tab property cards with dates/labels/notes, and Jira
+Server / Data Center JQL folders).
 
 ## Testing
 
