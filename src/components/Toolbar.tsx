@@ -46,6 +46,9 @@ export interface ToolbarProps {
   /** Firefox containers; empty in Chromium, where the section stays hidden. */
   containers: ContainerOption[];
   onSetWorkspaceContainer: (cookieStoreId: string | undefined) => void;
+  /** Firefox only: the `userChrome.css` hint is meaningless elsewhere. */
+  showUserChromeHint: boolean;
+  onDownloadUserChrome: () => void;
 }
 
 export interface ContainerOption {
@@ -75,6 +78,8 @@ export function Toolbar(props: ToolbarProps) {
     onImportBackup,
     containers,
     onSetWorkspaceContainer,
+    showUserChromeHint,
+    onDownloadUserChrome,
   } = props;
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -272,6 +277,21 @@ export function Toolbar(props: ToolbarProps) {
                     <span className="menu__item-text">Порядок вкладок в браузере</span>
                   </button>
                   <div className="menu__sep" />
+                  {showUserChromeHint && (
+                    <>
+                      <div className="menu__sep" />
+                      <button
+                        type="button"
+                        className="menu__item"
+                        onClick={() => {
+                          void onDownloadUserChrome();
+                          setMenuOpen(false);
+                        }}
+                      >
+                        <Icon name="external" size={12} /> Скрыть полосу вкладок
+                      </button>
+                    </>
+                  )}
                   <div className="menu__sep" />
                   <button
                     type="button"

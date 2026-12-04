@@ -10,6 +10,7 @@ import {
   createWorkspace,
   deleteNode,
   deleteWorkspace,
+  isFirefox,
   moveNodeAndSyncOrder,
   openNodeTab,
   renameDoc,
@@ -386,6 +387,25 @@ export function App() {
     );
   }, [nodes.length, workspaces.length]);
 
+  /**
+   * Hands the user the `userChrome.css` that hides Firefox's tab strip.
+   *
+   * The file ships inside the extension, so it is fetched and saved rather than
+   * generated: the instructions at the top of it are the point.
+   */
+  const handleDownloadUserChrome = useCallback(async () => {
+    const url = browser.runtime.getURL('/extras/userChrome.css' as never);
+    const response = await fetch(url);
+    const text = await response.text();
+    const blob = new Blob([text], { type: 'text/css' });
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = 'userChrome.css';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
+  }, []);
+
   /** Downloads one branch as a ZIP laid out for an Obsidian vault. */
   const handleExportFolder = useCallback(async (node: TreeNode) => {
     try {
@@ -438,6 +458,8 @@ export function App() {
           if (!activeWorkspace) return;
           void renameWorkspace(activeWorkspace.id, { cookieStoreId });
         }}
+        showUserChromeHint={isFirefox}
+        onDownloadUserChrome={() => void handleDownloadUserChrome()}
         onExportBackup={() => void handleExportBackup()}
         onImportBackup={() => void handleImportBackup()}
       />
