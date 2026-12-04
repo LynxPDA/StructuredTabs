@@ -128,11 +128,9 @@ async function attachNewTab(
       await db.nodes.update(grandParent.id, { collapsed: false, updatedAt: Date.now() });
     }
   }
-  broadcast();
+  broadcastChange();
   return true;
 }
-
-const broadcast = broadcastChange;
 
 async function setSessionNodeId(tabId: number, nodeId: string): Promise<void> {
   const api = sessionsTabValues();
@@ -203,7 +201,7 @@ export function createTabSync(): Promise<void> {
     if (!binding) return;
     await db.bindings.delete(tabId);
     await db.nodes.update(binding.nodeId, { tabState: 'saved', updatedAt: Date.now() });
-    broadcast();
+    broadcastChange();
   });
 
   /* ---------------- Tab updated ---------------- */
@@ -255,7 +253,7 @@ export function createTabSync(): Promise<void> {
       lastKnownTitle: info.title ?? binding.lastKnownTitle,
       lastKnownFavIconUrl: tab.favIconUrl ?? binding.lastKnownFavIconUrl,
     });
-    broadcast();
+    broadcastChange();
   });
 
   /* ---------------- Tab activated ---------------- */
@@ -268,7 +266,7 @@ export function createTabSync(): Promise<void> {
 
   /* ---------------- Tab moved ---------------- */
   browser.tabs.onMoved.addListener(() => {
-    if (ready) broadcast();
+    if (ready) broadcastChange();
   });
 
   /* ---------------- Lifecycle ---------------- */
@@ -343,5 +341,5 @@ export async function reconcileBindings(): Promise<void> {
     const first = await db.workspaces.orderBy('order').first();
     if (first) await saveSettings({ activeWorkspaceId: first.id });
   }
-  broadcast();
+  broadcastChange();
 }
