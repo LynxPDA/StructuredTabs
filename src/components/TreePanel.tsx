@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { monitorForElements, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
+import { Icon } from './Icon';
 import { TreeRow } from './TreeRow';
 import {
   DndStateContext,
@@ -16,8 +17,14 @@ export interface TreePanelProps {
   workspaceId: string;
   query: string;
   activeTabNodeId: string | null;
-  selectedNodeId: string | null;
-  onSelect: (node: TreeNode) => void;
+  selectedIds: ReadonlySet<string>;
+  /** Size of the selection, shown in the batch bar. */
+  selectedCount: number;
+  onSleepSelected: () => void;
+  onDeleteSelected: () => void;
+  onSendSelectedToInbox: () => void;
+  onClearSelection: () => void;
+  onSelect: (node: TreeNode, modifiers?: { additive?: boolean; range?: boolean }) => void;
   onOpen: (node: TreeNode) => void;
   onToggleCollapse: (node: TreeNode) => void;
   onToggleStatus: (node: TreeNode, status: string | undefined) => void;
@@ -84,7 +91,12 @@ export function TreePanel(props: TreePanelProps) {
     workspaceId,
     query,
     activeTabNodeId,
-    selectedNodeId,
+    selectedIds,
+    selectedCount,
+    onSleepSelected,
+    onDeleteSelected,
+    onSendSelectedToInbox,
+    onClearSelection,
     onSelect,
     onOpen,
     onToggleCollapse,
@@ -207,13 +219,14 @@ export function TreePanel(props: TreePanelProps) {
         depth={depth}
         hasChildren={children.length > 0}
         totals={totals.get(node.id)}
-        isSelected={selectedNodeId === node.id}
+        isSelected={selectedIds.has(node.id)}
         isActiveTab={activeTabNodeId === node.id}
         isCollapsed={isCollapsed && visible === null}
         onToggle={() => onToggleCollapse(node)}
-        onOpen={(target) => {
-          onSelect(target);
-          onOpen(target);
+        onOpen={(target, modifiers) => {
+          onSelect(target, modifiers);
+          // A modifier click only changes the selection; it must not navigate.
+          if (!modifiers?.additive && !modifiers?.range) onOpen(target);
         }}
         onToggleStatus={onToggleStatus}
         onRename={onRename}
@@ -233,6 +246,32 @@ export function TreePanel(props: TreePanelProps) {
 
   return (
     <DndStateContext.Provider value={drop}>
+      {selectedCount > 1 && (
+        <div className="batch-bar" role="toolbar" aria-label="Действия с выделением">
+          <span className="batch-bar__count">Выбрано: {selectedCount}</span>
+          <button type="button" className="batch-bar__action" onClick={onSleepSelected}>
+            <Icon name="moon" size={12} /> Усыпить
+          </button>
+          <button type="button" className="batch-bar__action" onClick={onSendSelectedToInbox}>
+            <Icon name="inbox" size={12} /> В нераспределённые
+          </button>
+          <button
+            type="button"
+            className="batch-bar__action is-danger"
+            onClick={onDeleteSelected}
+          >
+            <Icon name="trash" size={12} /> Удалить
+          </button>
+          <button
+            type="button"
+            className="batch-bar__close"
+            onClick={onClearSelection}
+            aria-label="Снять выделение"
+          >
+            <Icon name="close" size={12} />
+          </button>
+        </div>
+      )}
       <div className="app__tree" role="tree" aria-label="Структура вкладок">
         {rows.length === 0 ? (
           <div className="tree-empty">

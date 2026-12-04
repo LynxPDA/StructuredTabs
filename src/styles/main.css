@@ -879,3 +879,60 @@ button {
   min-width: 62px;
   text-align: right;
 }
+
+/* Batch actions appear only for a multi-row selection, so they never take
+   space from the common single-click case. */
+.batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  margin: 0 0 4px;
+  border: 1px solid var(--accent-border, #c7d2fe);
+  border-radius: 8px;
+  background: var(--accent-soft, #eef2ff);
+  font-size: 12px;
+}
+
+.batch-bar__count {
+  font-weight: 600;
+  margin-right: auto;
+  white-space: nowrap;
+}
+
+.batch-bar__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.batch-bar__action:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.batch-bar__action.is-danger:hover {
+  background: rgba(220, 38, 38, 0.12);
+  color: #b91c1c;
+}
+
+.batch-bar__close {
+  display: inline-flex;
+  padding: 3px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.batch-bar__close:hover {
+  background: rgba(0, 0, 0, 0.08);
+}

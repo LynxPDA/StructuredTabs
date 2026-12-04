@@ -16,7 +16,8 @@ export interface TreeRowProps {
   isActiveTab: boolean;
   isCollapsed: boolean;
   onToggle: () => void;
-  onOpen: (node: TreeNode) => void;
+  /** `additive` is true for Ctrl/Cmd-click, `range` for Shift-click. */
+  onOpen: (node: TreeNode, modifiers?: { additive?: boolean; range?: boolean }) => void;
   onToggleStatus: (node: TreeNode, status: string | undefined) => void;
   onRename: (node: TreeNode, title: string) => void;
   onSleep: (node: TreeNode) => void;
@@ -132,7 +133,12 @@ export function TreeRow(props: TreeRowProps) {
       style={{ paddingLeft: 4 + depth * 14 }}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      onClick={() => onOpen(node)}
+      onClick={(event) => {
+        onOpen(node, {
+          additive: event.ctrlKey || event.metaKey,
+          range: event.shiftKey,
+        });
+      }}
       onDoubleClick={() => {
         setDraft(node.customTitle ?? node.title);
         setEditing(true);

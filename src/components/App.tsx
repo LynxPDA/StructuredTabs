@@ -27,7 +27,15 @@ import {
   parseBackup,
   restoreBackup,
 } from '@/lib/backup';
-import { useBindings, useSettings, useWorkspaceNodes, useWorkspaces } from '@/lib/useData';
+import {
+  applySelection,
+  flattenNodeIds,
+  type SelectionState,
+  useBindings,
+  useSettings,
+  useWorkspaceNodes,
+  useWorkspaces,
+} from '@/lib/useData';
 import { useLiveTabs } from '@/lib/useLiveTabs';
 import type { NodeStatus, Settings, TreeNode, Workspace } from '@/lib/types';
 
@@ -44,7 +52,12 @@ export function App() {
   const { tabs, boundTabIds, activeTabId } = useLiveTabs();
 
   const [query, setQuery] = useState('');
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<SelectionState>({ ids: new Set(), anchor: null });
+  const selectOnly = useCallback(
+    (id: string | null) =>
+      setSelection({ ids: id ? new Set([id]) : new Set(), anchor: id }),
+    [],
+  );
 
   const activeWorkspace = useMemo<Workspace | undefined>(() => {
     if (!workspaces.length) return undefined;
@@ -55,6 +68,8 @@ export function App() {
 
   const workspaceId = activeWorkspace?.id ?? null;
   const nodes = useWorkspaceNodes(workspaceId);
+  // Tree order is needed for Shift-click ranges, so it is derived once here.
+  const treeOrder = useMemo(() => flattenNodeIds(nodes), [nodes]);
 
   const activeTabNodeId = useMemo(() => {
     if (activeTabId == null) return null;
@@ -154,7 +169,7 @@ export function App() {
         title: 'Новая папка',
       });
       if (node.collapsed) await updateNode(node.id, { collapsed: false });
-      setSelectedNodeId(created.id);
+      selectOnly(created.id);
     },
     [workspaceId],
   );
@@ -198,7 +213,7 @@ export function App() {
     async (tabId: number, parentId: string | null) => {
       if (!workspaceId) return;
       const node = await adoptInboxTab(tabId, workspaceId, parentId);
-      setSelectedNodeId(node.id);
+      selectOnly(node.id);
     },
     [workspaceId],
   );
@@ -206,8 +221,53 @@ export function App() {
   /** Takes a node out of the tree and returns its tab to the Inbox. */
   const handleSendToInbox = useCallback(async (nodeId: string) => {
     await returnNodeToInbox(nodeId);
-    setSelectedNodeId(null);
+    selectOnly(null);
   }, []);
+
+  /**
+   * Batch actions for the multi-row selection.
+   *
+   * Only the selected nodes themselves are touched: a folder acts as a single
+   * row here, because its subtree already follows it for sleep and for return
+   * to the Inbox. Deleting is the exception and asks once for the whole batch.
+   */
+  const selectedNodes = useMemo(
+    () => nodes.filter((node) => selection.ids.has(node.id)),
+    [nodes, selection.ids],
+  );
+
+  const handleSleepSelected = useCallback(async () => {
+    for (const node of selectedNodes) {
+      if (node.type === 'tab' && node.tabState === 'active') await sleepSubtree(node.id);
+    }
+  }, [selectedNodes]);
+
+  const handleDeleteSelected = useCallback(async () => {
+    if (!selectedNodes.length) return;
+    const only = selectedNodes.length === 1 ? selectedNodes[0] : undefined;
+    const label = only ? `«${only.title}»` : `${selectedNodes.length} узлов`;
+    if (!window.confirm(`Удалить ${label}? Вложенное содержимое тоже будет удалено.`)) return;
+    // Deleting a parent already removes its children; skip rows inside a deleted subtree.
+    const doomed = new Set(selectedNodes.map((node) => node.id));
+    for (const node of selectedNodes) {
+      let parent = node.parentId;
+      let nested = false;
+      while (parent) {
+        if (doomed.has(parent)) {
+          nested = true;
+          break;
+        }
+        parent = nodes.find((n) => n.id === parent)?.parentId ?? null;
+      }
+      if (!nested) await deleteNode(node.id, true);
+    }
+    selectOnly(null);
+  }, [nodes, selectedNodes, selectOnly]);
+
+  const handleSendSelectedToInbox = useCallback(async () => {
+    for (const node of selectedNodes) await returnNodeToInbox(node.id);
+    selectOnly(null);
+  }, [selectedNodes, selectOnly]);
 
   /* ----------------------------- workspace ------------------------------ */
 
@@ -244,7 +304,7 @@ export function App() {
       type: 'folder',
       title: 'Новая папка',
     });
-    setSelectedNodeId(created.id);
+    selectOnly(created.id);
   }, [workspaceId]);
 
   const handleAddDoc = useCallback(async () => {
@@ -256,7 +316,7 @@ export function App() {
       title: 'Заметка.md',
     });
     if (created.docId) await openDocPage(created.docId);
-    setSelectedNodeId(created.id);
+    selectOnly(created.id);
   }, [workspaceId, openDocPage]);
 
   /**
@@ -307,7 +367,7 @@ export function App() {
       return;
     }
     const result = await restoreBackup(parsed);
-    setSelectedNodeId(null);
+    selectOnly(null);
     window.alert(
       `Восстановлено: ${result.workspaces} простр., ${result.nodes} узлов, ${result.docs} заметок.`,
     );
@@ -352,8 +412,15 @@ export function App() {
           workspaceId={activeWorkspace.id}
           query={query}
           activeTabNodeId={activeTabNodeId}
-          selectedNodeId={selectedNodeId}
-          onSelect={(node) => setSelectedNodeId(node.id)}
+          selectedIds={selection.ids}
+          selectedCount={selectedNodes.length}
+          onSleepSelected={() => void handleSleepSelected()}
+          onDeleteSelected={() => void handleDeleteSelected()}
+          onSendSelectedToInbox={() => void handleSendSelectedToInbox()}
+          onClearSelection={() => selectOnly(null)}
+          onSelect={(node, modifiers) =>
+            setSelection((current) => applySelection(current, node.id, treeOrder, modifiers))
+          }
           onOpen={handleOpenNode}
           onToggleCollapse={(node) => void handleToggleCollapse(node)}
           onToggleStatus={(node, status) => void handleToggleStatus(node, status)}

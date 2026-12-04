@@ -106,3 +106,51 @@ export function matchingNodeIds(
   }
   return result;
 }
+
+/** Ids in depth-first render order, used for Shift-click range selection. */
+export function flattenNodeIds(nodes: TreeNode[]): string[] {
+  const tree = buildTree(nodes);
+  const out: string[] = [];
+  const walk = (node: TreeNode) => {
+    out.push(node.id);
+    for (const child of tree.childrenOf(node.id)) walk(child);
+  };
+  for (const root of tree.roots) walk(root);
+  return out;
+}
+
+export interface SelectionState {
+  ids: Set<string>;
+  anchor: string | null;
+}
+
+/**
+ * Applies a click to the current selection.
+ *
+ * A plain click replaces the selection, Ctrl/Cmd-click toggles one row, and
+ * Shift-click takes the contiguous run between the anchor and the clicked row
+ * in tree order. Range selection falls back to a single click when the anchor
+ * is no longer part of the tree, so a stale anchor cannot select a random gap.
+ */
+export function applySelection(
+  current: SelectionState,
+  clickedId: string,
+  order: string[],
+  modifiers: { additive?: boolean; range?: boolean } = {},
+): SelectionState {
+  if (modifiers.range) {
+    const from = current.anchor ? order.indexOf(current.anchor) : -1;
+    const to = order.indexOf(clickedId);
+    if (from >= 0 && to >= 0) {
+      const [start, end] = from <= to ? [from, to] : [to, from];
+      return { ids: new Set(order.slice(start, end + 1)), anchor: clickedId };
+    }
+  }
+  if (modifiers.additive) {
+    const ids = new Set(current.ids);
+    if (ids.has(clickedId)) ids.delete(clickedId);
+    else ids.add(clickedId);
+    return { ids, anchor: clickedId };
+  }
+  return { ids: new Set([clickedId]), anchor: clickedId };
+}
