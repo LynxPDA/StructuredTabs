@@ -247,7 +247,7 @@ export function Toolbar(props: ToolbarProps) {
           <input
             ref={searchRef}
             value={query}
-            placeholder="Фильтр вкладок и заметок"
+            placeholder="Фильтр по заголовку, ссылке и тексту заметок"
             onChange={(event) => onQueryChange(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Escape') onQueryChange('');

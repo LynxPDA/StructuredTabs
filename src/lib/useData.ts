@@ -26,6 +26,29 @@ export function useDoc(docId: string | null | undefined): DocRecord | undefined 
   );
 }
 
+/** Ids of notes whose body contains the query, matched case-insensitively.
+ *
+ * Note bodies live in a separate table precisely so the tree query stays cheap,
+ * so the text search is a separate scan, debounced by the caller and only run
+ * for queries long enough to be meaningful.
+ */
+export function useNoteMatches(
+  workspaceId: string | null | undefined,
+  query: string,
+): Set<string> {
+  const trimmed = query.trim().toLowerCase();
+  const ids = useLiveQuery<string[] | undefined>(
+    async () => {
+      // A single character matches almost every note and scans every body.
+      if (!workspaceId || trimmed.length < 2) return [];
+      const docs = await db.docs.where('workspaceId').equals(workspaceId).toArray();
+      return docs.filter((doc) => doc.content.toLowerCase().includes(trimmed)).map((doc) => doc.id);
+    },
+    [workspaceId, trimmed],
+  );
+  return new Set(ids ?? []);
+}
+
 export function useBindings(): TabBinding[] {
   return useLiveQuery<TabBinding[]>(() => db.bindings.toArray(), []) ?? [];
 }
@@ -55,15 +78,25 @@ export function buildTree(nodes: TreeNode[]): TreeModel {
   };
 }
 
-/** Ids of nodes matching the query plus all of their ancestors. */
-export function matchingNodeIds(nodes: TreeNode[], query: string): Set<string> | null {
+/**
+ * Ids of nodes matching the query plus all of their ancestors.
+ *
+ * `docMatches` carries the ids of notes whose body matched, so a search reaches
+ * note text as well as titles and URLs.
+ */
+export function matchingNodeIds(
+  nodes: TreeNode[],
+  query: string,
+  docMatches?: Set<string>,
+): Set<string> | null {
   const q = query.trim().toLowerCase();
   if (!q) return null;
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const result = new Set<string>();
   for (const node of nodes) {
     const haystack = `${node.title} ${node.customTitle ?? ''} ${node.url ?? ''}`.toLowerCase();
-    if (!haystack.includes(q)) continue;
+    const bodyMatches = node.docId ? docMatches?.has(node.docId) === true : false;
+    if (!haystack.includes(q) && !bodyMatches) continue;
     let current: TreeNode | undefined = node;
     while (current) {
       if (result.has(current.id)) break;

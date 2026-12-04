@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateKeyBetween } from 'fractional-indexing';
 import { countTasks, compareOrder } from '@/lib/db';
+import { matchingNodeIds } from '@/lib/useData';
 import { toggleNthTask, taskLineNumbers } from '@/components/MarkdownView';
 import { subtreeTotals } from '@/components/TreePanel';
 import type { TreeNode } from '@/lib/types';
@@ -137,5 +138,42 @@ describe('subtreeTotals', () => {
     const totals = subtreeTotals(nodes);
     expect(totals.get('empty')).toEqual({ tabs: 0, tasksDone: 0, tasksTotal: 0 });
     expect(totals.get('other')?.tasksTotal).toBe(5);
+  });
+});
+
+describe('matchingNodeIds with note bodies', () => {
+  const node = (over: Partial<TreeNode> & { id: string }): TreeNode => ({
+    workspaceId: 'w',
+    parentId: null,
+    type: 'folder',
+    order: 'a0',
+    title: over.id,
+    collapsed: false,
+    createdAt: 0,
+    updatedAt: 0,
+    ...over,
+  });
+
+  const nodes = [
+    node({ id: 'folder' }),
+    node({ id: 'note', parentId: 'folder', type: 'doc', title: 'Дневник.md', docId: 'd1' }),
+    node({ id: 'tab', parentId: 'folder', type: 'tab', title: 'GitHub', url: 'https://github.com' }),
+  ];
+
+  it('matches a note by its body and keeps the ancestors', () => {
+    const visible = matchingNodeIds(nodes, 'кофе', new Set(['d1']));
+    expect(visible?.has('note')).toBe(true);
+    expect(visible?.has('folder')).toBe(true);
+    expect(visible?.has('tab')).toBe(false);
+  });
+
+  it('still matches titles and urls without body hits', () => {
+    const visible = matchingNodeIds(nodes, 'github', new Set());
+    expect(visible?.has('tab')).toBe(true);
+    expect(visible?.has('note')).toBe(false);
+  });
+
+  it('returns null for an empty query so the tree is unfiltered', () => {
+    expect(matchingNodeIds(nodes, '   ', new Set())).toBeNull();
   });
 });

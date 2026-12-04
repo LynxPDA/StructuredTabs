@@ -8,7 +8,7 @@ import {
   type DropPosition,
   type DropState,
 } from '@/lib/dnd';
-import { buildTree, matchingNodeIds } from '@/lib/useData';
+import { buildTree, matchingNodeIds, useNoteMatches } from '@/lib/useData';
 import type { TreeNode } from '@/lib/types';
 
 export interface TreePanelProps {
@@ -81,6 +81,7 @@ export function subtreeTotals(nodes: TreeNode[]): Map<string, SubtreeTotals> {
 export function TreePanel(props: TreePanelProps) {
   const {
     nodes,
+    workspaceId,
     query,
     activeTabNodeId,
     selectedNodeId,
@@ -102,7 +103,12 @@ export function TreePanel(props: TreePanelProps) {
   const rootRef = useRef<HTMLDivElement>(null);
 
   const tree = useMemo(() => buildTree(nodes), [nodes]);
-  const visible = useMemo(() => matchingNodeIds(nodes, query), [nodes, query]);
+  // Note bodies are searched in a separate pass so the tree query stays cheap.
+  const docMatches = useNoteMatches(workspaceId, query);
+  const visible = useMemo(
+    () => matchingNodeIds(nodes, query, docMatches),
+    [nodes, query, docMatches],
+  );
   const totals = useMemo(() => subtreeTotals(nodes), [nodes]);
 
   /* ------------------------- drop handling ------------------------- */
