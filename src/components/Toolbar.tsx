@@ -49,6 +49,7 @@ export interface ToolbarProps {
   /** Firefox only: the `userChrome.css` hint is meaningless elsewhere. */
   showUserChromeHint: boolean;
   onDownloadUserChrome: () => void;
+  onImportFolder: () => void;
 }
 
 export interface ContainerOption {
@@ -80,6 +81,7 @@ export function Toolbar(props: ToolbarProps) {
     onSetWorkspaceContainer,
     showUserChromeHint,
     onDownloadUserChrome,
+    onImportFolder,
   } = props;
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -312,6 +314,16 @@ export function Toolbar(props: ToolbarProps) {
                     }}
                   >
                     <Icon name="inbox" size={12} /> Восстановить из копии
+                  </button>
+                  <button
+                    type="button"
+                    className="menu__item"
+                    onClick={() => {
+                      onImportFolder();
+                      setMenuOpen(false);
+                    }}
+                  >
+                    <Icon name="folder" size={12} /> Импортировать папку .md
                   </button>
                   <div className="menu__sep" />
                   <button

@@ -22,6 +22,7 @@ import {
 } from '@/lib/actions';
 import { db, getSettings, saveSettings } from '@/lib/db';
 import { buildFolderZip, safeName } from '@/lib/export-zip';
+import { applyImport, planImport, readDirectoryFiles } from '@/lib/import-folder';
 import {
   type BackupFile,
   backupFileName,
@@ -406,6 +407,43 @@ export function App() {
     setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
   }, []);
 
+  /**
+   * Imports a folder of `.md` files as a new workspace.
+   *
+   * `webkitdirectory` is used instead of the File System Access API because it
+   * is the only picker Firefox implements, and Firefox is the primary target.
+   * The import is one-way and always creates a new workspace, so a failed read
+   * cannot damage the current structure.
+   */
+  const handleImportFolder = useCallback(async () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.webkitdirectory = true;
+    input.multiple = true;
+    const picked = await new Promise<FileList | null>((resolve) => {
+      input.onchange = () => resolve(input.files);
+      input.oncancel = () => resolve(null);
+      input.click();
+    });
+    if (!picked?.length) return;
+
+    try {
+      const files = await readDirectoryFiles(picked);
+      const plan = planImport(files);
+      if (plan.notes === 0) {
+        window.alert('В папке не нашлось файлов .md.');
+        return;
+      }
+      const root = picked[0]?.webkitRelativePath.split('/')[0] ?? 'Импорт';
+      const result = await applyImport(plan, root);
+      await saveSettings({ activeWorkspaceId: result.workspaceId });
+      selectOnly(null);
+      window.alert(`Импортировано: ${result.docs} заметок, ${result.nodes} узлов.`);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Не удалось импортировать папку.');
+    }
+  }, [selectOnly]);
+
   /** Downloads one branch as a ZIP laid out for an Obsidian vault. */
   const handleExportFolder = useCallback(async (node: TreeNode) => {
     try {
@@ -460,6 +498,7 @@ export function App() {
         }}
         showUserChromeHint={isFirefox}
         onDownloadUserChrome={() => void handleDownloadUserChrome()}
+        onImportFolder={() => void handleImportFolder()}
         onExportBackup={() => void handleExportBackup()}
         onImportBackup={() => void handleImportBackup()}
       />
