@@ -20,6 +20,13 @@ import {
   updateNode,
 } from '@/lib/actions';
 import { db, getSettings, saveSettings } from '@/lib/db';
+import {
+  type BackupFile,
+  backupFileName,
+  createBackup,
+  parseBackup,
+  restoreBackup,
+} from '@/lib/backup';
 import { useBindings, useSettings, useWorkspaceNodes, useWorkspaces } from '@/lib/useData';
 import { useLiveTabs } from '@/lib/useLiveTabs';
 import type { NodeStatus, Settings, TreeNode, Workspace } from '@/lib/types';
@@ -252,6 +259,60 @@ export function App() {
     setSelectedNodeId(created.id);
   }, [workspaceId, openDocPage]);
 
+  /**
+   * Downloads the whole database as JSON. A blob URL keeps the file inside the
+   * browser: no host permission and no download API are needed.
+   */
+  const handleExportBackup = useCallback(async () => {
+    const backup = await createBackup();
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = backupFileName();
+    link.click();
+    // Revoke on the next tick: revoking synchronously can cancel the download.
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }, []);
+
+  /**
+   * Restores a backup chosen by the user. Confirmation is explicit because the
+   * restore replaces every workspace, node and note in the database.
+   */
+  const handleImportBackup = useCallback(async () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'application/json,.json';
+    const file = await new Promise<File | null>((resolve) => {
+      input.onchange = () => resolve(input.files?.[0] ?? null);
+      // A cancelled picker fires no event in some browsers; the dialog simply
+      // stays unhandled, which is why the promise also resolves on focus.
+      input.oncancel = () => resolve(null);
+      input.click();
+    });
+    if (!file) return;
+
+    let parsed: BackupFile;
+    try {
+      parsed = parseBackup(JSON.parse(await file.text()));
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Не удалось прочитать файл.');
+      return;
+    }
+    if (
+      !window.confirm(
+        `Заменить все пространства данными из копии? Сейчас: ${workspaces.length} простр., ${nodes.length} узлов.`,
+      )
+    ) {
+      return;
+    }
+    const result = await restoreBackup(parsed);
+    setSelectedNodeId(null);
+    window.alert(
+      `Восстановлено: ${result.workspaces} простр., ${result.nodes} узлов, ${result.docs} заметок.`,
+    );
+  }, [nodes.length, workspaces.length]);
+
   const handleCollapseAll = useCallback(async () => {
     for (const node of nodes) {
       if (node.type === 'folder' && !node.collapsed) {
@@ -281,6 +342,8 @@ export function App() {
         onAddDoc={() => void handleAddDoc()}
         onOpenSearch={() => undefined}
         onCollapseAll={() => void handleCollapseAll()}
+        onExportBackup={() => void handleExportBackup()}
+        onImportBackup={() => void handleImportBackup()}
       />
 
       <main className="app__main">

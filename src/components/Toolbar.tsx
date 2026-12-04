@@ -26,6 +26,8 @@ export interface ToolbarProps {
   onAddDoc: () => void;
   onOpenSearch: () => void;
   onCollapseAll: () => void;
+  onExportBackup: () => void;
+  onImportBackup: () => void;
 }
 
 export function Toolbar(props: ToolbarProps) {
@@ -43,6 +45,8 @@ export function Toolbar(props: ToolbarProps) {
     onAddFolder,
     onAddDoc,
     onCollapseAll,
+    onExportBackup,
+    onImportBackup,
   } = props;
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -199,6 +203,28 @@ export function Toolbar(props: ToolbarProps) {
                       style={{ opacity: settings.syncTabOrder ? 1 : 0.25 }}
                     />
                     <span className="menu__item-text">Порядок вкладок в браузере</span>
+                  </button>
+                  <div className="menu__sep" />
+                  <div className="menu__sep" />
+                  <button
+                    type="button"
+                    className="menu__item"
+                    onClick={() => {
+                      onExportBackup();
+                      setMenuOpen(false);
+                    }}
+                  >
+                    <Icon name="external" size={12} /> Сохранить копию в файл
+                  </button>
+                  <button
+                    type="button"
+                    className="menu__item"
+                    onClick={() => {
+                      onImportBackup();
+                      setMenuOpen(false);
+                    }}
+                  >
+                    <Icon name="inbox" size={12} /> Восстановить из копии
                   </button>
                   <div className="menu__sep" />
                   <button

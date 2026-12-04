@@ -33,8 +33,11 @@ next to the page you are working on.
 - **Tab strip stays in order.** Dragging a node in the tree also reorders the
   matching browser tabs via `tabs.move`, so the strip above the panel agrees
   with the tree. Can be turned off from the same menu.
-- **Search.** The toolbar filter matches tab titles, custom titles, URLs and
-  folder names, keeping matched branches visible.
+- **Search.** The toolbar filter matches tab titles, custom titles, URLs, folder
+  names and the text inside notes, keeping matched branches visible.
+- **Backup.** The workspace menu saves every workspace, node and note into one
+  JSON file and restores it back. A restore replaces the current data, so it
+  validates the file first and asks for confirmation.
 
 ## Layout
 
