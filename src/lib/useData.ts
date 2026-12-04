@@ -2,6 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import { db, getSettings } from './db';
 import { contextualIdentities, type ContextualIdentity } from './browser-api';
+import type { JiraConnection } from './jira-client';
 import type { DocRecord, Settings, TabBinding, TreeNode, Workspace } from './types';
 
 export function useSettings(): Settings | undefined {
@@ -10,6 +11,16 @@ export function useSettings(): Settings | undefined {
 
 export function useWorkspaces(): Workspace[] {
   return useLiveQuery<Workspace[]>(() => db.workspaces.orderBy('order').toArray(), []) ?? [];
+}
+
+/**
+ * Jira connections.
+ *
+ * Loaded lazily by the dialogs rather than held in context: they carry tokens,
+ * and a sync needs one row, not the whole table.
+ */
+export function useJiraConnections(): JiraConnection[] {
+  return useLiveQuery<JiraConnection[]>(() => db.jiraConnections.toArray(), []) ?? [];
 }
 
 export function useWorkspaceNodes(workspaceId: string | null | undefined): TreeNode[] {

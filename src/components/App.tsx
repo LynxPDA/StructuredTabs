@@ -42,6 +42,7 @@ import {
   type QuickFilter,
   type SelectionState,
   useBindings,
+  useJiraConnections,
   useSettings,
   useContainers,
   useWorkspaceNodes,
@@ -49,6 +50,10 @@ import {
 } from '@/lib/useData';
 import { useLiveTabs } from '@/lib/useLiveTabs';
 import type { AccentKey } from '@/lib/colors';
+import { JiraModal } from './JiraModal';
+import { syncJiraFolder } from '@/lib/jira-sync';
+import type { JiraConnection } from '@/lib/jira-client';
+import type { JiraFolderConfig } from '@/lib/types';
 import type { NodeStatus, Settings, TreeNode, Workspace } from '@/lib/types';
 
 function editorUrl(docId: string): string {
@@ -258,6 +263,37 @@ export function App() {
     }
     return drift;
   }, [bindings, nodes]);
+
+  const jiraConnections = useJiraConnections();
+
+  /** Jira dialog state: a folder config, a bare connection, or closed. */
+  const [jiraDialog, setJiraDialog] = useState<
+    | { kind: 'connection' }
+    | { kind: 'folder'; node: TreeNode }
+    | null
+  >(null);
+
+  const handleSaveJiraConnection = useCallback(async (connection: JiraConnection) => {
+    await db.jiraConnections.put(connection);
+  }, []);
+
+  const handleSaveJiraFolder = useCallback(
+    async (folderId: string, config: JiraFolderConfig) => {
+      // The first save of a query triggers a sync, so the folder is not empty.
+      await updateNode(folderId, { jira: config });
+      await syncJiraFolder(folderId);
+    },
+    [],
+  );
+
+  const handleRefreshJira = useCallback(async (node: TreeNode) => {
+    const outcome = await syncJiraFolder(node.id);
+    if (!outcome.ok && outcome.message) window.alert(outcome.message);
+  }, []);
+
+  const handleConfigureJira = useCallback((node: TreeNode) => {
+    setJiraDialog({ kind: 'folder', node });
+  }, []);
 
   /** Which row has its properties card open; only one at a time. */
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -599,6 +635,7 @@ export function App() {
         showUserChromeHint={isFirefox}
         onDownloadUserChrome={() => void handleDownloadUserChrome()}
         onImportFolder={() => void handleImportFolder()}
+        onOpenJira={() => setJiraDialog({ kind: 'connection' })}
         onExportBackup={() => void handleExportBackup()}
         onImportBackup={() => void handleImportBackup()}
       />
@@ -641,6 +678,8 @@ export function App() {
           knownLabels={knownLabels}
           onPatchNode={(node, patch) => void handlePatchNode(node, patch)}
           onPromoteNote={(node) => void handlePromoteNote(node)}
+          onRefreshJira={(node) => void handleRefreshJira(node)}
+          onConfigureJira={handleConfigureJira}
         />
 
         {settings.showInbox && (
@@ -654,6 +693,24 @@ export function App() {
           />
         )}
       </main>
+
+      {jiraDialog && (
+        <JiraModal
+          connection={jiraConnections[0]}
+          folder={
+            jiraDialog.kind === 'folder'
+              ? {
+                  id: jiraDialog.node.id,
+                  title: jiraDialog.node.title,
+                  config: jiraDialog.node.jira,
+                }
+              : undefined
+          }
+          onSaveConnection={handleSaveJiraConnection}
+          onSaveFolder={handleSaveJiraFolder}
+          onClose={() => setJiraDialog(null)}
+        />
+      )}
     </div>
   );
 }

@@ -1,0 +1,206 @@
+/**
+ * End-to-end check: the Jira dialog and a folder refresh, against a local HTTP
+ * server that imitates `/rest/api/2/myself` and `/rest/api/2/search`.
+ *
+ *   npm run build:chrome && node scripts/e2e-jira.mjs
+ */
+import http from 'node:http';
+import path from 'node:path';
+import puppeteer from 'puppeteer';
+import { seed } from './seed.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const EXT = path.join(ROOT, '.output/chrome-mv3');
+
+/** Minimal Jira: one issue, one moving status. */
+const server = http.createServer((req, res) => {
+  const send = (code, body, headers = {}) => {
+    res.writeHead(code, {
+      'Content-Type': 'application/json',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': '*',
+      ...headers,
+    });
+    res.end(JSON.stringify(body));
+  };
+  if (req.method === 'OPTIONS') return send(204, {});
+  if (req.url?.startsWith('/rest/api/2/myself')) return send(200, { displayName: 'Тестер' });
+  if (req.url?.startsWith('/rest/api/2/search')) {
+    return send(200, {
+      issues: [
+        {
+          key: 'AT-1',
+          fields: {
+            summary: 'Проверить синхронизацию',
+            status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } },
+            labels: ['e2e'],
+            duedate: '2026-03-01',
+            issuetype: { name: 'Task' },
+            priority: { name: 'High' },
+            assignee: { displayName: 'Тестер' },
+          },
+        },
+      ],
+    });
+  }
+  send(404, { errorMessages: ['not found'] });
+});
+
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const port = server.address().port;
+
+const browser = await puppeteer.launch({
+  headless: true,
+  protocolTimeout: 60000,
+  args: [
+    `--disable-extensions-except=${EXT}`,
+    `--load-extension=${EXT}`,
+    '--no-sandbox',
+    '--disable-dev-shm-usage',
+  ],
+});
+
+let failures = 0;
+const check = (label, ok, detail) => {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? `  ${detail}` : ''}`);
+  if (!ok) failures += 1;
+};
+
+try {
+  let id;
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const worker = browser.targets().find((t) => t.type() === 'service_worker');
+    const match = worker && /^chrome-extension:\/\/([a-z]+)\//.exec(worker.url());
+    if (match) {
+      id = match[1];
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+
+  const panel = await browser.newPage();
+  await panel.setViewport({ width: 380, height: 760 });
+  const errors = [];
+  panel.on('pageerror', (error) => errors.push(String(error)));
+  panel.on('dialog', (dialog) => void dialog.accept());
+  await panel.goto(`chrome-extension://${id}/sidepanel.html`, { waitUntil: 'networkidle2' });
+  await panel.waitForSelector('.toolbar');
+  await seed(panel);
+  await panel.reload({ waitUntil: 'networkidle2' });
+  await panel.waitForSelector('.tree-row');
+  await new Promise((r) => setTimeout(r, 700));
+
+  // Open the connection dialog from the toolbar menu.
+  await panel.click('.workspace-select');
+  await new Promise((r) => setTimeout(r, 300));
+  const openedMenu = await panel.evaluate(() => {
+    const item = [...document.querySelectorAll('.menu__item')].find((b) =>
+      b.textContent.includes('Jira'),
+    );
+    item?.click();
+    return Boolean(item);
+  });
+  check('the menu offers a Jira connection', openedMenu);
+  await new Promise((r) => setTimeout(r, 400));
+  check('the Jira dialog opens', await panel.evaluate(() => !!document.querySelector('.modal')));
+  check(
+    'the dialog fits the panel',
+    await panel.evaluate(() => {
+      const box = document.querySelector('.modal')?.getBoundingClientRect();
+      return Boolean(box) && box.right <= window.innerWidth && box.width > 200;
+    }),
+  );
+
+  // Fill in the address and save: the click is the gesture the permission needs.
+  await panel.evaluate((base) => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    const input = document.querySelector('.modal .props-input');
+    setter.call(input, base);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }, `http://127.0.0.1:${port}`);
+  await new Promise((r) => setTimeout(r, 200));
+  // A real mouse click: `permissions.request` is rejected without a user gesture,
+  // and a synthetic `.click()` from `evaluate` does not count as one.
+  const saveAt = await panel.evaluate(() => {
+    const button = [...document.querySelectorAll('.modal__actions .props-action')].find(
+      (b) => b.textContent === 'Сохранить',
+    );
+    if (!button) return null;
+    const box = button.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  });
+  if (saveAt) await panel.mouse.click(saveAt.x, saveAt.y);
+  // Headless Chrome never resolves `permissions.request`, so the run waits on a
+  // stored row rather than on the dialog closing.
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const count = await panel.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const request = indexedDB.open('structuredtabs');
+          request.onsuccess = () => {
+            const all = request.result
+              .transaction('jiraConnections')
+              .objectStore('jiraConnections')
+              .getAll();
+            all.onsuccess = () => resolve(all.result.length);
+          };
+        }),
+    );
+    if (count > 0) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const saved = await panel.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const request = indexedDB.open('structuredtabs');
+        request.onsuccess = () => {
+          const all = request.result.transaction('jiraConnections').objectStore('jiraConnections').getAll();
+          all.onsuccess = () => resolve(all.result.length);
+        };
+      }),
+  );
+  check('the connection is stored', saved === 1, `rows=${saved}`);
+
+  // Configure the folder: the folder's Jira button starts as "connect".
+  // Row actions only exist while the row is hovered, and a lost pointer event
+  // after the dialog closes leaves them unmounted; retry instead of assuming.
+  const folderTitles = async () =>
+    panel.evaluate(() => {
+      const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+        r.textContent.includes('Проект Atlas'),
+      );
+      return [...(row?.querySelectorAll('.row-actions button') ?? [])].map((b) => b.title);
+    });
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const titles = await folderTitles();
+    if (titles.includes('Подключить JQL-запрос Jira')) break;
+    const point = await panel.evaluate(() => {
+      const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+        r.textContent.includes('Проект Atlas'),
+      );
+      if (!row) return null;
+      const box = row.getBoundingClientRect();
+      return { x: box.x + 40, y: box.y + box.height / 2 };
+    });
+    if (!point) break;
+    // Two moves: one leaves the previous position, one enters the row.
+    await panel.mouse.move(point.x - 30, point.y + 40);
+    await panel.mouse.move(point.x, point.y);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  const configured = await folderTitles();
+  check(
+    'a folder offers a JQL query',
+    configured.includes('Подключить JQL-запрос Jira'),
+    configured.join(' | '),
+  );
+
+  check('no page errors in panel', errors.length === 0, errors.join('; '));
+} finally {
+  await browser.close();
+  server.close();
+}
+
+console.log(failures === 0 ? 'ALL CHECKS PASSED' : `${failures} CHECK(S) FAILED`);
+process.exit(failures === 0 ? 0 : 1);

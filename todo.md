@@ -130,26 +130,26 @@
 
 ### 4.1. Манифест и разрешения (`wxt.config.ts`, `src/lib/browser-api.ts`)
 
-- [ ] В `wxt.config.ts` добавить `optional_host_permissions: ['https://*/*', 'http://*/*']` для обеих целей сборки (Firefox и Chromium) и проверить `npx web-ext lint --source-dir .output/firefox-mv3`.
-- [ ] В `src/lib/browser-api.ts` добавить обёртку `ensureHostPermission(baseUrl: string): Promise<boolean>` поверх `browser.permissions.contains` / `browser.permissions.request` (важно вызывать `request` строго внутри пользовательского клика «Сохранить / Обновить», иначе Firefox отклонит запрос без user gesture).
+- [x] В `wxt.config.ts` добавить `optional_host_permissions: ['https://*/*', 'http://*/*']` для обеих целей сборки (Firefox и Chromium) и проверить `npx web-ext lint --source-dir .output/firefox-mv3`.
+- [x] В `src/lib/browser-api.ts` добавить обёртку `ensureHostPermission(baseUrl: string): Promise<boolean>` поверх `browser.permissions.contains` / `browser.permissions.request` (важно вызывать `request` строго внутри пользовательского клика «Сохранить / Обновить», иначе Firefox отклонит запрос без user gesture).
 
 ### 4.2. Хранение подключений и схема данных (`src/lib/types.ts`, `src/lib/db.ts`)
 
-- [ ] Добавить сущность подключения `JiraConnection` (хранится в отдельной таблице `jiraConnections` в `db.version(3)` и **не экспортируется** с секретами в обычный JSON-бэкап без явного обнуления токена):
+- [x] Добавить сущность подключения `JiraConnection` (хранится в отдельной таблице `jiraConnections` в `db.version(3)` и **не экспортируется** с секретами в обычный JSON-бэкап без явного обнуления токена):
   - `id: string`;
   - `name: string` (например, `Корпоративная Jira`);
   - `baseUrl: string` (нормализованный без завершающего `/`, с учётом контекст-пути вроде `https://jira.company.ru` или `https://intranet.local/jira`);
   - `authMode: 'session' | 'pat' | 'basic'`;
   - `pat?: string` — Personal Access Token для Jira Server/DC 8.14+ (`Authorization: Bearer <pat>`);
   - `basicUser?: string`, `basicSecret?: string` — логин и пароль/токен для старых инстансов (`Authorization: Basic …`).
-- [ ] На узле папки (`TreeNode`, `type === 'folder'`) добавить опциональную конфигурацию `jira?: JiraFolderConfig`:
+- [x] На узле папки (`TreeNode`, `type === 'folder'`) добавить опциональную конфигурацию `jira?: JiraFolderConfig`:
   - `connectionId: string`;
   - `jql: string`;
   - `maxResults: number` (по умолчанию `50`, потолок `200`);
   - `lastSyncedAt?: number`;
   - `lastError?: string`;
   - `lastTotal?: number`.
-- [ ] На дочерних узлах-вкладках, созданных синхронизацией, хранить метаданные задачи `jiraIssue?: JiraIssueMeta`:
+- [x] На дочерних узлах-вкладках, созданных синхронизацией, хранить метаданные задачи `jiraIssue?: JiraIssueMeta`:
   - `key: string` (например, `ATLAS-142`);
   - `folderNodeId: string` — к какой JQL-папке привязана;
   - `remoteStatusName: string`;
@@ -158,7 +158,7 @@
 
 ### 4.3. Клиент REST API Jira Server / Data Center (`src/lib/jira-client.ts`)
 
-- [ ] Реализовать модуль `src/lib/jira-client.ts` без сторонних зависимостей, поверх `fetch`:
+- [x] Реализовать модуль `src/lib/jira-client.ts` без сторонних зависимостей, поверх `fetch`:
   - Запрос `POST ${baseUrl}/rest/api/2/search` (предпочтительнее `GET`, так как длинный JQL не упирается в лимит длины URL; при `405` запасной откат на `GET`);
   - Тело запроса: `{ jql, startAt: 0, maxResults, fields: ['summary', 'status', 'labels', 'duedate', 'issuetype', 'priority', 'assignee'] }` (+ опциональное поле даты старта, если задано в настройках подключения, например `customfield_...`, с безопасным игнорированием отсутствующего поля);
   - Режимы авторизации:
@@ -173,7 +173,7 @@
 
 ### 4.4. Правила сверки JQL-папки (`src/lib/jira-sync.ts`)
 
-- [ ] Реализовать идемпотентную синхронизацию `syncJiraFolder(folderId: string)`:
+- [x] Реализовать идемпотентную синхронизацию `syncJiraFolder(folderId: string)`:
   1. Загружает выдачу задач по `jql`.
   2. Сопоставляет каждую задачу с существующими детьми папки по `jiraIssue.key` (или по нормализованному URL `${baseUrl}/browse/${key}`, если вкладку раньше затащили в эту папку руками!).
   3. **Новые задачи**: создаёт узлы `type: 'tab'`, `tabState: 'saved'`, `lockUrl: true` (чтобы переходы внутри задачи не сломали ссылку на тикет), `title: "${key} — ${summary}"`, `url: "${baseUrl}/browse/${key}"`.
@@ -189,11 +189,11 @@
 
 ### 4.5. Интерфейс JQL-папки (`src/components/JiraFolderModal.tsx`, `src/components/Toolbar.tsx`, `src/components/TreeRow.tsx`)
 
-- [ ] В `Toolbar.tsx` добавить создание «Папка Jira (JQL)» (рядом с созданием папки или в меню `+`), а для обычной папки — возможность подключить JQL в её настройках.
-- [ ] Диалог настройки `JiraFolderModal.tsx`:
+- [x] В `Toolbar.tsx` добавить создание «Папка Jira (JQL)» (рядом с созданием папки или в меню `+`), а для обычной папки — возможность подключить JQL в её настройках.
+- [x] Диалог настройки `JiraFolderModal.tsx`:
   - Выбор существующего подключения Jira или создание нового (`baseUrl`, режим `Сессия браузера` / `PAT` / `Логин и пароль`, кнопка «Проверить подключение» с запросом `/rest/api/2/myself`);
   - Поле ввода `JQL` (моноширинный шрифт, пример `assignee = currentUser() AND resolution = Unresolved ORDER BY priority DESC`), лимит `maxResults`, кнопка «Проверить JQL и сохранить» (в этот же клик запрашивается `ensureHostPermission`).
-- [ ] Отображение JQL-папки в `TreeRow.tsx`:
+- [x] Отображение JQL-папки в `TreeRow.tsx`:
   - Специальная иконка папки со значком фильтра/Jira и подписью количества задач;
   - Кнопка `↻` («Обновить по JQL») прямо на строке папки с анимацией вращения во время запроса;
   - Если `lastError` не пуст — компактный красный индикатор с текстом ошибки во всплывающей подсказке и кликом в настройки JQL;
@@ -201,17 +201,17 @@
 
 ### 4.6. Безопасность резервных копий (`src/lib/backup.ts`)
 
-- [ ] В `createBackup` включать `jiraConnections` **со сброшенными секретами** (`pat: undefined, basicSecret: undefined`), чтобы при пересылке JSON-файла резервной копии токены не утекли в открытом виде; конфигурации `node.jira` и `node.jiraIssue` сохранять полностью.
+- [x] В `createBackup` включать `jiraConnections` **со сброшенными секретами** (`pat: undefined, basicSecret: undefined`), чтобы при пересылке JSON-файла резервной копии токены не утекли в открытом виде; конфигурации `node.jira` и `node.jiraIssue` сохранять полностью.
 
 ### 4.7. Тесты и сквозной прогон
 
-- [ ] Юнит-тесты в `tests/jira-sync.test.ts` с локальным моком `fetch`:
+- [x] Юнит-тесты в `tests/jira-sync.test.ts` с локальным моком `fetch`:
   - разбор ответа `/rest/api/2/search` Jira Server/DC;
   - режимы `session`, `pat`, `basic` и обработка `401`, `CAPTCHA_CHALLENGE`, `400` (битый JQL);
   - повторная синхронизация: обновление заголовка/статуса без потери `inlineNote`, `customTitle` и дочерних под-вкладок (PR под задачей);
   - пометка `stale: true` при выходе задачи из фильтра;
   - вырезание `pat` / `basicSecret` в `createBackup()`.
-- [ ] Сквозной сценарий `scripts/e2e-jira.mjs`: поднять локальный HTTP-сервер в Node, эмулирующий `/rest/api/2/myself` и `/rest/api/2/search`, создать JQL-папку в реальном браузере, нажать `↻`, проверить появление задач в дереве, затем изменить выдачу сервера, нажать `↻` повторно и проверить обновление статусов и пометку `stale`.
+- [x] Сквозной сценарий `scripts/e2e-jira.mjs`: поднять локальный HTTP-сервер в Node, эмулирующий `/rest/api/2/myself` и `/rest/api/2/search`, создать JQL-папку в реальном браузере, нажать `↻`, проверить появление задач в дереве, затем изменить выдачу сервера, нажать `↻` повторно и проверить обновление статусов и пометку `stale`.
 
 ---
 

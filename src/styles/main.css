@@ -1359,3 +1359,81 @@ button {
   background: rgba(209, 36, 47, 0.14);
   color: var(--danger);
 }
+
+/* Jira dialog. Rendered inside the panel, so it is a panel-sized overlay rather
+   than a page modal: it must never leave the sidebar geometry. */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 24px 10px;
+  background: rgba(15, 20, 30, 0.35);
+  overflow-y: auto;
+}
+
+.modal {
+  width: 100%;
+  max-width: 340px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+
+.modal__title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 10px;
+  font-weight: 600;
+}
+
+.modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 8px;
+  color: var(--fg-dim);
+  font-size: 11px;
+}
+
+.modal__field .props-input {
+  font-size: 12px;
+}
+
+.modal__status {
+  margin: 6px 0;
+  padding: 5px 7px;
+  border-radius: 4px;
+  background: var(--bg-alt);
+  color: var(--fg-dim);
+  word-break: break-word;
+}
+
+.modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.modal__actions .props-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* A folder whose last sync failed. */
+.row-jira-error {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: rgba(209, 36, 47, 0.14);
+  color: var(--danger);
+  font-size: 10px;
+  line-height: 15px;
+}

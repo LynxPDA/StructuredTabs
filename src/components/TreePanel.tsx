@@ -55,6 +55,8 @@ export interface TreePanelProps {
   knownLabels: string[];
   onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
   onPromoteNote: (node: TreeNode) => void;
+  onRefreshJira: (node: TreeNode) => void;
+  onConfigureJira: (node: TreeNode) => void;
   onMoveNode: (input: {
     nodeId: string;
     parentId: string | null;
@@ -141,6 +143,8 @@ export function TreePanel(props: TreePanelProps) {
     knownLabels,
     onPatchNode,
     onPromoteNote,
+    onRefreshJira,
+    onConfigureJira,
     onMoveNode,
     onAdoptTab,
   } = props;
@@ -315,6 +319,8 @@ export function TreePanel(props: TreePanelProps) {
         knownLabels={knownLabels}
         onPatchNode={onPatchNode}
         onPromoteNote={onPromoteNote}
+        onRefreshJira={onRefreshJira}
+        onConfigureJira={onConfigureJira}
       />,
     );
 

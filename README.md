@@ -90,11 +90,13 @@ npm run check            # types + tests + both builds
 ```bash
 npm run build:chrome
 npm run screens            # → docs/screens/*.png
-npm run e2e                # real Chrome: tabs, Inbox, notes, selection
+npm run e2e                # real Chrome: tabs, Inbox, notes, selection, props, Jira
 npm run e2e:tabs           # new-tab placement modes
 npm run e2e:inbox          # node back to the Inbox
 npm run e2e:notes          # note page, checkbox writes to IndexedDB
 npm run e2e:select         # multi-select, batch bar, filter chips
+npm run e2e:props          # properties card writes status, dates, labels, note
+npm run e2e:jira           # Jira dialog against a local stub server
 ```
 
 `screens` loads the built extension into headless Chrome, seeds a demo tree
@@ -105,7 +107,10 @@ data, same CSS. The `e2e:*` scripts are real-browser counterparts of the unit
 tests: `e2e:tabs` opens a link from a bound tab and asserts where the new node
 lands, `e2e:inbox` returns a node to the Inbox and checks the tab comes back,
 `e2e:notes` opens a note page and toggles a checkbox against IndexedDB,
-`e2e:select` exercises multi-select, the batch bar and the filter chips.
+`e2e:select` exercises multi-select, the batch bar and the filter chips,
+`e2e:props` drives the properties card and asserts each field reaches
+IndexedDB, and `e2e:jira` runs a local HTTP server that imitates
+`/rest/api/2/myself` and `/search`.
 
 Screenshots live in `docs/screens/`:
 
@@ -168,9 +173,18 @@ Design decisions worth knowing before changing things:
 
 ## Roadmap
 
-Planned work is tracked in `todo.md` (URL locking and folder wake-up, inherited
-accent colours, expandable tab property cards with dates/labels/notes, and Jira
-Server / Data Center JQL folders).
+The four stages planned in `todo.md` are implemented: URL locking with folder
+wake-up, inherited accent colours, expandable tab property cards with
+dates/labels/notes, and Jira Server / Data Center JQL folders. The file keeps the
+task list for reference.
+
+Jira folders mirror a JQL query into the tree. A sync matches issues by key, so
+refreshing updates rows instead of duplicating them, and local edits win: a
+custom title, a note or a manually set `Blocked` survive a refresh. Issues that
+drop out of the query are marked stale, never deleted, because a node may carry
+the user's own notes. Connections live in their own table and are excluded from
+backups, so tokens never leave the machine. Host access is optional
+(`optional_host_permissions`) and requested when a connection is saved.
 
 ## Testing
 

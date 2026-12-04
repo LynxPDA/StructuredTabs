@@ -87,3 +87,18 @@ export function toolbarAction(): ActionApi | undefined {
 
 export const isFirefoxRuntime: boolean =
   typeof navigator !== 'undefined' && navigator.userAgent.includes('Firefox');
+
+export interface PermissionsApi {
+  contains: (permissions: { origins?: string[] }) => Promise<boolean>;
+  request: (permissions: { origins?: string[] }) => Promise<boolean>;
+}
+
+/**
+ * Optional host permissions.
+ *
+ * SAFETY: `permissions` is present in both engines but missing from the
+ * generated Chromium-flavoured types used here.
+ */
+export function permissionsApi(): PermissionsApi | undefined {
+  return (browser as unknown as { permissions?: PermissionsApi }).permissions;
+}

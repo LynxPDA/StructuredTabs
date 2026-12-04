@@ -23,6 +23,28 @@ export interface Workspace {
   updatedAt: number;
 }
 
+/** Configuration stored on a folder that mirrors a JQL query. */
+export interface JiraFolderConfig {
+  connectionId: string;
+  jql: string;
+  /** Upper bound for one refresh; Jira caps a page at 100 by default. */
+  maxResults: number;
+  lastSyncedAt?: number;
+  lastError?: string;
+  /** How many issues the query returned on the last successful run. */
+  lastTotal?: number;
+}
+
+/** Jira metadata carried by a tab that came from a query. */
+export interface JiraIssueMeta {
+  key: string;
+  folderNodeId: string;
+  remoteStatusName?: string;
+  remoteStatusCategory?: string;
+  /** Disappeared from the query result but kept locally. */
+  stale?: boolean;
+}
+
 export interface TreeNode {
   id: string;
   workspaceId: string;
@@ -56,6 +78,11 @@ export interface TreeNode {
   labels?: string[];
   /** A short note edited in the row card; long text belongs in a doc. */
   inlineNote?: string;
+
+  /** Folders only: a JQL query mirrored into the tree. */
+  jira?: JiraFolderConfig;
+  /** Tabs created by a Jira sync. */
+  jiraIssue?: JiraIssueMeta;
 
   // type === 'doc'
   docId?: string;

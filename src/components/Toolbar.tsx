@@ -50,6 +50,7 @@ export interface ToolbarProps {
   showUserChromeHint: boolean;
   onDownloadUserChrome: () => void;
   onImportFolder: () => void;
+  onOpenJira: () => void;
 }
 
 export interface ContainerOption {
@@ -82,6 +83,7 @@ export function Toolbar(props: ToolbarProps) {
     showUserChromeHint,
     onDownloadUserChrome,
     onImportFolder,
+    onOpenJira,
   } = props;
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -324,6 +326,16 @@ export function Toolbar(props: ToolbarProps) {
                     }}
                   >
                     <Icon name="folder" size={12} /> Импортировать папку .md
+                  </button>
+                  <button
+                    type="button"
+                    className="menu__item"
+                    onClick={() => {
+                      onOpenJira();
+                      setMenuOpen(false);
+                    }}
+                  >
+                    <Icon name="external" size={12} /> Подключение к Jira
                   </button>
                   <div className="menu__sep" />
                   <button

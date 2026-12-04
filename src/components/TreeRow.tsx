@@ -53,6 +53,8 @@ export interface TreeRowProps {
   knownLabels: string[];
   onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
   onPromoteNote: (node: TreeNode) => void;
+  onRefreshJira: (node: TreeNode) => void;
+  onConfigureJira: (node: TreeNode) => void;
 }
 
 function Favicon({ node, isActive }: { node: TreeNode; isActive: boolean }) {
@@ -103,6 +105,8 @@ export function TreeRow(props: TreeRowProps) {
     knownLabels,
     onPatchNode,
     onPromoteNote,
+    onRefreshJira,
+    onConfigureJira,
   } = props;
 
   const rowRef = useRef<HTMLDivElement>(null);
@@ -310,6 +314,16 @@ export function TreeRow(props: TreeRowProps) {
         </button>
       )}
 
+      {node.jira?.lastError && (
+        <span className="row-jira-error" title={node.jira.lastError}>
+          Jira
+        </span>
+      )}
+      {node.jiraIssue?.stale && (
+        <span className="row-jira-error" title="Задача больше не попадает в запрос">
+          устарела
+        </span>
+      )}
       {node.type === 'doc' && <TaskBadge done={node.tasksDone} total={node.tasksTotal} />}
 
       {node.type === 'folder' && totals ? (
@@ -426,6 +440,20 @@ export function TreeRow(props: TreeRowProps) {
             >
               <Icon name="palette" size={12} />
             </button>
+            {node.type === 'folder' && (
+              <button
+                type="button"
+                className="row-action"
+                title={node.jira ? 'Обновить из Jira' : 'Подключить JQL-запрос Jira'}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (node.jira) onRefreshJira(node);
+                  else onConfigureJira(node);
+                }}
+              >
+                <Icon name={node.jira ? 'refresh' : 'external'} size={12} />
+              </button>
+            )}
             {node.type !== 'tab' && (
               <button
                 type="button"

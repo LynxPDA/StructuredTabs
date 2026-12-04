@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie';
 import { generateKeyBetween } from 'fractional-indexing';
+import type { JiraConnection } from './jira-client';
 import {
   DEFAULT_SETTINGS,
   type DocRecord,
@@ -16,6 +17,7 @@ export class StructuredTabsDb extends Dexie {
   docs!: EntityTable<DocRecord, 'id'>;
   bindings!: EntityTable<TabBinding, 'tabId'>;
   meta!: EntityTable<MetaRecord, 'key'>;
+  jiraConnections!: EntityTable<JiraConnection, 'id'>;
 
   constructor() {
     super('structuredtabs');
@@ -32,6 +34,11 @@ export class StructuredTabsDb extends Dexie {
     // for the same node, so the invariant lives in code, not in the index.
     this.version(2).stores({
       bindings: 'tabId, nodeId, windowId',
+    });
+    // Jira connections live in their own table so a backup can drop them: they
+    // hold tokens, and a copy of the database should not carry credentials.
+    this.version(3).stores({
+      jiraConnections: 'id',
     });
   }
 }

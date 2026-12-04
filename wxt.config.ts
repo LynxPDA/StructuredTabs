@@ -18,6 +18,10 @@ export default defineConfig({
         'unlimitedStorage',
         ...(isFirefox ? ['sessions'] : ['sidePanel']),
       ],
+      // Jira runs on a host only the user knows, so the access is optional and
+      // requested on save. Declared broadly because the install address differs
+      // for every on-premise instance.
+      optional_host_permissions: ['https://*/*', 'http://*/*'],
       commands: {
         'toggle-panel': {
           suggested_key: { default: 'Alt+Shift+S' },
