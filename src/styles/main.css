@@ -936,3 +936,40 @@ button {
 .batch-bar__close:hover {
   background: rgba(0, 0, 0, 0.08);
 }
+
+/* Quick filter chips: a compact second row under the search field. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 8px 6px;
+}
+
+.chip {
+  padding: 2px 8px;
+  border: 1px solid var(--border, #d0d7de);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-muted, #57606a);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.6;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.chip:hover {
+  border-color: var(--accent, #2f6feb);
+  color: var(--accent, #2f6feb);
+}
+
+.chip.is-on {
+  border-color: var(--accent, #2f6feb);
+  background: var(--accent, #2f6feb);
+  color: #fff;
+}
+
+.chip--clear {
+  border-style: dashed;
+  color: var(--fg-faint, #8b949e);
+}

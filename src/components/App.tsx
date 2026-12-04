@@ -30,6 +30,7 @@ import {
 import {
   applySelection,
   flattenNodeIds,
+  type QuickFilter,
   type SelectionState,
   useBindings,
   useSettings,
@@ -52,6 +53,15 @@ export function App() {
   const { tabs, boundTabIds, activeTabId } = useLiveTabs();
 
   const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState<ReadonlySet<QuickFilter>>(new Set());
+  const toggleFilter = useCallback((filter: QuickFilter) => {
+    setFilters((current) => {
+      const next = new Set(current);
+      if (next.has(filter)) next.delete(filter);
+      else next.add(filter);
+      return next;
+    });
+  }, []);
   const [selection, setSelection] = useState<SelectionState>({ ids: new Set(), anchor: null });
   const selectOnly = useCallback(
     (id: string | null) =>
@@ -393,6 +403,8 @@ export function App() {
         settings={settings}
         query={query}
         onQueryChange={setQuery}
+        filters={filters}
+        onToggleFilter={toggleFilter}
         onSwitchWorkspace={(id) => void saveSettings({ activeWorkspaceId: id })}
         onCreateWorkspace={() => void handleCreateWorkspace()}
         onRenameWorkspace={(ws, name) => void renameWorkspace(ws.id, { name })}
@@ -411,6 +423,7 @@ export function App() {
           nodes={nodes}
           workspaceId={activeWorkspace.id}
           query={query}
+          filters={filters}
           activeTabNodeId={activeTabNodeId}
           selectedIds={selection.ids}
           selectedCount={selectedNodes.length}

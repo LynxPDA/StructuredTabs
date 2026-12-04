@@ -9,13 +9,21 @@ import {
   type DropPosition,
   type DropState,
 } from '@/lib/dnd';
-import { buildTree, matchingNodeIds, useNoteMatches } from '@/lib/useData';
+import {
+  buildTree,
+  matchingNodeIds,
+  matchesQuickFilter,
+  type QuickFilter,
+  useNoteMatches,
+} from '@/lib/useData';
 import type { TreeNode } from '@/lib/types';
 
 export interface TreePanelProps {
   nodes: TreeNode[];
   workspaceId: string;
   query: string;
+  /** Selected quick-filter chips; a node must match all of them. */
+  filters: ReadonlySet<QuickFilter>;
   activeTabNodeId: string | null;
   selectedIds: ReadonlySet<string>;
   /** Size of the selection, shown in the batch bar. */
@@ -90,6 +98,7 @@ export function TreePanel(props: TreePanelProps) {
     nodes,
     workspaceId,
     query,
+    filters,
     activeTabNodeId,
     selectedIds,
     selectedCount,
@@ -117,11 +126,43 @@ export function TreePanel(props: TreePanelProps) {
   const tree = useMemo(() => buildTree(nodes), [nodes]);
   // Note bodies are searched in a separate pass so the tree query stays cheap.
   const docMatches = useNoteMatches(workspaceId, query);
-  const visible = useMemo(
+  const queryVisible = useMemo(
     () => matchingNodeIds(nodes, query, docMatches),
     [nodes, query, docMatches],
   );
   const totals = useMemo(() => subtreeTotals(nodes), [nodes]);
+
+  /**
+   * Chips narrow the tree the same way the text query does: matching rows stay,
+   * and their ancestors stay too so the branch can be followed. Chips combine
+   * with AND, which makes "sleeping + blocked" a usable question.
+   */
+  const filterVisible = useMemo(() => {
+    if (filters.size === 0) return null;
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    const result = new Set<string>();
+    for (const node of nodes) {
+      if (![...filters].every((filter) => matchesQuickFilter(node, filter))) continue;
+      let current: TreeNode | undefined = node;
+      while (current) {
+        if (result.has(current.id)) break;
+        result.add(current.id);
+        current = current.parentId ? byId.get(current.parentId) : undefined;
+      }
+    }
+    return result;
+  }, [nodes, filters]);
+
+  /**
+   * The text query and the chips both narrow the tree, so a row has to satisfy
+   * both. Intersection instead of a union keeps "sleeping" from resurrecting
+   * rows the query already excluded.
+   */
+  const visible = useMemo(() => {
+    if (queryVisible === null) return filterVisible;
+    if (filterVisible === null) return queryVisible;
+    return new Set([...queryVisible].filter((id) => filterVisible.has(id)));
+  }, [queryVisible, filterVisible]);
 
   /* ------------------------- drop handling ------------------------- */
   useEffect(() => {

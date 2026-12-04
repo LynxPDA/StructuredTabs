@@ -2,7 +2,20 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import { createNode } from '@/lib/actions';
 import { saveSettings } from '@/lib/db';
+import { QUICK_FILTER_LABELS, type QuickFilter } from '@/lib/useData';
 import type { NewTabPlacement, Settings, TreeNode, Workspace } from '@/lib/types';
+
+/** Chips are grouped by intent: lifecycle first, then note type, then status. */
+const FILTER_GROUPS: ReadonlyArray<{ label: string; filters: QuickFilter[] }> = [
+  { label: 'Вкладки', filters: ['active', 'sleeping'] },
+  { label: 'Тип', filters: ['docs'] },
+  { label: 'Статус', filters: ['todo', 'in_progress', 'blocked', 'done'] },
+];
+
+const ANY_FILTERS = new Set<QuickFilter>(
+  FILTER_GROUPS.flatMap((group) => group.filters),
+);
+export { ANY_FILTERS };
 
 /** Menu entries for `settings.newTabPlacement`, in display order. */
 const NEW_TAB_PLACEMENTS: ReadonlyArray<{ value: NewTabPlacement; label: string }> = [
@@ -17,6 +30,8 @@ export interface ToolbarProps {
   settings: Settings;
   query: string;
   onQueryChange: (q: string) => void;
+  filters: ReadonlySet<QuickFilter>;
+  onToggleFilter: (filter: QuickFilter) => void;
   onSwitchWorkspace: (id: string) => void;
   onCreateWorkspace: () => void;
   onRenameWorkspace: (ws: Workspace, name: string) => void;
@@ -37,6 +52,8 @@ export function Toolbar(props: ToolbarProps) {
     settings,
     query,
     onQueryChange,
+    filters,
+    onToggleFilter,
     onSwitchWorkspace,
     onCreateWorkspace,
     onRenameWorkspace,
@@ -290,6 +307,30 @@ export function Toolbar(props: ToolbarProps) {
             </button>
           )}
         </label>
+      </div>
+      <div className="chips">
+        {[...ANY_FILTERS].map((filter) => (
+          <button
+            key={filter}
+            type="button"
+            className={`chip${filters.has(filter) ? ' is-on' : ''}`}
+            aria-pressed={filters.has(filter)}
+            onClick={() => onToggleFilter(filter)}
+          >
+            {QUICK_FILTER_LABELS[filter]}
+          </button>
+        ))}
+        {filters.size > 0 && (
+          <button
+            type="button"
+            className="chip chip--clear"
+            onClick={() => {
+              for (const filter of filters) onToggleFilter(filter);
+            }}
+          >
+            Сбросить
+          </button>
+        )}
       </div>
     </header>
   );
