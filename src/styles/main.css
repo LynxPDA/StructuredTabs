@@ -973,3 +973,25 @@ button {
   border-style: dashed;
   color: var(--fg-faint, #8b949e);
 }
+
+/* Drop zone feedback for a tree row dragged into a note. */
+.md-editor-wrap {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+}
+
+.md-editor-wrap.is-drop-active::after {
+  content: 'Отпустите, чтобы вставить ссылку';
+  position: absolute;
+  inset: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--accent, #2f6feb);
+  border-radius: 8px;
+  background: rgba(47, 111, 235, 0.06);
+  color: var(--accent, #2f6feb);
+  font-size: 13px;
+  pointer-events: none;
+}

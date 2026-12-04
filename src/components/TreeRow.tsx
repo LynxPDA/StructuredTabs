@@ -3,6 +3,10 @@ import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-d
 import { Icon } from './Icon';
 import { StatusDot, TaskBadge } from './Badges';
 import { useDropState, dropPositionFor, asDragSource, type DragSource } from '@/lib/dnd';
+import {
+  NODE_DRAG_TYPE,
+  type DragPayload,
+} from '@/lib/markdown-insert';
 import type { TreeNode } from '@/lib/types';
 
 export interface TreeRowProps {
@@ -84,10 +88,35 @@ export function TreeRow(props: TreeRowProps) {
         nodeId: node.id,
         workspaceId: node.workspaceId,
       }),
+      onGenerateDragPreview: ({ nativeSetDragImage }) => {
+        void nativeSetDragImage;
+      },
       onDragStart: () => setDragging(true),
       onDrop: () => setDragging(false),
     });
   }, [node.id, node.workspaceId]);
+
+  /**
+   * Writes a native payload so the row can be dropped into a note page.
+   *
+   * The note page is a separate document, and Pragmatic DnD's own data does not
+   * cross that boundary — only the browser's drag data does.
+   */
+  useEffect(() => {
+    const element = rowRef.current;
+    if (!element) return;
+    const onDragStart = (event: DragEvent) => {
+      const payload: DragPayload = {
+        nodeId: node.id,
+        title: node.customTitle || node.title,
+        type: node.type,
+        ...(node.url ? { url: node.url } : {}),
+      };
+      event.dataTransfer?.setData(NODE_DRAG_TYPE, JSON.stringify(payload));
+    };
+    element.addEventListener('dragstart', onDragStart);
+    return () => element.removeEventListener('dragstart', onDragStart);
+  }, [node.id, node.customTitle, node.title, node.type, node.url]);
 
   useEffect(() => {
     const element = rowRef.current;
