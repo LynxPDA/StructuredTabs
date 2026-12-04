@@ -1,0 +1,545 @@
+import { browser } from 'wxt/browser';
+import {
+  childrenOf,
+  compareOrder,
+  db,
+  getSettings,
+  isDescendant,
+  newOrder,
+  saveSettings,
+  uid,
+} from './db';
+import type { DocRecord, NodeStatus, NodeType, TreeNode, Workspace } from './types';
+import { sessionsTabValues } from './browser-api';
+
+export interface BrowserTab {
+  id?: number;
+  windowId: number;
+  url?: string;
+  title?: string;
+  favIconUrl?: string;
+  active: boolean;
+  discarded?: boolean;
+  audible?: boolean;
+  pinned?: boolean;
+}
+
+export const isFirefox: boolean =
+  import.meta.env.FIREFOX === true || navigator.userAgent.includes('Firefox');
+
+const NODE_KEY = 'structuredNodeId';
+
+/** ---------- Workspaces ---------- */
+
+export async function createWorkspace(name: string, icon = ''): Promise<Workspace> {
+  const rows = await db.workspaces.orderBy('order').toArray();
+  const last = rows[rows.length - 1]?.order ?? null;
+  const now = Date.now();
+  const ws: Workspace = {
+    id: uid(),
+    name,
+    icon,
+    order: newOrder(last, null),
+    activePeekDocId: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.workspaces.put(ws);
+  await saveSettings({ activeWorkspaceId: ws.id });
+  return ws;
+}
+
+export async function renameWorkspace(id: string, patch: Partial<Pick<Workspace, 'name' | 'icon' | 'color'>>) {
+  await db.workspaces.update(id, { ...patch, updatedAt: Date.now() });
+}
+
+export async function deleteWorkspace(id: string): Promise<void> {
+  const nodes = await db.nodes.where('workspaceId').equals(id).toArray();
+  const docIds = nodes.filter((n) => n.docId).map((n) => n.docId!) as string[];
+  await db.transaction('rw', db.nodes, db.docs, db.bindings, db.workspaces, async () => {
+    await db.nodes.bulkDelete(nodes.map((n) => n.id));
+    if (docIds.length) await db.docs.bulkDelete(docIds);
+    const bindings = await db.bindings.toArray();
+    const nodeIds = new Set(nodes.map((n) => n.id));
+    await db.bindings.bulkDelete(bindings.filter((b) => nodeIds.has(b.nodeId)).map((b) => b.tabId));
+    await db.workspaces.delete(id);
+  });
+  const remaining = await db.workspaces.orderBy('order').toArray();
+  if (remaining.length === 0) {
+    await createWorkspace('Работа', '');
+  }
+  const settings = await getSettings();
+  if (settings.activeWorkspaceId === id) {
+    await saveSettings({ activeWorkspaceId: remaining[0]?.id ?? null });
+  }
+}
+
+/** ---------- Nodes ---------- */
+
+export interface CreateNodeInput {
+  workspaceId: string;
+  parentId: string | null;
+  type: NodeType;
+  title?: string;
+  url?: string;
+  favIconUrl?: string;
+  order?: string;
+  docContent?: string;
+}
+
+const DEFAULT_TITLES: Record<NodeType, string> = {
+  folder: 'Новая папка',
+  doc: 'Заметка.md',
+  tab: 'Новая вкладка',
+};
+
+export async function createNode(input: CreateNodeInput): Promise<TreeNode> {
+  const now = Date.now();
+  const siblings = await childrenOf(input.workspaceId, input.parentId);
+  const order = input.order ?? newOrder(siblings.at(-1)?.order ?? null, null);
+
+  const node: TreeNode = {
+    id: uid(),
+    workspaceId: input.workspaceId,
+    parentId: input.parentId,
+    type: input.type,
+    order,
+    title: input.title ?? DEFAULT_TITLES[input.type],
+    collapsed: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  if (input.type === 'tab') {
+    node.url = input.url ?? 'about:blank';
+    node.favIconUrl = input.favIconUrl;
+    node.tabState = 'saved';
+  }
+
+  if (input.type === 'doc') {
+    const doc: DocRecord = {
+      id: uid(),
+      workspaceId: input.workspaceId,
+      title: node.title,
+      content: input.docContent ?? `# ${node.title.replace(/\.md$/, '')}\n\n`,
+      updatedAt: now,
+    };
+    await db.docs.put(doc);
+    node.docId = doc.id;
+    const { total, done } = countTasksLocal(doc.content);
+    node.tasksTotal = total;
+    node.tasksDone = done;
+  }
+
+  await db.nodes.put(node);
+  return node;
+}
+
+function countTasksLocal(content: string): { total: number; done: number } {
+  const matches = content.match(/^\s*[-*+]\s+\[( |x|X)\]/gm) ?? [];
+  return {
+    total: matches.length,
+    done: matches.filter((m) => /\[[xX]\]/.test(m)).length,
+  };
+}
+
+export async function updateNode(id: string, patch: Partial<TreeNode>): Promise<void> {
+  await db.nodes.update(id, { ...patch, updatedAt: Date.now() });
+}
+
+export async function deleteNode(id: string, cascade: boolean): Promise<void> {
+  const node = await db.nodes.get(id);
+  if (!node) return;
+  const all = await db.nodes.where('workspaceId').equals(node.workspaceId).toArray();
+  const byParent = new Map<string | null, TreeNode[]>();
+  for (const n of all) {
+    const arr = byParent.get(n.parentId) ?? [];
+    arr.push(n);
+    byParent.set(n.parentId, arr);
+  }
+  const collected: TreeNode[] = [];
+  const walk = (n: TreeNode) => {
+    collected.push(n);
+    for (const child of byParent.get(n.id) ?? []) walk(child);
+  };
+  if (cascade) walk(node);
+  else {
+    collected.push(node);
+    // lift children up one level
+    for (const child of byParent.get(node.id) ?? []) {
+      await db.nodes.update(child.id, { parentId: node.parentId, updatedAt: Date.now() });
+    }
+  }
+
+  const bindings = await db.bindings.where('nodeId').anyOf(collected.map((n) => n.id)).toArray();
+  if (cascade) {
+    // Cascading delete removes the work from the structure entirely, so the
+    // bound browser tabs must go too.
+    for (const binding of bindings) {
+      try {
+        await browser.tabs.remove(binding.tabId);
+      } catch {
+        /* tab already closed */
+      }
+    }
+  }
+  // Non-cascading delete drops only the node; a bound tab stays open in the
+  // browser and reappears in the Inbox once its binding is gone.
+
+  await db.transaction('rw', db.nodes, db.docs, db.bindings, async () => {
+    await db.nodes.bulkDelete(collected.map((n) => n.id));
+    const docs = collected.filter((n) => n.docId).map((n) => n.docId!) as string[];
+    if (docs.length) await db.docs.bulkDelete(docs);
+    if (bindings.length) await db.bindings.bulkDelete(bindings.map((b) => b.tabId));
+  });
+}
+
+/** Moves a node to a new parent / position. */
+export async function moveNode(
+  nodeId: string,
+  newParentId: string | null,
+  beforeId?: string | null,
+  afterId?: string | null,
+): Promise<void> {
+  const node = await db.nodes.get(nodeId);
+  if (!node) return;
+  if (newParentId === nodeId) return;
+  if (newParentId && (await isDescendant(newParentId, nodeId))) return;
+
+  const siblings = (await childrenOf(node.workspaceId, newParentId)).filter((n) => n.id !== nodeId);
+  let prev: string | null = null;
+  let next: string | null = null;
+
+  if (afterId) {
+    const idx = siblings.findIndex((n) => n.id === afterId);
+    const anchor = idx >= 0 ? siblings[idx] : undefined;
+    if (anchor) {
+      prev = anchor.order;
+      next = siblings[idx + 1]?.order ?? null;
+    }
+  } else if (beforeId) {
+    const idx = siblings.findIndex((n) => n.id === beforeId);
+    const anchor = idx >= 0 ? siblings[idx] : undefined;
+    if (anchor) {
+      prev = siblings[idx - 1]?.order ?? null;
+      next = anchor.order;
+    }
+  } else {
+    prev = siblings.at(-1)?.order ?? null;
+  }
+
+  const order = newOrder(prev, next);
+  await db.nodes.update(nodeId, { parentId: newParentId, order, updatedAt: Date.now() });
+}
+
+/** ---------- Docs ---------- */
+
+export async function updateDocContent(docId: string, content: string): Promise<void> {
+  const doc = await db.docs.get(docId);
+  if (!doc) return;
+  const { total, done } = countTasksLocal(content);
+  await db.docs.put({ ...doc, content, updatedAt: Date.now() });
+  const nodes = await db.nodes.where('docId').equals(docId).toArray();
+  for (const node of nodes) {
+    await db.nodes.update(node.id, { tasksTotal: total, tasksDone: done, updatedAt: Date.now() });
+  }
+}
+
+export async function renameDoc(docId: string, title: string): Promise<void> {
+  const doc = await db.docs.get(docId);
+  if (!doc) return;
+  await db.docs.put({ ...doc, title, updatedAt: Date.now() });
+  const nodes = await db.nodes.where('docId').equals(docId).toArray();
+  for (const node of nodes) {
+    await db.nodes.update(node.id, { title, updatedAt: Date.now() });
+  }
+}
+
+/** ---------- Tab bindings ---------- */
+
+export async function bindTab(tabId: number, nodeId: string, tab?: BrowserTab): Promise<void> {
+  const node = await db.nodes.get(nodeId);
+  if (!node) return;
+  const info = tab ?? (await browser.tabs.get(tabId).catch(() => null));
+  // One node ↔ one live tab. Re-binding must evict the previous row, otherwise
+  // a reopened or session-restored tab would leave a dangling binding behind.
+  const stale = await db.bindings.where('nodeId').equals(nodeId).toArray();
+  for (const row of stale) {
+    if (row.tabId !== tabId) await db.bindings.delete(row.tabId);
+  }
+  await db.bindings.put({
+    tabId,
+    windowId: info?.windowId ?? -1,
+    nodeId,
+    lastKnownUrl: info?.url ?? node.url ?? '',
+    lastKnownTitle: info?.title ?? node.title,
+    lastKnownFavIconUrl: info?.favIconUrl ?? node.favIconUrl,
+  });
+  await db.nodes.update(nodeId, {
+    tabState: 'active',
+    url: node.lockUrl ? node.url : (info?.url ?? node.url),
+    favIconUrl: info?.favIconUrl ?? node.favIconUrl,
+    lastAccessedAt: Date.now(),
+    updatedAt: Date.now(),
+  });
+  if (isFirefox) {
+    try {
+      await sessionsTabValues()?.setTabValue?.(tabId, NODE_KEY, nodeId);
+    } catch {
+      /* sessions API unavailable */
+    }
+  }
+}
+
+export async function unbindTab(tabId: number): Promise<string | null> {
+  const binding = await db.bindings.get(tabId);
+  if (!binding) return null;
+  await db.bindings.delete(tabId);
+  return binding.nodeId;
+}
+
+export async function markTabSaved(nodeId: string): Promise<void> {
+  await db.nodes.update(nodeId, { tabState: 'saved', updatedAt: Date.now() });
+}
+
+export async function saveOrderForNode(nodeId: string): Promise<void> {
+  const node = await db.nodes.get(nodeId);
+  if (!node) return;
+  await db.nodes.update(nodeId, { order: node.order, updatedAt: Date.now() });
+}
+
+/**
+ * Mirrors the tree order onto the browser's own tab strip.
+ *
+ * Extensions cannot move a tab into an arbitrary position without knowing the
+ * index, so this walks the flattened tree in document order and moves each live
+ * tab to the matching slot. Only tabs that are both bound and in the same
+ * window participate; unbound (Inbox) tabs keep their relative order at the end
+ * by being ignored.
+ *
+ * Best effort by design: a closed tab or a window switch mid-walk just skips the
+ * row, because the tree — not the strip — is the source of truth.
+ */
+export async function syncBrowserTabOrder(workspaceId: string): Promise<void> {
+  const settings = await getSettings();
+  if (!settings.syncTabOrder) return;
+
+  const all = await db.nodes.where('workspaceId').equals(workspaceId).toArray();
+  const bindings = await db.bindings.toArray();
+  const tabIdByNode = new Map(bindings.map((b) => [b.nodeId, b.tabId]));
+
+  const byParent = new Map<string | null, TreeNode[]>();
+  for (const node of all) {
+    const bucket = byParent.get(node.parentId) ?? [];
+    bucket.push(node);
+    byParent.set(node.parentId, bucket);
+  }
+  for (const bucket of byParent.values()) {
+    bucket.sort((a, b) => compareOrder(a.order, b.order));
+  }
+
+  // Depth-first flatten: a tab's own row comes before its children.
+  const orderedTabIds: number[] = [];
+  const visit = (node: TreeNode) => {
+    const bound = tabIdByNode.get(node.id);
+    if (node.type === 'tab' && bound != null) orderedTabIds.push(bound);
+    for (const child of byParent.get(node.id) ?? []) visit(child);
+  };
+  for (const root of byParent.get(null) ?? []) visit(root);
+  if (orderedTabIds.length < 2) return;
+
+  let windowId: number | null = null;
+  for (const tabId of orderedTabIds) {
+    const binding = bindings.find((b) => b.tabId === tabId);
+    if (binding && binding.windowId >= 0) {
+      windowId = binding.windowId;
+      break;
+    }
+  }
+  if (windowId == null) return;
+
+  const live = (await browser.tabs.query({ windowId })) as BrowserTab[];
+  const liveIds = new Set(live.map((t) => t.id).filter((id): id is number => id != null));
+  const target = orderedTabIds.filter((id) => liveIds.has(id));
+  if (target.length < 2) return;
+
+  // Pinned tabs are anchored at the front by the browser; leave them alone.
+  const firstIndex = live.findIndex((t) => t.id != null && !t.pinned);
+  if (firstIndex < 0) return;
+
+  for (let offset = 0; offset < target.length; offset += 1) {
+    const tabId = target[offset];
+    if (tabId == null) continue;
+    try {
+      await browser.tabs.move(tabId, { windowId, index: firstIndex + offset });
+    } catch {
+      /* tab closed mid-walk */
+    }
+  }
+}
+
+/** Moves a node and keeps the browser tab strip consistent with the new order. */
+export async function moveNodeAndSyncOrder(
+  nodeId: string,
+  newParentId: string | null,
+  beforeId?: string | null,
+  afterId?: string | null,
+): Promise<void> {
+  const node = await db.nodes.get(nodeId);
+  if (!node) return;
+  await moveNode(nodeId, newParentId, beforeId, afterId);
+  await syncBrowserTabOrder(node.workspaceId);
+}
+
+/** Opens (or focuses) a tab for the given node. */
+export async function openNodeTab(nodeId: string, options?: { active?: boolean }): Promise<number | null> {
+  const node = await db.nodes.get(nodeId);
+  if (!node || node.type !== 'tab' || !node.url) return null;
+
+  const binding = await db.bindings.where('nodeId').equals(nodeId).first();
+  if (binding) {
+    try {
+      const tab = await browser.tabs.update(binding.tabId, { active: options?.active ?? true });
+      if (!tab || tab.windowId == null) return null;
+      await browser.windows.update(tab.windowId, { focused: true });
+      return binding.tabId;
+    } catch {
+      await db.bindings.delete(binding.tabId);
+    }
+  }
+
+  const current = await browser.tabs.query({ active: true, currentWindow: true });
+  const tab = await browser.tabs.create({
+    url: node.url,
+    active: options?.active ?? true,
+    windowId: current[0]?.windowId,
+  });
+  if (tab.id != null) {
+    await bindTab(tab.id, nodeId, tab as BrowserTab);
+    return tab.id;
+  }
+  return null;
+}
+
+/** Sleeps a node: closes its browser tab but keeps the node. */
+export async function sleepNode(nodeId: string): Promise<void> {
+  const binding = await db.bindings.where('nodeId').equals(nodeId).first();
+  if (binding) {
+    try {
+      await browser.tabs.remove(binding.tabId);
+    } catch {
+      /* already closed */
+    }
+    await db.bindings.delete(binding.tabId);
+  }
+  await markTabSaved(nodeId);
+}
+
+/** Sleeps all open tabs in a node's subtree (folders included). */
+export async function sleepSubtree(nodeId: string, nodes?: TreeNode[]): Promise<void> {
+  const all = nodes ?? (await db.nodes.where('workspaceId').equals((await db.nodes.get(nodeId))!.workspaceId).toArray());
+  const children = new Map<string | null, TreeNode[]>();
+  for (const n of all) {
+    const arr = children.get(n.parentId) ?? [];
+    arr.push(n);
+    children.set(n.parentId, arr);
+  }
+  const ids: string[] = [];
+  const walk = (id: string) => {
+    ids.push(id);
+    for (const child of children.get(id) ?? []) walk(child.id);
+  };
+  walk(nodeId);
+  for (const id of ids) {
+    await sleepNode(id);
+  }
+}
+
+/** Opens every tab node in a subtree. */
+export async function wakeSubtree(nodeId: string): Promise<void> {
+  const root = await db.nodes.get(nodeId);
+  if (!root) return;
+  const all = await db.nodes.where('workspaceId').equals(root.workspaceId).toArray();
+  const children = new Map<string | null, TreeNode[]>();
+  for (const n of all) {
+    const arr = children.get(n.parentId) ?? [];
+    arr.push(n);
+    children.set(n.parentId, arr);
+  }
+  const ids: string[] = [];
+  const walk = (id: string) => {
+    ids.push(id);
+    for (const child of children.get(id) ?? []) walk(child.id);
+  };
+  walk(nodeId);
+  for (const id of ids) {
+    const node = all.find((n) => n.id === id);
+    if (node?.type === 'tab' && node.tabState === 'saved') {
+      await openNodeTab(id, { active: false });
+    }
+  }
+}
+
+/** ---------- Inbox ---------- */
+
+/**
+ * Removes a tab node from the structure and puts its browser tab back in the
+ * Inbox: the tab stays open, but the node (and its children) leave the tree.
+ *
+ * Children are lifted one level instead of deleted, so sending a folder to the
+ * Inbox never destroys tabs the user still has open.
+ */
+export async function returnNodeToInbox(nodeId: string): Promise<void> {
+  const node = await db.nodes.get(nodeId);
+  if (!node) return;
+  const all = await db.nodes.where('workspaceId').equals(node.workspaceId).toArray();
+
+  // Detach the children before the node disappears so nothing is orphaned.
+  for (const child of all.filter((n) => n.parentId === nodeId)) {
+    await db.nodes.update(child.id, { parentId: node.parentId, updatedAt: Date.now() });
+  }
+
+  const bindings = await db.bindings.where('nodeId').anyOf([nodeId]).toArray();
+  for (const binding of bindings) {
+    await db.bindings.delete(binding.tabId);
+    // Firefox stores the mapping in the session; clear it or the reconcile pass
+    // would bind the tab straight back into the tree.
+    try {
+      await sessionsTabValues()?.removeTabValue?.(binding.tabId, NODE_KEY);
+    } catch {
+      /* sessions API unavailable */
+    }
+  }
+
+  await db.transaction('rw', db.nodes, db.docs, async () => {
+    await db.nodes.delete(nodeId);
+    if (node.docId) await db.docs.delete(node.docId);
+  });
+}
+
+export async function getInboxTabs(): Promise<BrowserTab[]> {
+  const [tabs, bindings] = await Promise.all([
+    browser.tabs.query({ currentWindow: true }),
+    db.bindings.toArray(),
+  ]);
+  const bound = new Set(bindings.map((b) => b.tabId));
+  return (tabs as BrowserTab[]).filter((t) => t.id != null && !bound.has(t.id));
+}
+
+export async function adoptInboxTab(tabId: number, workspaceId: string, parentId: string | null): Promise<TreeNode> {
+  const tab = (await browser.tabs.get(tabId)) as BrowserTab;
+  const node = await createNode({
+    workspaceId,
+    parentId,
+    type: 'tab',
+    title: tab.title || tab.url || 'Вкладка',
+    url: tab.url,
+    favIconUrl: tab.favIconUrl,
+  });
+  await bindTab(tabId, node.id, tab);
+  return node;
+}
+
+export async function setNodeStatus(nodeId: string, status: NodeStatus | undefined): Promise<void> {
+  await updateNode(nodeId, { status });
+}

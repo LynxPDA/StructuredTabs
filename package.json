@@ -1,0 +1,50 @@
+{
+  "name": "structured-tabs",
+  "version": "0.1.0",
+  "description": "Jira Structure-style tab tree for Firefox and Chrome: folders, sleeping tabs, Markdown notes",
+  "main": "index.js",
+  "scripts": {
+    "dev": "wxt",
+    "build": "wxt build",
+    "build:firefox": "wxt build -b firefox",
+    "build:chrome": "wxt build -b chrome",
+    "zip": "wxt zip",
+    "zip:firefox": "wxt zip -b firefox",
+    "zip:chrome": "wxt zip -b chrome",
+    "compile": "tsc --noEmit",
+    "postinstall": "wxt prepare",
+    "icons": "node scripts/make-icons.mjs",
+    "check": "npm run compile && npm run test && npm run build:firefox && npm run build:chrome",
+    "test": "vitest run",
+    "screens": "node scripts/screenshots.mjs",
+    "e2e:tabs": "node scripts/e2e-tabs.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "private": "true",
+  "type": "module",
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/webextension-polyfill": "^0.12.6",
+    "@wxt-dev/module-react": "^1.2.2",
+    "fake-indexeddb": "^6.2.8",
+    "puppeteer": "^26.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7",
+    "wxt": "^0.21.5"
+  },
+  "dependencies": {
+    "@atlaskit/pragmatic-drag-and-drop": "^4.0.0",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@uiw/react-codemirror": "^4.25.14",
+    "dexie": "^4.4.7",
+    "dexie-react-hooks": "^4.4.0",
+    "fractional-indexing": "^4.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  }
+}

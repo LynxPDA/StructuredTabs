@@ -1,0 +1,263 @@
+import { useEffect, useRef, useState } from 'react';
+import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
+import { Icon } from './Icon';
+import { StatusDot, TaskBadge } from './Badges';
+import { useDropState, dropPositionFor, asDragSource, type DragSource } from '@/lib/dnd';
+import type { TreeNode } from '@/lib/types';
+
+export interface TreeRowProps {
+  node: TreeNode;
+  depth: number;
+  hasChildren: boolean;
+  /** Number of tab nodes inside this folder's subtree (active + sleeping). */
+  tabCount?: number;
+  isSelected: boolean;
+  isActiveTab: boolean;
+  isCollapsed: boolean;
+  onToggle: () => void;
+  onOpen: (node: TreeNode) => void;
+  onToggleStatus: (node: TreeNode, status: string | undefined) => void;
+  onRename: (node: TreeNode, title: string) => void;
+  onSleep: (node: TreeNode) => void;
+  onDelete: (node: TreeNode) => void;
+  onSendToInbox: (node: TreeNode) => void;
+  onCreateChild: (node: TreeNode) => void;
+}
+
+function Favicon({ node, isActive }: { node: TreeNode; isActive: boolean }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [node.favIconUrl]);
+
+  if (node.favIconUrl && !failed) {
+    return (
+      <img
+        src={node.favIconUrl}
+        alt=""
+        width={14}
+        height={14}
+        onError={() => setFailed(true)}
+        className={`row-favicon${isActive ? '' : ' row-favicon--asleep'}`}
+      />
+    );
+  }
+  return <Icon name="external" size={12} className="row-favicon row-favicon--missing" />;
+}
+
+export function TreeRow(props: TreeRowProps) {
+  const {
+    node,
+    depth,
+    hasChildren,
+    tabCount,
+    isSelected,
+    isActiveTab,
+    isCollapsed,
+    onToggle,
+    onOpen,
+    onToggleStatus,
+    onRename,
+    onSleep,
+    onDelete,
+    onSendToInbox,
+    onCreateChild,
+  } = props;
+
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(node.customTitle ?? node.title);
+  const [hovered, setHovered] = useState(false);
+  const drop = useDropState();
+  const isDropTarget = drop.targetId === node.id;
+  const canContain = node.type !== 'doc';
+
+  useEffect(() => {
+    const element = rowRef.current;
+    if (!element) return;
+    return draggable({
+      element,
+      dragHandle: element,
+      getInitialData: (): DragSource => ({
+        kind: 'node',
+        nodeId: node.id,
+        workspaceId: node.workspaceId,
+      }),
+      onDragStart: () => setDragging(true),
+      onDrop: () => setDragging(false),
+    });
+  }, [node.id, node.workspaceId]);
+
+  useEffect(() => {
+    const element = rowRef.current;
+    if (!element) return;
+    return dropTargetForElements({
+      element,
+      canDrop: ({ source }) => {
+        const data = asDragSource(source.data);
+        if (data.kind === 'inbox') return canContain;
+        return data.nodeId !== node.id;
+      },
+      getData: ({ input }) => ({
+        targetId: node.id,
+        position: dropPositionFor(element.getBoundingClientRect(), input.clientY, canContain),
+      }),
+    });
+  }, [node.id, canContain]);
+
+  const sleeping = node.type === 'tab' && node.tabState !== 'active';
+  const classes = [
+    'tree-row',
+    isSelected ? 'is-selected' : '',
+    isActiveTab ? 'is-active-tab' : '',
+    dragging ? 'is-dragging' : '',
+    sleeping ? 'is-sleeping' : '',
+    isDropTarget && drop.position === 'inside' ? 'drop-inside' : '',
+    isDropTarget && drop.position === 'before' ? 'drop-before' : '',
+    isDropTarget && drop.position === 'after' ? 'drop-after' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const commitRename = () => {
+    setEditing(false);
+    const next = draft.trim();
+    if (next && next !== (node.customTitle ?? node.title)) onRename(node, next);
+  };
+
+  return (
+    <div
+      ref={rowRef}
+      className={classes}
+      style={{ paddingLeft: 4 + depth * 14 }}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onClick={() => onOpen(node)}
+      onDoubleClick={() => {
+        setDraft(node.customTitle ?? node.title);
+        setEditing(true);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') onOpen(node);
+        if (event.key === 'F2') {
+          setDraft(node.customTitle ?? node.title);
+          setEditing(true);
+        }
+        if (event.key === 'Delete') onDelete(node);
+      }}
+      role="treeitem"
+      aria-selected={isSelected}
+      aria-expanded={hasChildren ? !isCollapsed : undefined}
+      tabIndex={0}
+    >
+      <button
+        type="button"
+        className={`row-caret${hasChildren ? '' : ' row-caret--empty'}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (hasChildren) onToggle();
+        }}
+        aria-label={isCollapsed ? 'Развернуть' : 'Свернуть'}
+        tabIndex={-1}
+      >
+        {hasChildren && (
+          <Icon
+            name="chevron"
+            size={12}
+            style={{ transform: isCollapsed ? 'none' : 'rotate(90deg)' }}
+          />
+        )}
+      </button>
+
+      {node.type === 'folder' && (
+        <Icon name="folder" size={14} className="row-type-icon" fill={!isCollapsed} />
+      )}
+      {node.type === 'doc' && <Icon name="doc" size={14} className="row-type-icon" />}
+      {node.type === 'tab' && <Favicon node={node} isActive={!sleeping} />}
+
+      {editing ? (
+        <input
+          autoFocus
+          className="row-rename"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commitRename}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === 'Enter') commitRename();
+            if (event.key === 'Escape') setEditing(false);
+          }}
+          onClick={(event) => event.stopPropagation()}
+        />
+      ) : (
+        <span className="row-title" title={node.url ?? node.title}>
+          {node.customTitle ?? node.title}
+        </span>
+      )}
+
+      {node.type === 'doc' && <TaskBadge done={node.tasksDone} total={node.tasksTotal} />}
+
+      {node.type === 'folder' && tabCount ? (
+        <span className="row-count">{tabCount}</span>
+      ) : null}
+
+      <span className="row-actions">
+        {(hovered || isSelected) && (
+          <>
+            <button
+              type="button"
+              className="row-action"
+              title="Добавить вложенный элемент"
+              onClick={(event) => {
+                event.stopPropagation();
+                onCreateChild(node);
+              }}
+            >
+              <Icon name="plus" size={12} />
+            </button>
+            {node.type === 'tab' && (
+              <button
+                type="button"
+                className="row-action"
+                title={sleeping ? 'Открыть вкладку' : 'Усыпить (закрыть, сохранив в структуре)'}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onSleep(node);
+                }}
+              >
+                <Icon name={sleeping ? 'sun' : 'moon'} size={12} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="row-action"
+              title="Вернуть в Нераспределённые"
+              onClick={(event) => {
+                event.stopPropagation();
+                onSendToInbox(node);
+              }}
+            >
+              <Icon name="inbox" size={12} />
+            </button>
+            <button
+              type="button"
+              className="row-action row-action--danger"
+              title="Удалить из структуры"
+              onClick={(event) => {
+                event.stopPropagation();
+                onDelete(node);
+              }}
+            >
+              <Icon name="trash" size={12} />
+            </button>
+          </>
+        )}
+        {hovered && (
+          <StatusDot value={node.status} onChange={(status) => onToggleStatus(node, status)} />
+        )}
+        {!hovered && node.status && (
+          <span className={`status-pill status-pill--${node.status}`} title={node.status} />
+        )}
+      </span>
+    </div>
+  );
+}

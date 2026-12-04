@@ -1,0 +1,75 @@
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db, getSettings } from './db';
+import type { DocRecord, Settings, TabBinding, TreeNode, Workspace } from './types';
+
+export function useSettings(): Settings | undefined {
+  return useLiveQuery<Settings | undefined>(() => getSettings(), []);
+}
+
+export function useWorkspaces(): Workspace[] {
+  return useLiveQuery<Workspace[]>(() => db.workspaces.orderBy('order').toArray(), []) ?? [];
+}
+
+export function useWorkspaceNodes(workspaceId: string | null | undefined): TreeNode[] {
+  const nodes = useLiveQuery<TreeNode[] | undefined>(
+    async () =>
+      workspaceId ? db.nodes.where('workspaceId').equals(workspaceId).toArray() : [],
+    [workspaceId],
+  );
+  return nodes ?? [];
+}
+
+export function useDoc(docId: string | null | undefined): DocRecord | undefined {
+  return useLiveQuery<DocRecord | undefined>(
+    async () => (docId ? db.docs.get(docId) : undefined),
+    [docId],
+  );
+}
+
+export function useBindings(): TabBinding[] {
+  return useLiveQuery<TabBinding[]>(() => db.bindings.toArray(), []) ?? [];
+}
+
+export function useBoundTabCount(): number {
+  return useLiveQuery<number>(() => db.bindings.count(), []) ?? 0;
+}
+
+export interface TreeModel {
+  roots: TreeNode[];
+  childrenOf: (parentId: string | null) => TreeNode[];
+}
+
+export function buildTree(nodes: TreeNode[]): TreeModel {
+  const byParent = new Map<string | null, TreeNode[]>();
+  for (const node of nodes) {
+    const bucket = byParent.get(node.parentId) ?? [];
+    bucket.push(node);
+    byParent.set(node.parentId, bucket);
+  }
+  for (const bucket of byParent.values()) {
+    bucket.sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : 0));
+  }
+  return {
+    roots: byParent.get(null) ?? [],
+    childrenOf: (parentId) => byParent.get(parentId) ?? [],
+  };
+}
+
+/** Ids of nodes matching the query plus all of their ancestors. */
+export function matchingNodeIds(nodes: TreeNode[], query: string): Set<string> | null {
+  const q = query.trim().toLowerCase();
+  if (!q) return null;
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const result = new Set<string>();
+  for (const node of nodes) {
+    const haystack = `${node.title} ${node.customTitle ?? ''} ${node.url ?? ''}`.toLowerCase();
+    if (!haystack.includes(q)) continue;
+    let current: TreeNode | undefined = node;
+    while (current) {
+      if (result.has(current.id)) break;
+      result.add(current.id);
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+  }
+  return result;
+}

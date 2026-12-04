@@ -1,0 +1,352 @@
+import { browser } from 'wxt/browser';
+import {
+  db,
+  ensureInitialData,
+  getSettings,
+  orderAfterNode,
+  orderForAppend,
+  saveSettings,
+  uid,
+} from './db';
+import { bindTab, isFirefox } from './actions';
+import { sessionsTabValues, sidePanel, sidebarAction, toolbarAction } from './browser-api';
+import type { NewTabPlacement, TreeNode } from './types';
+
+const NODE_KEY = 'structuredNodeId';
+
+function normalizeUrl(url?: string): string {
+  if (!url) return '';
+  try {
+    const u = new URL(url);
+    u.hash = '';
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
+/** Finds the tree node bound to a browser tab via binding table or Firefox session value. */
+async function nodeIdForTab(tabId: number): Promise<string | null> {
+  const binding = await db.bindings.get(tabId);
+  if (binding) return binding.nodeId;
+  const api = sessionsTabValues();
+  if (api?.getTabValue) {
+    try {
+      const value = await api.getTabValue(tabId, NODE_KEY);
+      if (typeof value === 'string') {
+        const node = await db.nodes.get(value);
+        if (node) return node.id;
+      }
+    } catch {
+      /* tab value unavailable */
+    }
+  }
+  return null;
+}
+
+interface BrowserTabLike {
+  id?: number;
+  windowId: number;
+  url?: string;
+  /** Populated by Firefox/Chromium while the URL is still resolving. */
+  pendingUrl?: string;
+  title?: string;
+  favIconUrl?: string;
+  active: boolean;
+  discarded?: boolean;
+}
+
+/**
+ * Tabs whose `onCreated` fired before a URL was known (`about:blank`, or
+ * `pendingUrl` still empty on a slow page). Their node can only be created once
+ * `onUpdated` delivers a real URL, so the opener is remembered here.
+ */
+const pendingCreate = new Map<number, { openerTabId: number }>();
+
+function isBlankUrl(url: string | undefined): boolean {
+  if (!url) return true;
+  return url === 'about:blank' || url === 'about:newtab' || url === 'about:home';
+}
+
+/** Resolves the parent node for a tab opened from another tab, per settings. */
+async function resolveNewTabParent(
+  openerTabId: number,
+  placement: NewTabPlacement,
+): Promise<{ parent: TreeNode; siblingsAfter: boolean } | null> {
+  if (placement === 'inbox') return null;
+  const openerNodeId = await nodeIdForTab(openerTabId);
+  if (!openerNodeId) return null;
+  const openerNode = await db.nodes.get(openerNodeId);
+  if (!openerNode) return null;
+  if (placement === 'sibling') {
+    return { parent: openerNode, siblingsAfter: true };
+  }
+  return { parent: openerNode, siblingsAfter: false };
+}
+
+/** Creates and binds a tree node for a freshly opened browser tab. */
+async function attachNewTab(
+  tab: BrowserTabLike,
+  openerTabId: number,
+  placement: NewTabPlacement,
+): Promise<boolean> {
+  if (tab.id == null) return false;
+  const url = tab.url ?? tab.pendingUrl;
+  if (isBlankUrl(url)) return false;
+
+  const target = await resolveNewTabParent(openerTabId, placement);
+  if (!target) return false;
+
+  const parentId = target.siblingsAfter ? target.parent.parentId : target.parent.id;
+  const order = target.siblingsAfter
+    ? await orderAfterNode(target.parent.workspaceId, parentId, target.parent.id)
+    : await orderForAppend(target.parent.workspaceId, target.parent.id);
+
+  const now = Date.now();
+  const node: TreeNode = {
+    id: uid(),
+    workspaceId: target.parent.workspaceId,
+    parentId,
+    type: 'tab',
+    order,
+    title: tab.title || (url as string),
+    url,
+    favIconUrl: tab.favIconUrl,
+    collapsed: false,
+    tabState: 'active',
+    createdAt: now,
+    updatedAt: now,
+    lastAccessedAt: now,
+  };
+  await db.nodes.put(node);
+  await bindTab(tab.id, node.id, tab as never);
+  // A sibling dropped next to a collapsed parent would otherwise stay hidden.
+  if (target.siblingsAfter && target.parent.parentId) {
+    const grandParent = await db.nodes.get(target.parent.parentId);
+    if (grandParent?.collapsed) {
+      await db.nodes.update(grandParent.id, { collapsed: false, updatedAt: Date.now() });
+    }
+  }
+  broadcast();
+  return true;
+}
+
+function broadcast(): void {
+  try {
+    new BroadcastChannel('structured-tabs-sync').postMessage({ type: 'changed' });
+  } catch {
+    /* BroadcastChannel unavailable */
+  }
+}
+
+async function setSessionNodeId(tabId: number, nodeId: string): Promise<void> {
+  const api = sessionsTabValues();
+  try {
+    await api?.setTabValue?.(tabId, NODE_KEY, nodeId);
+  } catch {
+    /* sessions API unavailable */
+  }
+}
+
+let syncPromise: Promise<void> | null = null;
+
+/**
+ * Wires the tab lifecycle into IndexedDB. Idempotent: the background entrypoint
+ * and tests can call it more than once without stacking duplicate listeners.
+ * Returns a promise that resolves once the initial reconcile has finished, so
+ * callers can await a consistent state instead of polling.
+ */
+export function createTabSync(): Promise<void> {
+  if (syncPromise) return syncPromise;
+  let ready = false;
+
+  const init = async () => {
+    await ensureInitialData();
+    await reconcileBindings();
+    ready = true;
+  };
+
+  // Firefox: clicking the toolbar button toggles the sidebar.
+  if (isFirefox) {
+    const sidebar = sidebarAction();
+    toolbarAction()?.onClicked.addListener(() => {
+      void sidebar?.toggle?.();
+    });
+  } else {
+    void sidePanel()?.setPanelBehavior({ openPanelOnActionClick: true });
+  }
+
+  syncPromise = init();
+
+  /* ---------------- Tab created ---------------- */
+  browser.tabs.onCreated.addListener(async (tab) => {
+    await syncPromise;
+    if (!ready || tab.id == null) return;
+    const settings = await getSettings();
+    const placement = settings.newTabPlacement ?? 'child';
+
+    // No URL yet: remember the opener and finish in `onUpdated`.
+    if (isBlankUrl(tab.url ?? tab.pendingUrl)) {
+      if (tab.openerTabId != null) {
+        pendingCreate.set(tab.id, { openerTabId: tab.openerTabId });
+      }
+      return;
+    }
+
+    if (tab.openerTabId != null) {
+      const attached = await attachNewTab(tab as BrowserTabLike, tab.openerTabId, placement);
+      if (attached) return;
+    }
+    // Otherwise the tab stays in the Inbox until the user files it.
+  });
+
+  /* ---------------- Tab removed ---------------- */
+  browser.tabs.onRemoved.addListener(async (tabId) => {
+    pendingCreate.delete(tabId);
+    if (!ready) return;
+    const binding = await db.bindings.get(tabId);
+    if (!binding) return;
+    await db.bindings.delete(tabId);
+    await db.nodes.update(binding.nodeId, { tabState: 'saved', updatedAt: Date.now() });
+    broadcast();
+  });
+
+  /* ---------------- Tab updated ---------------- */
+  browser.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+    if (!ready) return;
+    const binding = await db.bindings.get(tabId);
+    if (!binding) {
+      // A tab created before its URL was known: file it now.
+      const pending = pendingCreate.get(tabId);
+      if (pending) {
+        const settings = await getSettings();
+        const attached = await attachNewTab(
+          tab as BrowserTabLike,
+          pending.openerTabId,
+          settings.newTabPlacement ?? 'child',
+        );
+        if (attached) {
+          pendingCreate.delete(tabId);
+          return;
+        }
+        if (!isBlankUrl(tab.url ?? info.url)) pendingCreate.delete(tabId);
+      }
+      // Firefox restores the node id from the session store after a restart.
+      const restoredNodeId = await nodeIdForTab(tabId);
+      if (restoredNodeId) await bindTab(tabId, restoredNodeId, tab as never);
+      return;
+    }
+    const node = await db.nodes.get(binding.nodeId);
+    if (!node) {
+      await db.bindings.delete(tabId);
+      return;
+    }
+
+    const patch: Partial<TreeNode> = { updatedAt: Date.now() };
+    if (info.url != null && info.url !== binding.lastKnownUrl) {
+      patch.url = node.lockUrl ? node.url : info.url;
+      patch.favIconUrl = tab.favIconUrl;
+    }
+    if (info.title != null && info.title !== node.title && !node.customTitle) {
+      patch.title = info.title;
+    }
+    if (tab.discarded) patch.tabState = 'discarded';
+    else if (node.tabState === 'discarded') patch.tabState = 'active';
+
+    await db.nodes.update(node.id, patch);
+    await db.bindings.put({
+      ...binding,
+      lastKnownUrl: info.url ?? binding.lastKnownUrl,
+      lastKnownTitle: info.title ?? binding.lastKnownTitle,
+      lastKnownFavIconUrl: tab.favIconUrl ?? binding.lastKnownFavIconUrl,
+    });
+    broadcast();
+  });
+
+  /* ---------------- Tab activated ---------------- */
+  browser.tabs.onActivated.addListener(async ({ tabId }) => {
+    if (!ready) return;
+    const binding = await db.bindings.get(tabId);
+    const nodeId = binding?.nodeId ?? (await nodeIdForTab(tabId));
+    if (nodeId) await db.nodes.update(nodeId, { lastAccessedAt: Date.now() });
+  });
+
+  /* ---------------- Tab moved ---------------- */
+  browser.tabs.onMoved.addListener(() => {
+    if (ready) broadcast();
+  });
+
+  /* ---------------- Lifecycle ---------------- */
+  browser.runtime.onStartup.addListener(async () => {
+    await ensureInitialData();
+    await reconcileBindings();
+  });
+
+  browser.runtime.onInstalled.addListener(async () => {
+    await ensureInitialData();
+  });
+
+  browser.commands?.onCommand.addListener(async (command) => {
+    if (command !== 'toggle-panel') return;
+    if (isFirefox) {
+      await sidebarAction()?.toggle?.();
+      return;
+    }
+    const window = await browser.windows.getCurrent();
+    if (window?.id != null) await sidePanel()?.open({ windowId: window.id });
+  });
+
+  return syncPromise;
+}
+
+/**
+ * After a browser restart tab IDs change. All nodes that were "active" without a
+ * live binding are matched to open tabs by URL; leftovers become sleeping nodes.
+ */
+export async function reconcileBindings(): Promise<void> {
+  const tabs = (await browser.tabs.query({})) as BrowserTabLike[];
+  const bindings = await db.bindings.toArray();
+  const openByTabId = new Map(
+    tabs.filter((t) => t.id != null).map((t) => [t.id as number, t]),
+  );
+
+  // Drop stale bindings whose tabs no longer exist.
+  for (const binding of bindings) {
+    if (openByTabId.has(binding.tabId)) continue;
+    await db.bindings.delete(binding.tabId);
+    const node = await db.nodes.get(binding.nodeId);
+    if (node && node.tabState !== 'saved') {
+      await db.nodes.update(node.id, { tabState: 'saved', updatedAt: Date.now() });
+    }
+  }
+
+  // Reattach unbound open tabs to previously-active nodes by URL.
+  const boundTabIds = new Set((await db.bindings.toArray()).map((b) => b.tabId));
+  const freeTabs = tabs.filter((t) => t.id != null && !boundTabIds.has(t.id));
+  // Both awake and sleeping nodes are candidates: after a restart Firefox may
+  // restore a tab whose node we already flipped to `saved`, and Chromium has no
+  // session store at all, so matching by URL is the only link back.
+  const candidates = await db.nodes.filter((n) => n.type === 'tab').toArray();
+
+  for (const node of candidates) {
+    const existing = await db.bindings.where('nodeId').equals(node.id).first();
+    if (existing) continue;
+    const url = normalizeUrl(node.url);
+    if (!url) continue;
+    const match = freeTabs.find((t) => normalizeUrl(t.url) === url);
+    if (match?.id != null) {
+      await bindTab(match.id, node.id, match as never);
+      await setSessionNodeId(match.id, node.id);
+      freeTabs.splice(freeTabs.indexOf(match), 1);
+    } else if (node.tabState !== 'saved') {
+      await db.nodes.update(node.id, { tabState: 'saved', updatedAt: Date.now() });
+    }
+  }
+
+  const settings = await getSettings();
+  if (!settings.activeWorkspaceId) {
+    const first = await db.workspaces.orderBy('order').first();
+    if (first) await saveSettings({ activeWorkspaceId: first.id });
+  }
+  broadcast();
+}

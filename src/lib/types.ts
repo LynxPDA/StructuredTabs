@@ -1,0 +1,118 @@
+export type NodeType = 'folder' | 'tab' | 'doc';
+
+export type TabLifecycleState = 'active' | 'discarded' | 'saved';
+
+export type NodeStatus = 'todo' | 'in_progress' | 'blocked' | 'done';
+
+export const STATUS_LABELS: Record<NodeStatus, string> = {
+  todo: 'To Do',
+  in_progress: 'In Progress',
+  blocked: 'Blocked',
+  done: 'Done',
+};
+
+export interface Workspace {
+  id: string;
+  name: string;
+  icon: string;
+  color?: string;
+  order: string;
+  activePeekDocId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface TreeNode {
+  id: string;
+  workspaceId: string;
+  parentId: string | null;
+  type: NodeType;
+  order: string;
+
+  title: string;
+  customTitle?: string;
+  collapsed: boolean;
+  status?: NodeStatus;
+  color?: string;
+  icon?: string;
+
+  // type === 'tab'
+  url?: string;
+  favIconUrl?: string;
+  lockUrl?: boolean;
+  tabState?: TabLifecycleState;
+
+  // type === 'doc'
+  docId?: string;
+  tasksTotal?: number;
+  tasksDone?: number;
+
+  createdAt: number;
+  updatedAt: number;
+  lastAccessedAt?: number;
+}
+
+export interface DocRecord {
+  id: string;
+  workspaceId: string;
+  title: string;
+  content: string;
+  updatedAt: number;
+}
+
+export interface TabBinding {
+  tabId: number;
+  windowId: number;
+  nodeId: string;
+  lastKnownUrl: string;
+  lastKnownTitle?: string;
+  lastKnownFavIconUrl?: string;
+}
+
+export interface MetaRecord {
+  key: string;
+  value: unknown;
+}
+
+export interface Settings {
+  activeWorkspaceId: string | null;
+  peekHeight: number;
+  peekCollapsed: boolean;
+  showInbox: boolean;
+  autoBindOnRestore: boolean;
+  inboxOpen: boolean;
+  /**
+   * Where a tab opened from a structured tab lands:
+   * - `child`   — nested under the tab it was opened from (default)
+   * - `sibling` — right after it, same parent
+   * - `inbox`   — left unsorted for manual filing
+   */
+  newTabPlacement: NewTabPlacement;
+  /** Keep the browser's own tab strip order in sync with tree drags. */
+  syncTabOrder: boolean;
+}
+
+export type NewTabPlacement = 'child' | 'sibling' | 'inbox';
+
+export const DEFAULT_SETTINGS: Settings = {
+  activeWorkspaceId: null,
+  peekHeight: 260,
+  peekCollapsed: false,
+  showInbox: true,
+  autoBindOnRestore: true,
+  inboxOpen: true,
+  newTabPlacement: 'child',
+  syncTabOrder: true,
+};
+
+export interface TabSnapshot {
+  tabId: number;
+  windowId: number;
+  url: string;
+  title: string;
+  favIconUrl?: string;
+  active: boolean;
+  discarded: boolean;
+  audible?: boolean;
+  pinned?: boolean;
+}

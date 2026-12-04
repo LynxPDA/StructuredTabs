@@ -1,0 +1,229 @@
+/**
+ * End-to-end check of new-tab placement against real Chrome.
+ *
+ * Unit tests use a fake browser; this proves the same behaviour with the real
+ * `tabs` API and the real background service worker:
+ *
+ *   1. a tab is bound to a tree node,
+ *   2. a link inside it opens a new tab (`target="_blank"` → openerTabId),
+ *   3. the extension must nest the new tab under that node (or place it next to
+ *      it, or leave it in the Inbox, depending on settings).
+ *
+ * Run with: npm run build:chrome && node scripts/e2e-tabs.mjs
+ */
+import { createServer } from 'node:http';
+import path from 'node:path';
+import puppeteer from 'puppeteer';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const EXT = path.join(ROOT, '.output/chrome-mv3');
+
+const PAGES = {
+  '/parent': `<!doctype html><meta charset="utf-8"><title>Parent page</title>
+    <h1>Parent</h1><a id="link" href="/child" target="_blank">open child</a>`,
+  '/child': `<!doctype html><meta charset="utf-8"><title>Child page</title><h1>Child</h1>`,
+};
+
+const server = createServer((req, res) => {
+  const body = PAGES[req.url] ?? '<!doctype html><title>404</title>404';
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  res.end(body);
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+console.log('test server:', origin);
+
+async function extensionIdOf(browser) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const worker = browser.targets().find((t) => t.type() === 'service_worker');
+    const match = worker && /^chrome-extension:\/\/([a-z]+)\//.exec(worker.url());
+    if (match) return match[1];
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('extension service worker never appeared');
+}
+
+const browser = await puppeteer.launch({
+  headless: true,
+  args: [
+    `--disable-extensions-except=${EXT}`,
+    `--load-extension=${EXT}`,
+    '--no-sandbox',
+    '--disable-dev-shm-usage',
+  ],
+});
+
+let failures = 0;
+const check = (label, ok, detail) => {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? `  ${detail}` : ''}`);
+  if (!ok) failures += 1;
+};
+
+try {
+  const id = await extensionIdOf(browser);
+  const panel = await browser.newPage();
+  await panel.goto(`chrome-extension://${id}/sidepanel.html`, { waitUntil: 'networkidle2' });
+  await panel.waitForSelector('.toolbar', { timeout: 20000 });
+
+  const parentPage = await browser.newPage();
+  await parentPage.goto(`${origin}/parent`, { waitUntil: 'domcontentloaded' });
+
+  // Resolve the real tab id of the parent page via the extension's own API.
+  const parentTabId = await panel.evaluate(async (url) => {
+    const tabs = await chrome.tabs.query({});
+    return tabs.find((t) => t.url === url)?.id ?? null;
+  }, `${origin}/parent`);
+  check('found parent tab', parentTabId != null, `tabId=${parentTabId}`);
+
+  /** Seeds one folder + one bound tab node, returns the node id. */
+  const seedAndBind = (placement) =>
+    panel.evaluate(
+      async ({ tabId, placement: mode }) => {
+        const open = () =>
+          new Promise((resolve, reject) => {
+            const req = indexedDB.open('structuredtabs');
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          });
+        const db = await open();
+        const tx = (fn) =>
+          new Promise((resolve, reject) => {
+            const t = fn(db);
+            t.oncomplete = () => resolve(undefined);
+            t.onerror = () => reject(t.error);
+          });
+
+        await tx((d) => {
+          const t = d.transaction('nodes', 'readwrite');
+          t.objectStore('nodes').clear();
+          return t;
+        });
+        await tx((d) => {
+          const t = d.transaction('bindings', 'readwrite');
+          t.objectStore('bindings').clear();
+          return t;
+        });
+
+        const now = Date.now();
+        const workspaceId = 'ws-e2e';
+        const parentNodeId = 'node-parent';
+
+        await tx((d) => {
+          const t = d.transaction('workspaces', 'readwrite');
+          t.objectStore('workspaces').put({
+            id: workspaceId,
+            name: 'E2E',
+            icon: '🧪',
+            order: 'a0',
+            activePeekDocId: null,
+            createdAt: now,
+            updatedAt: now,
+          });
+          return t;
+        });
+        await tx((d) => {
+          const t = d.transaction('nodes', 'readwrite');
+          t.objectStore('nodes').put({
+            id: parentNodeId,
+            workspaceId,
+            parentId: null,
+            type: 'tab',
+            order: 'a0',
+            title: 'Parent page',
+            url: '',
+            collapsed: false,
+            tabState: 'active',
+            createdAt: now,
+            updatedAt: now,
+          });
+          return t;
+        });
+        await tx((d) => {
+          const t = d.transaction('bindings', 'readwrite');
+          t.objectStore('bindings').put({
+            tabId,
+            windowId: -1,
+            nodeId: parentNodeId,
+            lastKnownUrl: '',
+          });
+          return t;
+        });
+        await tx((d) => {
+          const t = d.transaction('meta', 'readwrite');
+          t.objectStore('meta').put({
+            key: 'settings',
+            value: { activeWorkspaceId: workspaceId, newTabPlacement: mode, syncTabOrder: true },
+          });
+          return t;
+        });
+        db.close();
+        return parentNodeId;
+      },
+      { tabId: parentTabId, placement },
+    );
+
+  /** Reads the node created for the child page, if any. */
+  const readChild = () =>
+    panel.evaluate(async () => {
+      const open = () =>
+        new Promise((resolve, reject) => {
+          const req = indexedDB.open('structuredtabs');
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      const db = await open();
+      const nodes = await new Promise((resolve, reject) => {
+        const t = db.transaction('nodes').objectStore('nodes').getAll();
+        t.onsuccess = () => resolve(t.result);
+        t.onerror = () => reject(t.error);
+      });
+      db.close();
+      const child = nodes.find((n) => (n.url ?? '').includes('/child'));
+      return child ? { parentId: child.parentId, order: child.order, id: child.id } : null;
+    });
+
+  /** Clicks the link that opens a new tab, then waits for the node to appear. */
+  const openChildFromParent = async () => {
+    const pagesBefore = (await browser.pages()).length;
+    await parentPage.bringToFront();
+    await parentPage.click('#link');
+    for (let i = 0; i < 60; i += 1) {
+      if ((await browser.pages()).length > pagesBefore) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    // The background listener writes asynchronously; poll for the node.
+    for (let i = 0; i < 60; i += 1) {
+      const child = await readChild();
+      if (child) return child;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return null;
+  };
+
+  // --- child placement (default) ---
+  await seedAndBind('child');
+  let child = await openChildFromParent();
+  check('child mode: node created', child != null);
+  check('child mode: nested under opener', child?.parentId === 'node-parent', `parentId=${child?.parentId}`);
+
+  // --- sibling placement ---
+  await seedAndBind('sibling');
+  child = await openChildFromParent();
+  check('sibling mode: node created', child != null);
+  check('sibling mode: same level as opener', child?.parentId === null, `parentId=${child?.parentId}`);
+
+  // --- inbox placement ---
+  await seedAndBind('inbox');
+  child = await openChildFromParent();
+  check('inbox mode: no node auto-created', child == null, `child=${JSON.stringify(child)}`);
+
+  const errors = [];
+  panel.on('pageerror', (e) => errors.push(e.message));
+  check('no page errors in panel', errors.length === 0, errors.join('; '));
+} finally {
+  await browser.close();
+  server.close();
+}
+
+console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);
+process.exit(failures === 0 ? 0 : 1);

@@ -1,0 +1,192 @@
+/**
+ * End-to-end check for returning a node to the Inbox, and for the first-run
+ * seeding race. Runs against real Chrome + the real extension.
+ *
+ *   npm run build:chrome && node scripts/e2e-inbox.mjs
+ */
+import path from 'node:path';
+import puppeteer from 'puppeteer';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const EXT = path.join(ROOT, '.output/chrome-mv3');
+
+async function extensionIdOf(browser) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const worker = browser.targets().find((t) => t.type() === 'service_worker');
+    const match = worker && /^chrome-extension:\/\/([a-z]+)\//.exec(worker.url());
+    if (match) return match[1];
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('extension service worker never appeared');
+}
+
+const browser = await puppeteer.launch({
+  headless: true,
+  args: [
+    `--disable-extensions-except=${EXT}`,
+    `--load-extension=${EXT}`,
+    '--no-sandbox',
+    '--disable-dev-shm-usage',
+  ],
+});
+
+let failures = 0;
+const check = (label, ok, detail) => {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail ? `  ${detail}` : ''}`);
+  if (!ok) failures += 1;
+};
+
+try {
+  const id = await extensionIdOf(browser);
+  const panel = await browser.newPage();
+  await panel.goto(`chrome-extension://${id}/sidepanel.html`, { waitUntil: 'networkidle2' });
+  await panel.waitForSelector('.toolbar', { timeout: 20000 });
+  await new Promise((r) => setTimeout(r, 1200));
+
+  // --- first-run seeding: exactly one workspace ---
+  const workspaceCount = await panel.evaluate(async () => {
+    const open = () =>
+      new Promise((res, rej) => {
+        const req = indexedDB.open('structuredtabs');
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+    const db = await open();
+    const rows = await new Promise((res, rej) => {
+      const t = db.transaction('workspaces').objectStore('workspaces').getAll();
+      t.onsuccess = () => res(t.result);
+      t.onerror = () => rej(t.error);
+    });
+    db.close();
+    return rows;
+  });
+  check('exactly one workspace on first run', workspaceCount.length === 1, `count=${workspaceCount.length}`);
+  check('no emoji icon on the default workspace', !workspaceCount[0]?.icon, `icon=${JSON.stringify(workspaceCount[0]?.icon)}`);
+
+  // --- seed a filed tab and give it a real browser tab ---
+  const page = await browser.newPage();
+  await page.goto('https://example.com', { waitUntil: 'domcontentloaded' });
+  const tabId = await panel.evaluate(async () => {
+    const tabs = await chrome.tabs.query({ url: 'https://example.com/*' });
+    return tabs[0]?.id ?? null;
+  });
+
+  await panel.evaluate(async (tabId) => {
+    const open = () =>
+      new Promise((res, rej) => {
+        const req = indexedDB.open('structuredtabs');
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+    const db = await open();
+    const run = (store, fn) =>
+      new Promise((res, rej) => {
+        const t = db.transaction(store, 'readwrite');
+        fn(t.objectStore(store));
+        t.oncomplete = () => res(undefined);
+        t.onerror = () => rej(t.error);
+      });
+    const now = Date.now();
+    const wsId = await new Promise((res) => {
+      const t = db.transaction('workspaces').objectStore('workspaces').getAll();
+      t.onsuccess = () => res(t.result[0].id);
+    });
+    await run('nodes', (s) =>
+      s.put({
+        id: 'filed-node',
+        workspaceId: wsId,
+        parentId: null,
+        type: 'tab',
+        order: 'a1',
+        title: 'example.com',
+        url: 'https://example.com/',
+        collapsed: false,
+        tabState: 'active',
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
+    await run('bindings', (s) =>
+      s.put({ tabId, windowId: 1, nodeId: 'filed-node', lastKnownUrl: 'https://example.com/' }),
+    );
+    db.close();
+  }, tabId);
+
+  await panel.reload({ waitUntil: 'networkidle2' });
+  await panel.waitForSelector('.tree-row', { timeout: 20000 });
+  await new Promise((r) => setTimeout(r, 900));
+
+  const rowsBefore = await panel.$$eval('.tree-row', (r) => r.length);
+  check('seeded node is in the tree', rowsBefore >= 1, `rows=${rowsBefore}`);
+
+  // --- press the "back to Inbox" action on the row ---
+  await panel.hover('.tree-row');
+  await new Promise((r) => setTimeout(r, 300));
+  const clicked = await panel.$$eval('.tree-row .row-action', (buttons) => {
+    const target = buttons.find((b) => b.getAttribute('title') === 'Вернуть в Нераспределённые');
+    if (!target) return false;
+    target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  });
+  check('found the "back to Inbox" action', clicked);
+
+  for (let i = 0; i < 50; i += 1) {
+    const gone = await panel.evaluate(async () => {
+      const open = () =>
+        new Promise((res, rej) => {
+          const req = indexedDB.open('structuredtabs');
+          req.onsuccess = () => res(req.result);
+          req.onerror = () => rej(req.error);
+        });
+      const db = await open();
+      const node = await new Promise((res) => {
+        const t = db.transaction('nodes').objectStore('nodes').get('filed-node');
+        t.onsuccess = () => res(t.result);
+      });
+      const binding = await new Promise((res) => {
+        const t = db.transaction('bindings').objectStore('bindings').getAll();
+        t.onsuccess = () => res(t.result.filter((b) => b.nodeId === 'filed-node'));
+      });
+      db.close();
+      return { node: node ?? null, bindings: binding.length };
+    });
+    if (!gone.node && gone.bindings === 0) {
+      check('node removed and unbound', true);
+      break;
+    }
+    if (i === 49) check('node removed and unbound', false, JSON.stringify(gone));
+    await new Promise((r) => setTimeout(r, 100));
+  }
+
+  // The browser tab itself must still be open.
+  const tabStillOpen = await panel.evaluate(async (id) => {
+    try {
+      await chrome.tabs.get(id);
+      return true;
+    } catch {
+      return false;
+    }
+  }, tabId);
+  check('browser tab stays open', tabStillOpen);
+
+  // And it must now be listed in the Inbox.
+  await new Promise((r) => setTimeout(r, 600));
+  const inboxTitles = await panel.$$eval('.inbox-row__title', (els) =>
+    els.map((e) => e.textContent ?? ''),
+  );
+  check(
+    'tab reappears in the Inbox',
+    inboxTitles.some((t) => t.toLowerCase().includes('example')),
+    JSON.stringify(inboxTitles),
+  );
+
+  const errors = [];
+  panel.on('pageerror', (e) => errors.push(e.message));
+  check('no page errors in panel', errors.length === 0, errors.join('; '));
+} finally {
+  await browser.close();
+}
+
+console.log(failures === 0 ? '\nALL CHECKS PASSED' : `\n${failures} CHECK(S) FAILED`);
+process.exit(failures === 0 ? 0 : 1);

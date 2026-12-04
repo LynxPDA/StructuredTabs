@@ -1,0 +1,325 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { browser } from 'wxt/browser';
+import { Toolbar } from './Toolbar';
+import { TreePanel } from './TreePanel';
+import { InboxPanel } from './InboxPanel';
+import { PeekPanel } from './PeekPanel';
+import {
+  adoptInboxTab,
+  createNode,
+  createWorkspace,
+  deleteNode,
+  deleteWorkspace,
+  moveNodeAndSyncOrder,
+  openNodeTab,
+  renameDoc,
+  renameWorkspace,
+  returnNodeToInbox,
+  sleepNode,
+  sleepSubtree,
+  updateNode,
+} from '@/lib/actions';
+import { db, getSettings, saveSettings } from '@/lib/db';
+import { useBindings, useSettings, useWorkspaceNodes, useWorkspaces } from '@/lib/useData';
+import { useLiveTabs } from '@/lib/useLiveTabs';
+import type { NodeStatus, Settings, TreeNode, Workspace } from '@/lib/types';
+
+function editorUrl(docId: string): string {
+  return browser.runtime.getURL(
+    `/editor.html?docId=${encodeURIComponent(docId)}` as `/editor.html${string}`,
+  );
+}
+
+export function App() {
+  const settings = useSettings();
+  const workspaces = useWorkspaces();
+  const bindings = useBindings();
+  const { tabs, boundTabIds, activeTabId } = useLiveTabs();
+
+  const [query, setQuery] = useState('');
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+
+  const activeWorkspace = useMemo<Workspace | undefined>(() => {
+    if (!workspaces.length) return undefined;
+    return (
+      workspaces.find((ws) => ws.id === settings?.activeWorkspaceId) ?? workspaces[0]
+    );
+  }, [workspaces, settings?.activeWorkspaceId]);
+
+  const workspaceId = activeWorkspace?.id ?? null;
+  const nodes = useWorkspaceNodes(workspaceId);
+
+  const activeTabNodeId = useMemo(() => {
+    if (activeTabId == null) return null;
+    return bindings.find((b) => b.tabId === activeTabId)?.nodeId ?? null;
+  }, [bindings, activeTabId]);
+
+  const peekDocId = useMemo(() => {
+    const docNode = nodes.find((n) => n.docId && n.docId === activeWorkspace?.activePeekDocId);
+    if (activeWorkspace?.activePeekDocId && !docNode) {
+      // The peek doc may point at a doc node that was removed; fall back to none.
+      return null;
+    }
+    return activeWorkspace?.activePeekDocId ?? null;
+  }, [nodes, activeWorkspace?.activePeekDocId]);
+
+  /* ------------------------------ settings ------------------------------ */
+
+  const patchSettings = useCallback(async (patch: Partial<Settings>) => {
+    await saveSettings(patch);
+  }, []);
+
+  useEffect(() => {
+    if (!activeWorkspace) return;
+    if (settings && settings.activeWorkspaceId !== activeWorkspace.id) {
+      void saveSettings({ activeWorkspaceId: activeWorkspace.id });
+    }
+  }, [activeWorkspace, settings]);
+
+  // The background script may not be the one that seeded the DB (fresh install
+  // from the sidebar). Make sure a workspace exists before rendering the tree.
+  useEffect(() => {
+    void (async () => {
+      const count = await db.workspaces.count();
+      if (count === 0) {
+        const created = await createWorkspace('Работа', '');
+        await saveSettings({ activeWorkspaceId: created.id });
+      }
+      await getSettings();
+    })();
+  }, []);
+
+  /* ------------------------------- helpers ------------------------------ */
+
+  const setPeekDoc = useCallback(
+    async (docId: string | null) => {
+      if (!workspaceId) return;
+      await db.workspaces.update(workspaceId, {
+        activePeekDocId: docId,
+        updatedAt: Date.now(),
+      });
+      if (docId) await saveSettings({ peekCollapsed: false });
+    },
+    [workspaceId],
+  );
+
+  const openFullEditor = useCallback((docId: string) => {
+    void browser.tabs.create({ url: editorUrl(docId) });
+  }, []);
+
+  const handleOpenNode = useCallback(
+    (node: TreeNode) => {
+      if (node.type === 'doc' && node.docId) {
+        void setPeekDoc(node.docId);
+        return;
+      }
+      if (node.type === 'tab') {
+        void openNodeTab(node.id);
+        return;
+      }
+      void updateNode(node.id, { collapsed: !node.collapsed });
+    },
+    [setPeekDoc],
+  );
+
+  const handleDelete = useCallback(async (node: TreeNode) => {
+    const hasChildren = nodes.some((n) => n.parentId === node.id);
+    const message = hasChildren
+      ? `Удалить «${node.title}» вместе со всем содержимым?`
+      : `Удалить «${node.title}» из структуры?`;
+    if (!window.confirm(message)) return;
+    await deleteNode(node.id, true);
+  }, [nodes]);
+
+  const handleCreateChild = useCallback(
+    async (node: TreeNode) => {
+      if (!workspaceId) return;
+      if (node.type === 'doc') return;
+      const created = await createNode({
+        workspaceId,
+        parentId: node.id,
+        type: 'folder',
+        title: 'Новая папка',
+      });
+      if (node.collapsed) await updateNode(node.id, { collapsed: false });
+      setSelectedNodeId(created.id);
+    },
+    [workspaceId],
+  );
+
+  const handleToggleCollapse = useCallback(async (node: TreeNode) => {
+    await updateNode(node.id, { collapsed: !node.collapsed });
+  }, []);
+
+  const handleToggleStatus = useCallback(async (node: TreeNode, status: string | undefined) => {
+    await updateNode(node.id, { status: status as NodeStatus | undefined });
+  }, []);
+
+  const handleRename = useCallback(async (node: TreeNode, title: string) => {
+    if (node.type === 'tab') {
+      await updateNode(node.id, { customTitle: title });
+      return;
+    }
+    if (node.type === 'doc' && node.docId) {
+      const withExt = title.endsWith('.md') ? title : `${title}.md`;
+      await updateNode(node.id, { title: withExt });
+      await renameDoc(node.docId, withExt);
+      return;
+    }
+    await updateNode(node.id, { title });
+  }, []);
+
+  const handleMoveNode = useCallback(
+    (input: {
+      nodeId: string;
+      parentId: string | null;
+      beforeId?: string | null;
+      afterId?: string | null;
+    }) => {
+      // Keeps the browser tab strip in step with the tree when enabled.
+      void moveNodeAndSyncOrder(input.nodeId, input.parentId, input.beforeId, input.afterId);
+    },
+    [],
+  );
+
+  const handleAdoptTab = useCallback(
+    async (tabId: number, parentId: string | null) => {
+      if (!workspaceId) return;
+      const node = await adoptInboxTab(tabId, workspaceId, parentId);
+      setSelectedNodeId(node.id);
+    },
+    [workspaceId],
+  );
+
+  /** Takes a node out of the tree and returns its tab to the Inbox. */
+  const handleSendToInbox = useCallback(async (nodeId: string) => {
+    await returnNodeToInbox(nodeId);
+    setSelectedNodeId(null);
+  }, []);
+
+  /* ----------------------------- workspace ------------------------------ */
+
+  const handleCreateWorkspace = useCallback(async () => {
+    const name = window.prompt('Название пространства', 'Новое пространство');
+    if (!name) return;
+    await createWorkspace(name.trim(), '📁');
+  }, []);
+
+  const handleDeleteWorkspace = useCallback(
+    async (ws: Workspace) => {
+      if (workspaces.length === 1) {
+        window.alert('Нельзя удалить последнее пространство.');
+        return;
+      }
+      if (!window.confirm(`Удалить пространство «${ws.name}» со всеми папками и заметками?`)) return;
+      await deleteWorkspace(ws.id);
+    },
+    [workspaces.length],
+  );
+
+  const handleSleepWorkspace = useCallback(async () => {
+    if (!workspaceId) return;
+    for (const node of nodes) {
+      if (node.type === 'tab' && node.tabState !== 'saved') await sleepNode(node.id);
+    }
+  }, [nodes, workspaceId]);
+
+  const handleAddFolder = useCallback(async () => {
+    if (!workspaceId) return;
+    const created = await createNode({
+      workspaceId,
+      parentId: null,
+      type: 'folder',
+      title: 'Новая папка',
+    });
+    setSelectedNodeId(created.id);
+  }, [workspaceId]);
+
+  const handleAddDoc = useCallback(async () => {
+    if (!workspaceId) return;
+    const created = await createNode({
+      workspaceId,
+      parentId: null,
+      type: 'doc',
+      title: 'Заметка.md',
+    });
+    if (created.docId) await setPeekDoc(created.docId);
+    setSelectedNodeId(created.id);
+  }, [workspaceId, setPeekDoc]);
+
+  const handleCollapseAll = useCallback(async () => {
+    for (const node of nodes) {
+      if (node.type === 'folder' && !node.collapsed) {
+        await updateNode(node.id, { collapsed: true });
+      }
+    }
+  }, [nodes]);
+
+  if (!settings || !activeWorkspace) {
+    return <div className="tree-empty">Загрузка StructuredTabs…</div>;
+  }
+
+  return (
+    <div className="app">
+      <Toolbar
+        workspaces={workspaces}
+        activeWorkspace={activeWorkspace}
+        settings={settings}
+        query={query}
+        onQueryChange={setQuery}
+        onSwitchWorkspace={(id) => void saveSettings({ activeWorkspaceId: id })}
+        onCreateWorkspace={() => void handleCreateWorkspace()}
+        onRenameWorkspace={(ws, name) => void renameWorkspace(ws.id, { name })}
+        onDeleteWorkspace={(ws) => void handleDeleteWorkspace(ws)}
+        onSleepWorkspace={() => void handleSleepWorkspace()}
+        onAddFolder={() => void handleAddFolder()}
+        onAddDoc={() => void handleAddDoc()}
+        onOpenSearch={() => undefined}
+        onCollapseAll={() => void handleCollapseAll()}
+      />
+
+      <main className="app__main">
+        <TreePanel
+          nodes={nodes}
+          workspaceId={activeWorkspace.id}
+          query={query}
+          activeTabNodeId={activeTabNodeId}
+          selectedNodeId={selectedNodeId}
+          onSelect={(node) => setSelectedNodeId(node.id)}
+          onOpen={handleOpenNode}
+          onToggleCollapse={(node) => void handleToggleCollapse(node)}
+          onToggleStatus={(node, status) => void handleToggleStatus(node, status)}
+          onRename={(node, title) => void handleRename(node, title)}
+          onSleep={(node) => void sleepNode(node.id)}
+          onDelete={(node) => void handleDelete(node)}
+          onSendToInbox={(node) => void handleSendToInbox(node.id)}
+          onCreateChild={(node) => void handleCreateChild(node)}
+          onMoveNode={handleMoveNode}
+          onAdoptTab={(tabId, parentId) => void handleAdoptTab(tabId, parentId)}
+        />
+
+        {settings.showInbox && (
+          <InboxPanel
+            tabs={tabs}
+            boundTabIds={boundTabIds}
+            activeTabId={activeTabId}
+            open={settings.inboxOpen}
+            onToggleOpen={() => void patchSettings({ inboxOpen: !settings.inboxOpen })}
+            onSendToInbox={(nodeId) => void handleSendToInbox(nodeId)}
+          />
+        )}
+
+        {peekDocId && (
+          <PeekPanel
+            docId={peekDocId}
+            settings={settings}
+            onOpenFull={openFullEditor}
+            onClose={() => void setPeekDoc(null)}
+          />
+        )}
+      </main>
+    </div>
+  );
+}
+
+export { sleepSubtree };

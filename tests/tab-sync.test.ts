@@ -1,0 +1,532 @@
+/**
+ * Background-script behaviour against an in-memory browser: opening, closing and
+ * restoring tabs must keep the tree consistent and never lose a node.
+ */
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { FakeBrowser, waitFor } from './fake-browser';
+import type { TreeNode } from '@/lib/types';
+
+const fake = new FakeBrowser();
+
+type DbModule = typeof import('@/lib/db');
+type ActionsModule = typeof import('@/lib/actions');
+type SyncModule = typeof import('@/lib/tab-sync');
+
+let db: DbModule['db'];
+let actions: ActionsModule;
+let sync: SyncModule;
+let workspaceId: string;
+
+beforeAll(async () => {
+  fake.install();
+  // Modules read `globalThis.chrome` on import, so they load only after install.
+  const dbModule = await import('@/lib/db');
+  db = dbModule.db;
+  actions = await import('@/lib/actions');
+  sync = await import('@/lib/tab-sync');
+});
+
+beforeEach(async () => {
+  fake.tabs.clear();
+  fake.sessionValues.clear();
+  await Promise.all([db.nodes.clear(), db.docs.clear(), db.workspaces.clear(), db.bindings.clear()]);
+  await db.meta.clear();
+  workspaceId = await actions.createWorkspace('Test', '🧪').then((ws) => ws.id);
+  await db.meta.put({ key: 'settings', value: { activeWorkspaceId: workspaceId } });
+});
+
+async function startSync(): Promise<void> {
+  await sync.createTabSync();
+}
+
+describe('tab lifecycle', () => {
+  it('does not create nodes for tabs that stay in the Inbox', async () => {
+    await startSync();
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: 'https://news.example/',
+      title: 'News',
+      active: true,
+    });
+    await fake.onCreated.emit({ ...tab });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(await db.nodes.count()).toBe(0);
+    expect(await db.bindings.count()).toBe(0);
+  });
+
+  it('nests a tab opened from a structured tab under it', async () => {
+    const parentNode = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Parent',
+      url: 'https://parent.example/',
+    });
+    const parentTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://parent.example/',
+      title: 'Parent',
+      active: true,
+    });
+    await actions.bindTab(parentTab.id, parentNode.id, parentTab);
+    await startSync();
+
+    const childTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://child.example/',
+      title: 'Child',
+      active: true,
+      openerTabId: parentTab.id,
+    });
+    await fake.onCreated.emit({ ...childTab });
+    await waitFor(async () => (await db.nodes.count()) === 2);
+
+    const nodes = await db.nodes.toArray();
+    const child = nodes.find((node: TreeNode) => node.url === 'https://child.example/');
+    expect(child?.parentId).toBe(parentNode.id);
+    const binding = child ? await db.bindings.where('nodeId').equals(child.id).first() : undefined;
+    expect(binding?.tabId).toBe(childTab.id);
+  });
+
+  it('flips a bound node to sleeping when its tab closes, keeping url/title', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Docs',
+      url: 'https://docs.example/guide',
+    });
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: 'https://docs.example/guide',
+      title: 'Docs',
+      active: false,
+    });
+    await actions.bindTab(tab.id, node.id, tab);
+    await startSync();
+
+    await fake.closeTab(tab.id);
+    await waitFor(async () => (await db.nodes.get(node.id))?.tabState === 'saved');
+
+    const stored = await db.nodes.get(node.id);
+    expect(stored?.url).toBe('https://docs.example/guide');
+    expect(stored?.title).toBe('Docs');
+    expect(await db.bindings.get(tab.id)).toBeUndefined();
+  });
+
+  it('updates url and title on navigation unless the url is locked', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Start',
+      url: 'https://start.example/',
+    });
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: 'https://start.example/',
+      title: 'Start',
+      active: true,
+    });
+    await actions.bindTab(tab.id, node.id, tab);
+    await startSync();
+
+    await fake.onUpdated.emit(
+      tab.id,
+      { url: 'https://start.example/next', title: 'Next' },
+      { ...tab, url: 'https://start.example/next', title: 'Next' },
+    );
+    await waitFor(async () => (await db.nodes.get(node.id))?.url === 'https://start.example/next');
+
+    await actions.updateNode(node.id, { lockUrl: true });
+    await fake.onUpdated.emit(
+      tab.id,
+      { url: 'https://elsewhere.example/' },
+      { ...tab, url: 'https://elsewhere.example/' },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect((await db.nodes.get(node.id))?.url).toBe('https://start.example/next');
+  });
+});
+
+describe('restart reconciliation', () => {
+  it('rebinds open tabs by url and marks the rest as sleeping', async () => {
+    const openNode = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Still open',
+      url: 'https://open.example/page',
+    });
+    const closedNode = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Closed before restart',
+      url: 'https://closed.example/',
+    });
+    // Simulate pre-restart state: both nodes looked awake, bindings are gone.
+    await actions.updateNode(openNode.id, { tabState: 'active' });
+    await actions.updateNode(closedNode.id, { tabState: 'active' });
+
+    const restored = fake.seedTab({
+      windowId: 1,
+      url: 'https://open.example/page#section',
+      title: 'Still open',
+      active: true,
+    });
+
+    await sync.reconcileBindings();
+
+    const openStored = await db.nodes.get(openNode.id);
+    expect(openStored?.tabState).toBe('active');
+    const binding = await db.bindings.where('nodeId').equals(openNode.id).first();
+    expect(binding?.tabId).toBe(restored.id);
+
+    expect((await db.nodes.get(closedNode.id))?.tabState).toBe('saved');
+  });
+
+  it('wakes a sleeping node into the restored tab instead of duplicating it', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Sleeping',
+      url: 'https://sleep.example/',
+    });
+    await actions.updateNode(node.id, { tabState: 'saved' });
+    const restored = fake.seedTab({
+      windowId: 1,
+      url: 'https://sleep.example/',
+      title: 'Sleeping',
+      active: true,
+    });
+
+    await sync.reconcileBindings();
+
+    const binding = await db.bindings.where('nodeId').equals(node.id).first();
+    expect(binding?.tabId).toBe(restored.id);
+    expect((await db.nodes.get(node.id))?.tabState).toBe('active');
+    expect(await actions.openNodeTab(node.id)).toBe(restored.id);
+  });
+
+  it('drops stale bindings for tabs that no longer exist', async () => {    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Gone',
+      url: 'https://gone.example/',
+    });
+    await actions.bindTab(999, node.id, {
+      id: 999,
+      windowId: 1,
+      url: 'https://gone.example/',
+      title: 'Gone',
+      active: false,
+    });
+
+    await sync.reconcileBindings();
+
+    expect(await db.bindings.get(999)).toBeUndefined();
+    expect((await db.nodes.get(node.id))?.tabState).toBe('saved');
+  });
+});
+
+describe('sleep / wake helpers', () => {
+  it('sleepNode closes the browser tab and keeps the node', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Closable',
+      url: 'https://close.example/',
+    });
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: 'https://close.example/',
+      title: 'Closable',
+      active: false,
+    });
+    await actions.bindTab(tab.id, node.id, tab);
+
+    await actions.sleepNode(node.id);
+
+    expect(fake.tabs.has(tab.id)).toBe(false);
+    expect(await db.nodes.get(node.id)).toBeDefined();
+    expect((await db.nodes.get(node.id))?.tabState).toBe('saved');
+  });
+
+  it('cascading delete closes bound tabs, non-cascading leaves them open', async () => {
+    const keep = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Keep tab',
+      url: 'https://keep.example/',
+    });
+    const keepTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://keep.example/',
+      title: 'Keep tab',
+      active: false,
+    });
+    await actions.bindTab(keepTab.id, keep.id, keepTab);
+
+    await actions.deleteNode(keep.id, false);
+    expect(fake.tabs.has(keepTab.id)).toBe(true);
+
+    const drop = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Drop tab',
+      url: 'https://drop.example/',
+    });
+    const dropTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://drop.example/',
+      title: 'Drop tab',
+      active: false,
+    });
+    await actions.bindTab(dropTab.id, drop.id, dropTab);
+
+    await actions.deleteNode(drop.id, true);
+    expect(fake.tabs.has(dropTab.id)).toBe(false);
+  });
+
+  it('re-binding a node evicts the previous tab row', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Rebind',
+      url: 'https://rebind.example/',
+    });
+    const first = fake.seedTab({
+      windowId: 1,
+      url: 'https://rebind.example/',
+      title: 'Rebind',
+      active: false,
+    });
+    await actions.bindTab(first.id, node.id, first);
+
+    const second = fake.seedTab({
+      windowId: 1,
+      url: 'https://rebind.example/',
+      title: 'Rebind again',
+      active: true,
+    });
+    await actions.bindTab(second.id, node.id, second);
+
+    expect(await db.bindings.get(first.id)).toBeUndefined();
+    expect((await db.bindings.get(second.id))?.nodeId).toBe(node.id);
+  });
+
+  it('sleeping then waking the same node keeps a single binding', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Cycle',
+      url: 'https://cycle.example/',
+    });
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: 'https://cycle.example/',
+      title: 'Cycle',
+      active: false,
+    });
+    await actions.bindTab(tab.id, node.id, tab);
+    await actions.sleepNode(node.id);
+    expect((await db.nodes.get(node.id))?.tabState).toBe('saved');
+
+    const woke = await actions.openNodeTab(node.id);
+    expect(woke).not.toBeNull();
+    expect(await db.bindings.where('nodeId').equals(node.id).count()).toBe(1);
+    expect((await db.nodes.get(node.id))?.tabState).toBe('active');
+  });
+});
+
+describe('new tab placement', () => {
+  async function seedParent() {
+    const parentNode = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Parent',
+      url: 'https://parent.example/',
+    });
+    const parentTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://parent.example/',
+      title: 'Parent',
+      active: true,
+    });
+    await actions.bindTab(parentTab.id, parentNode.id, parentTab);
+    await startSync();
+    return { parentNode, parentTab };
+  }
+
+  async function openChild(openerTabId: number) {
+    const childTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://child.example/',
+      title: 'Child',
+      active: true,
+      openerTabId,
+    });
+    await fake.onCreated.emit({ ...childTab });
+    await waitFor(async () => (await db.nodes.count()) === 2);
+    const nodes = await db.nodes.toArray();
+    return {
+      childTab,
+      child: nodes.find((node: TreeNode) => node.url === 'https://child.example/'),
+    };
+  }
+
+  it('nests the new tab under its opener by default', async () => {
+    const { parentNode, parentTab } = await seedParent();
+    const { child } = await openChild(parentTab.id);
+    expect(child?.parentId).toBe(parentNode.id);
+  });
+
+  it('places the new tab right after its opener in sibling mode', async () => {
+    await db.meta.put({
+      key: 'settings',
+      value: { activeWorkspaceId: workspaceId, newTabPlacement: 'sibling' },
+    });
+    const { parentNode, parentTab } = await seedParent();
+    const { child } = await openChild(parentTab.id);
+
+    // Same parent as the opener, ordered after it.
+    expect(child?.parentId).toBe(parentNode.parentId);
+    expect(child && child.order > parentNode.order).toBe(true);
+  });
+
+  it('keeps the tab in the Inbox in inbox mode', async () => {
+    await db.meta.put({
+      key: 'settings',
+      value: { activeWorkspaceId: workspaceId, newTabPlacement: 'inbox' },
+    });
+    const { parentTab } = await seedParent();
+    const childTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://child.example/',
+      title: 'Child',
+      active: true,
+      openerTabId: parentTab.id,
+    });
+    await fake.onCreated.emit({ ...childTab });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(await db.nodes.count()).toBe(1);
+    expect(await db.bindings.count()).toBe(1);
+  });
+
+  it('files a tab that was created before its URL resolved', async () => {
+    const { parentNode, parentTab } = await seedParent();
+
+    // Browsers fire onCreated with about:blank while the real URL is pending.
+    const childTab = fake.seedTab({
+      windowId: 1,
+      url: 'about:blank',
+      title: '',
+      active: true,
+      openerTabId: parentTab.id,
+    });
+    await fake.onCreated.emit({ ...childTab });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await db.nodes.count()).toBe(1);
+
+    // The URL finally arrives; the deferred opener must still be honoured.
+    const resolved = { ...childTab, url: 'https://late.example/', title: 'Late' };
+    fake.tabs.set(childTab.id, resolved);
+    await fake.onUpdated.emit(childTab.id, { url: 'https://late.example/' }, resolved);
+    await waitFor(async () => (await db.nodes.count()) === 2);
+
+    const child = await db.nodes.toCollection().filter((n) => n.url === 'https://late.example/').first();
+    expect(child?.parentId).toBe(parentNode.id);
+    const binding = child ? await db.bindings.where('nodeId').equals(child.id).first() : undefined;
+    expect(binding?.tabId).toBe(childTab.id);
+  });
+});
+
+describe('browser tab strip order', () => {
+  it('mirrors the tree order onto the strip after a move', async () => {
+    const first = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'First',
+      url: 'https://first.example/',
+    });
+    const second = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Second',
+      url: 'https://second.example/',
+    });
+    const firstTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://first.example/',
+      title: 'First',
+      active: true,
+    });
+    const secondTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://second.example/',
+      title: 'Second',
+      active: false,
+    });
+    await actions.bindTab(firstTab.id, first.id, firstTab);
+    await actions.bindTab(secondTab.id, second.id, secondTab);
+
+    // Drag the second node above the first in the tree.
+    await actions.moveNodeAndSyncOrder(second.id, null, first.id);
+    await waitFor(async () => fake.tabOrder(1)[0] === secondTab.id);
+
+    expect(fake.tabOrder(1)).toEqual([secondTab.id, firstTab.id]);
+  });
+
+  it('leaves the strip untouched when syncing is disabled', async () => {
+    await db.meta.put({
+      key: 'settings',
+      value: { activeWorkspaceId: workspaceId, syncTabOrder: false },
+    });
+    const first = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'First',
+      url: 'https://first.example/',
+    });
+    const second = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Second',
+      url: 'https://second.example/',
+    });
+    const firstTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://first.example/',
+      title: 'First',
+      active: true,
+    });
+    const secondTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://second.example/',
+      title: 'Second',
+      active: false,
+    });
+    await actions.bindTab(firstTab.id, first.id, firstTab);
+    await actions.bindTab(secondTab.id, second.id, secondTab);
+
+    await actions.moveNodeAndSyncOrder(second.id, null, first.id);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(fake.tabOrder(1)).toEqual([firstTab.id, secondTab.id]);
+  });
+});

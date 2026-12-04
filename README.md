@@ -1,0 +1,179 @@
+# StructuredTabs
+
+Jira Structure-style tab manager for Firefox (primary) and Chromium browsers.
+Folders, sleeping tabs and Markdown notes live in the native browser sidebar,
+next to the page you are working on.
+
+![layout](docs/layout.txt)
+
+## What it does
+
+- **Structure tree in the sidebar.** Folders nest to any depth and hold tabs and
+  Markdown notes side by side. Drag rows to reorder or re-parent them; dropping
+  in the middle third of a row nests, the outer thirds reorder.
+- **Sleeping tabs.** Closing a tab that belongs to the structure does not delete
+  it: the node stays in place as a sleeping entry (URL, title and favicon kept).
+  Closing the last browser window works the same way. Explicit delete is a
+  separate action.
+- **Markdown notes.** Any folder can hold `.md` files. A note opens in the bottom
+  sheet of the sidebar — resize it, edit it, tick `- [ ]` checkboxes — while the
+  site on the right stays visible. The same note can be opened as a full tab with
+  Edit / Split / Preview.
+- **Workspaces.** Independent trees ("Work", "Pet project", …) with their own
+  folders, notes and peek-note state.
+- **Inbox.** Every open browser tab that is not part of a workspace is listed at
+  the bottom; drag it into the tree to file it. Pages that belong to the browser
+  or to this extension itself (`about:`, `chrome://`, extension pages) are never
+  listed: a sidebar that lists itself is noise.
+- **New tabs follow their opener.** A link opened from a structured tab lands
+  under it by default. Settings → *Новые вкладки из вкладки* switch this to
+  *next to it* or *leave in the Inbox*. A tab created before its URL resolved
+  (`about:blank` while the page loads) is still filed correctly once the URL
+  arrives.
+- **Tab strip stays in order.** Dragging a node in the tree also reorders the
+  matching browser tabs via `tabs.move`, so the strip above the panel agrees
+  with the tree. Can be turned off from the same menu.
+- **Search.** The toolbar filter matches tab titles, custom titles, URLs and
+  folder names, keeping matched branches visible.
+
+## Layout
+
+```text
+┌─────────────────────────────┬──────────────────────────────────┐
+│ sidebar (native)            │ page (regular browser tabs)      │
+│ ┌─────────────────────────┐ │                                  │
+│ │ workspace ▾  +  ⌕       │ │                                  │
+│ ├─────────────────────────┤ │                                  │
+│ │ ▾ 📁 Epic         2      │ │  the site you are reading        │
+│ │   📄 Plan.md     1/3    │ │                                  │
+│ │   ● GitHub PR  (awake)  │ │                                  │
+│ │   ○ Spec       (asleep) │ │                                  │
+│ ├─────────────────────────┤ │                                  │
+│ │ 📥 Не распределены (3)  │ │                                  │
+│ ├─────────────────────────┤ │                                  │
+│ │ 📄 Plan.md  [Ред|Просм] │ │  ← peek sheet, resizable         │
+│ └─────────────────────────┘ │                                  │
+└─────────────────────────────┴──────────────────────────────────┘
+```
+
+## Development
+
+```bash
+npm install
+npm run dev              # Firefox with the sidebar loaded (auto-reload)
+npm run dev -b chrome    # Chromium side panel
+npm run check            # types + tests + both builds
+```
+
+`npm run build:firefox` and `npm run build:chrome` emit into
+`.output/<browser>-mv3/`; `npm run zip:*` produces store archives.
+
+### Installing the built extension
+
+- **Firefox:** `about:debugging` → *This Firefox* → *Load Temporary Add-on* →
+  pick `.output/firefox-mv3/manifest.json`. The sidebar opens via
+  *View → Sidebar → StructuredTabs*, the toolbar button, or `Alt+Shift+S`.
+- **Chrome/Edge:** `chrome://extensions` → enable Developer mode → *Load
+  unpacked* → select `.output/chrome-mv3`. Click the toolbar icon to open the
+  side panel.
+
+### Visual and end-to-end checks
+
+```bash
+npm run build:chrome
+npm run screens            # → docs/screens/*.png
+npm run e2e:tabs           # real Chrome: new-tab placement modes
+```
+
+`screens` loads the built extension into headless Chrome, seeds a demo tree
+(two folders, nested tabs, a note with checkboxes) and captures the panel in
+its main states. Headless Chrome cannot dock a `side_panel`, so the panel
+document is opened as a normal tab at sidebar size — same React tree, same Dexie
+data, same CSS. `e2e:tabs` is the real-browser counterpart of the unit tests for
+`newTabPlacement`: it opens a `target="_blank"` link from a bound tab and asserts
+where the new node lands.
+
+Screenshots live in `docs/screens/`:
+
+| File           | Shows                                             |
+| -------------- | ------------------------------------------------- |
+| `01-empty.png` | first run, empty workspace                        |
+| `02-tree.png`  | folders, sleeping tabs, `2/4` task badges         |
+| `03-peek.png`  | note open in the peek sheet, preview mode         |
+| `04-menu.png`  | workspace menu with the new tab-placement options |
+
+## Architecture
+
+```text
+src/
+  entrypoints/
+    background.ts        tab events → IndexedDB (single source of truth)
+    sidepanel/           the structure tree UI
+    editor/              full-page markdown editor (/editor.html?docId=…)
+  lib/
+    types.ts             Workspace / TreeNode / DocRecord / Settings
+    db.ts                Dexie schema, fractional ordering, settings
+    actions.ts           tree mutations + tab lifecycle (open/sleep/adopt)
+    tab-sync.ts          browser ↔ tree reconciliation, restart recovery
+    browser-api.ts       typed access to Firefox/Chromium-only APIs
+    useData.ts           live Dexie queries
+    useLiveTabs.ts       live tab list for Inbox
+  components/            TreePanel, TreeRow, InboxPanel, PeekPanel, EditorPage…
+tests/                   vitest suites over the real (fake) IndexedDB layer
+```
+
+Design decisions worth knowing before changing things:
+
+1. **The sidebar is the native one.** Extensions cannot resize the native
+   sidebar programmatically, so the panel is responsive inside whatever width
+   the user drags it to. No content-script overlay is used: that would break on
+   `X-Frame-Options`/CSP pages and on internal browser pages.
+2. **Ordering uses fractional indexes.** `order` is a base62 key from
+   `fractional-indexing`; a drag rewrites one row instead of renumbering
+   siblings. Keys must be compared by code unit (`compareOrder`), never with
+   `localeCompare` — locale collation interleaves `A`/`a` and corrupts the tree.
+3. **Tab identity is not `tabId`.** After a restart every tab gets a new id.
+   Firefox restores the mapping from `sessions.setTabValue`; Chromium falls back
+   to matching open tabs by normalised URL. Unmatched active nodes become
+   sleeping nodes — nothing is dropped.
+4. **`tabState` is the source of truth for sleeping.** `saved` means "no browser
+   tab"; `active`/`discarded` mean a live tab is bound. `bindings` is the bridge
+   table and can always be rebuilt from a reconcile pass.
+5. **Notes are separate rows.** `docs.content` holds the markdown text so the
+   tree query never loads note bodies; task counters are denormalised onto the
+   node to render `3/5` badges without parsing.
+6. **The tree owns the order, the strip follows.** `syncBrowserTabOrder()`
+   flattens the tree depth-first and calls `tabs.move` per bound tab. It is
+   best-effort on purpose: a tab closed mid-walk is skipped, because a stale
+   strip is better than a thrown error. `newTabPlacement` is read from settings
+   on every `onCreated`, so the mode switch needs no restart.
+7. **`onCreated` may not know the URL.** Firefox and Chromium can report a tab
+   as `about:blank` and deliver the real URL in a later `onUpdated`. The opener
+   id is parked in a `pendingCreate` map and the node is built when the URL
+   arrives; without that, such tabs silently landed in the Inbox.
+
+## Not implemented yet
+
+Statuses/badges are stored and editable per node, but aggregation up the tree,
+full-text search inside `.md` bodies, JSON/ZIP export and Firefox Containers are
+still on the roadmap (see `SPEC.md`, stages v1.1/v1.2).
+
+## Testing
+
+```bash
+npm test        # vitest
+npm run compile # tsc --noEmit
+npm run check   # all of the above + both builds
+```
+
+The suites run against a real IndexedDB implementation (`fake-indexeddb`) and an
+in-memory browser shim, so they cover the parts that are easy to break: tab
+lifecycle, restart reconciliation and binding invariants. `web-ext lint` reports
+zero errors for the Firefox build (the remaining warnings come from vendored
+React/micromark code).
+
+## Privacy
+
+Everything stays in local IndexedDB. There are no network requests, no analytics
+and no remote code; the extension only asks for `tabs`, `storage`,
+`unlimitedStorage`, `sessions` (Firefox) and `sidePanel` (Chromium).
