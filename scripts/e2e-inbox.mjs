@@ -28,6 +28,7 @@ const browser = await puppeteer.launch({
     '--no-sandbox',
     '--disable-dev-shm-usage',
   ],
+  protocolTimeout: 60000,
 });
 
 let failures = 0;
@@ -68,7 +69,10 @@ try {
   await page.goto('https://example.com', { waitUntil: 'domcontentloaded' });
   const tabId = await panel.evaluate(async () => {
     const tabs = await chrome.tabs.query({ url: 'https://example.com/*' });
-    return tabs[0]?.id ?? null;
+    // A restored session may already hold example.com tabs; the active one is
+    // the page this script just opened.
+    const active = tabs.find((t) => t.active);
+    return (active ?? tabs[0])?.id ?? null;
   });
 
   await panel.evaluate(async (tabId) => {
@@ -87,9 +91,15 @@ try {
         t.onerror = () => rej(t.error);
       });
     const now = Date.now();
-    const wsId = await new Promise((res) => {
+    const wsId = await new Promise((res, rej) => {
       const t = db.transaction('workspaces').objectStore('workspaces').getAll();
-      t.onsuccess = () => res(t.result[0].id);
+      t.onsuccess = () => {
+        const first = t.result[0];
+        // The sidebar and the worker race on first run; give the seed a moment.
+        if (!first) rej(new Error('no workspace yet'));
+        else res(first.id);
+      };
+      t.onerror = () => rej(t.error);
     });
     await run('nodes', (s) =>
       s.put({
@@ -120,16 +130,26 @@ try {
   check('seeded node is in the tree', rowsBefore >= 1, `rows=${rowsBefore}`);
 
   // --- press the "back to Inbox" action on the row ---
-  await panel.hover('.tree-row');
-  await new Promise((r) => setTimeout(r, 300));
-  const clicked = await panel.$$eval('.tree-row .row-action', (buttons) => {
-    const target = buttons.find((b) => b.getAttribute('title') === 'Вернуть в Нераспределённые');
-    if (!target) return false;
-    target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    return true;
+  // Row actions only render while the row is hovered or selected, so select the
+  // row first: `hover` is unreliable against a scrolling container in headless.
+  const clicked = await panel.evaluate(() => {
+    const row = document.querySelector('.tree-row');
+    if (!row) return 'no row';
+    row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return 'selected';
   });
-  check('found the "back to Inbox" action', clicked);
+  await new Promise((r) => setTimeout(r, 400));
+  const pressed = await panel.evaluate(() => {
+    const buttons = [...document.querySelectorAll('.tree-row .row-action')];
+    const target = buttons.find(
+      (b) => b.getAttribute('title') === 'Вернуть в Нераспределённые',
+    );
+    if (!target) return { found: false, titles: buttons.map((b) => b.getAttribute('title')) };
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return { found: true };
+  });
+  check('found the "back to Inbox" action', pressed.found === true, JSON.stringify(pressed));
 
   for (let i = 0; i < 50; i += 1) {
     const gone = await panel.evaluate(async () => {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { db } from '@/lib/db';
+import { subscribeToChanges } from '@/lib/sync-channel';
 import type { BrowserTab } from '@/lib/actions';
 
 export interface LiveTab {
@@ -83,8 +84,7 @@ export function useLiveTabs(): { tabs: LiveTab[]; boundTabIds: Set<number>; acti
     track(browser.tabs.onAttached as never);
     track(browser.tabs.onDetached as never);
 
-    const channel = new BroadcastChannel('structured-tabs-sync');
-    channel.onmessage = schedule;
+    const unsubscribe = subscribeToChanges(schedule);
     const onFocus = () => schedule();
     window.addEventListener('focus', onFocus);
 
@@ -92,7 +92,7 @@ export function useLiveTabs(): { tabs: LiveTab[]; boundTabIds: Set<number>; acti
       cancelled = true;
       clearTimeout(timer);
       listeners.forEach((off) => off());
-      channel.close();
+      unsubscribe();
       window.removeEventListener('focus', onFocus);
     };
   }, []);

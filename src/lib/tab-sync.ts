@@ -11,6 +11,7 @@ import {
 import { bindTab, isFirefox } from './actions';
 import { sessionsTabValues, sidePanel, sidebarAction, toolbarAction } from './browser-api';
 import type { NewTabPlacement, TreeNode } from './types';
+import { broadcastChange } from './sync-channel';
 
 const NODE_KEY = 'structuredNodeId';
 
@@ -131,13 +132,7 @@ async function attachNewTab(
   return true;
 }
 
-function broadcast(): void {
-  try {
-    new BroadcastChannel('structured-tabs-sync').postMessage({ type: 'changed' });
-  } catch {
-    /* BroadcastChannel unavailable */
-  }
-}
+const broadcast = broadcastChange;
 
 async function setSessionNodeId(tabId: number, nodeId: string): Promise<void> {
   const api = sessionsTabValues();

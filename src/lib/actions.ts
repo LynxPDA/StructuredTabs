@@ -11,6 +11,7 @@ import {
 } from './db';
 import type { DocRecord, NodeStatus, NodeType, TreeNode, Workspace } from './types';
 import { sessionsTabValues } from './browser-api';
+import { broadcastChange } from './sync-channel';
 
 export interface BrowserTab {
   id?: number;
@@ -191,6 +192,7 @@ export async function deleteNode(id: string, cascade: boolean): Promise<void> {
     if (docs.length) await db.docs.bulkDelete(docs);
     if (bindings.length) await db.bindings.bulkDelete(bindings.map((b) => b.tabId));
   });
+  broadcastChange();
 }
 
 /** Moves a node to a new parent / position. */
@@ -514,6 +516,7 @@ export async function returnNodeToInbox(nodeId: string): Promise<void> {
     await db.nodes.delete(nodeId);
     if (node.docId) await db.docs.delete(node.docId);
   });
+  broadcastChange();
 }
 
 export async function getInboxTabs(): Promise<BrowserTab[]> {
