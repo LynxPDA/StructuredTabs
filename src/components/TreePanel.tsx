@@ -29,6 +29,7 @@ export interface TreePanelProps {
   /** Size of the selection, shown in the batch bar. */
   selectedCount: number;
   onSleepSelected: () => void;
+  onWakeSelected: () => void;
   onDeleteSelected: () => void;
   onSendSelectedToInbox: () => void;
   onClearSelection: () => void;
@@ -109,6 +110,7 @@ export function TreePanel(props: TreePanelProps) {
     selectedIds,
     selectedCount,
     onSleepSelected,
+    onWakeSelected,
     onDeleteSelected,
     onSendSelectedToInbox,
     onClearSelection,
@@ -308,6 +310,9 @@ export function TreePanel(props: TreePanelProps) {
           <span className="batch-bar__count">Выбрано: {selectedCount}</span>
           <button type="button" className="batch-bar__action" onClick={onSleepSelected}>
             <Icon name="moon" size={12} /> Усыпить
+          </button>
+          <button type="button" className="batch-bar__action" onClick={onWakeSelected}>
+            <Icon name="wake" size={12} /> Разбудить
           </button>
           <button type="button" className="batch-bar__action" onClick={onSendSelectedToInbox}>
             <Icon name="inbox" size={12} /> В нераспределённые

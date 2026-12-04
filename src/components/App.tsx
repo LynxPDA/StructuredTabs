@@ -313,6 +313,20 @@ export function App() {
     }
   }, [selectedNodes]);
 
+  const handleWakeSelected = useCallback(async () => {
+    const sleeping = selectedNodes.filter(
+      (node) => node.type === 'tab' && node.tabState === 'saved',
+    );
+    if (sleeping.length === 0) return;
+    if (
+      sleeping.length > 15 &&
+      !window.confirm(`Открыть ${sleeping.length} вкладок из выделения?`)
+    ) {
+      return;
+    }
+    for (const node of sleeping) await wakeSubtree(node.id);
+  }, [selectedNodes]);
+
   const handleDeleteSelected = useCallback(async () => {
     if (!selectedNodes.length) return;
     const only = selectedNodes.length === 1 ? selectedNodes[0] : undefined;
@@ -569,6 +583,7 @@ export function App() {
           selectedIds={selection.ids}
           selectedCount={selectedNodes.length}
           onSleepSelected={() => void handleSleepSelected()}
+          onWakeSelected={() => void handleWakeSelected()}
           onDeleteSelected={() => void handleDeleteSelected()}
           onSendSelectedToInbox={() => void handleSendSelectedToInbox()}
           onClearSelection={() => selectOnly(null)}
