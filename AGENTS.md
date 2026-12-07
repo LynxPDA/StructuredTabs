@@ -81,6 +81,19 @@ scripts/           генерация иконок, скриншоты, e2e-пр
 - **`tabState` — источник истины о том, открыта ли вкладка.** `saved` — вкладки в браузере нет; `active`/`discarded` — вкладка жива. Таблица `bindings` — переходный мост, её всегда можно перестроить сверкой.
 - **Документ заметки — отдельная строка.** Тело `.md` лежит в `docs.content`; счётчики задач денормализованы в узел, чтобы рисувать `3/5` без разбора текста.
 
+## 4.1. Проверка в браузерах
+
+Обе проверки обязательны: Chrome ловит логику, Firefox — сайдбар, контейнеры и MV3 event page, которых в Chromium нет.
+
+```bash
+npm run e2e            # Chrome через Puppeteer, 7 наборов
+npm run e2e:firefox    # реальный Firefox через geckodriver, без новых зависимостей
+```
+
+`npm run e2e:firefox` требует собранный `.output/firefox-mv3` и системный Firefox с `geckodriver` в PATH; на Ubuntu со snap это `/snap/bin/geckodriver`, которому нужен флаг `--allow-system-access`, а расширение копируется внутрь `~/snap/firefox/common/`. Скрипт сам находит бинарник Firefox, пропускает `shell`-обёртку `/usr/bin/firefox` (geckodriver принимает только ELF) и убирает временную копию в `finally`.
+
+Что именно проверяет Firefox-прогон, помимо установки аддона: регистрация `sidebar_action`, открытие нативного сайдбара через `SidebarController`, рендер панели, наполнение базы, создание заметки кликом по пустому состоянию и — главное — что заметка переживает закрытие своей вкладки-редактора.
+
 ## 5. Запреты
 
 - Не переходить на content-script overlay вместо нативного сайдбара: это ломается на `X-Frame-Options`, CSP и внутренних страницах браузера.
@@ -166,6 +179,8 @@ scripts/           генерация иконок, скриншоты, e2e-пр
 - Панель в `useLiveTabs` обязана один раз запомнить свой `windowId` через `browser.windows.getCurrent()` при монтировании, а не гадать через `tabs.query({ active: true, currentWindow: true })` в каждом `refresh()`: в момент закрытия активной вкладки такой запрос может кратковременно вернуть пустой массив или сфокусированное соседнее окно.
 - Дебаунс обновления Inbox рассчитан на поток событий, а не на троттлинг фонового документа: `tabs.onRemoved` обязан сразу фильтровать закрытый `tabId` из локального стейта и вызывать `refresh()` без задержки.
 - Синхронизации порядка вкладок браузера в проекте нет и не будет: панель — источник истины для дерева, полоса браузера — для вкладок, и перенос строки не переставляет вкладки. Не возвращать `syncBrowserTabOrder` «для порядка»; `binding.windowId` остаётся справочным полем, а `lastKnownIndex` хранится только для разрешения дубликатов URL при `reconcileBindings()` после рестарта Chromium.
+- Объявление `const` обязано идти **выше** замыкания, которое его читает, даже если вызов происходит позже: `handleNavigate` в `TreePanel.tsx` стоял после `renderNode`, и первый же рендер дерева с строкой падал в TDZ — `ReferenceError: Cannot access '_e' before initialization` — обнуляя весь `#root`. Симптом в E2E: панель рендерится, после клика «Новая заметка» `document.getElementById('root').innerHTML.length === 0`.
+- В `scripts/e2e-firefox.mjs` панель открывается **вкладкой**, а не читается из `SidebarController.browser`: сайдбар хостит `webext-panels.xhtml` с remote `browser`, у которого `contentDocument` в chrome-контексте равен `null`. При этом `SidebarController.isOpen` и `currentID` (внутренний id вида `structuredtabs_local-sidebar-action`) проверяются отдельно — они доказывают, что нативный сайдбар реально открывается.
 - Не смешивать экспорт пространства (`structuredtabs-workspace.json` в ZIP, при импорте всегда создаёт **новое** пространство рядом с существующими) и полный бэкап базы (`structuredtabs-backup.json` в ZIP/JSON, заменяет всю базу после записи страховочного авто-снимка).
 - Firefox E2E на Ubuntu со snap-пакетом Firefox требует `/snap/bin/geckodriver --allow-system-access`, бинарник `/snap/firefox/current/usr/lib/firefox/firefox` и временную копию расширения внутри `~/snap/firefox/common/...` (файлы в `/tmp` изолированы snap-песочницей); навигация на `moz-extension://` запрещена из content-контекста WebDriver и открывается через `moz/context: 'chrome'` + `WebExtensionPolicy`.
 - Каскадное удаление закрывает вкладки браузера; возврат в Inbox — нет. Это разные действия, не смешивать.
