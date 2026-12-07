@@ -19,14 +19,13 @@ import {
   returnNodeToInbox,
   returnToLockedUrl,
   setLockUrl,
+  closeNodeTab,
+  closeSubtree,
   setNodeColor,
-  sleepNode,
-  sleepSubtree,
   subtreeIds,
   updateNode,
-  wakeSubtree,
 } from '@/lib/actions';
-import { db, getSettings, saveSettings } from '@/lib/db';
+import { db, getSettings, orderAfterNode, saveSettings } from '@/lib/db';
 import { buildFolderZip, safeName } from '@/lib/export-zip';
 import { applyImport, planImport, readDirectoryFiles } from '@/lib/import-folder';
 import {
@@ -51,6 +50,7 @@ import {
 import { useLiveTabs } from '@/lib/useLiveTabs';
 import type { AccentKey } from '@/lib/colors';
 import { JiraModal } from './JiraModal';
+import { Dialog, Notice, useDialog } from './Dialog';
 import { syncJiraFolder } from '@/lib/jira-sync';
 import type { JiraConnection } from '@/lib/jira-client';
 import type { JiraFolderConfig } from '@/lib/types';
@@ -79,6 +79,9 @@ export function App() {
       return next;
     });
   }, []);
+  const dialog = useDialog();
+  const [notice, setNotice] = useState<string | null>(null);
+  const notify = useCallback((text: string) => setNotice(text), []);
   const [selection, setSelection] = useState<SelectionState>({ ids: new Set(), anchor: null });
   const selectOnly = useCallback(
     (id: string | null) =>
@@ -178,19 +181,28 @@ export function App() {
     [openDocPage],
   );
 
-  const handleDelete = useCallback(async (node: TreeNode) => {
-    const hasChildren = nodes.some((n) => n.parentId === node.id);
-    const message = hasChildren
-      ? `Удалить «${node.title}» вместе со всем содержимым?`
-      : `Удалить «${node.title}» из структуры?`;
-    if (!window.confirm(message)) return;
-    await deleteNode(node.id, true);
-  }, [nodes]);
+  const handleDelete = useCallback(
+    async (node: TreeNode) => {
+      const hasChildren = nodes.some((n) => n.parentId === node.id);
+      const message = hasChildren
+        ? `Удалить «${node.title}» вместе со всем содержимым? Вкладки будут закрыты.`
+        : `Удалить «${node.title}» из структуры? Открытая вкладка будет закрыта.`;
+      const ok = await dialog.confirm({
+        title: 'Удалить из структуры',
+        message,
+        confirmLabel: 'Удалить',
+        danger: true,
+      });
+      if (!ok) return;
+      await deleteNode(node.id, true);
+    },
+    [dialog, nodes],
+  );
 
   const handleCreateChild = useCallback(
     async (node: TreeNode) => {
       if (!workspaceId) return;
-      if (node.type === 'doc') return;
+      if (node.type !== 'folder') return;
       const created = await createNode({
         workspaceId,
         parentId: node.id,
@@ -286,10 +298,13 @@ export function App() {
     [],
   );
 
-  const handleRefreshJira = useCallback(async (node: TreeNode) => {
-    const outcome = await syncJiraFolder(node.id);
-    if (!outcome.ok && outcome.message) window.alert(outcome.message);
-  }, []);
+  const handleRefreshJira = useCallback(
+    async (node: TreeNode) => {
+      const outcome = await syncJiraFolder(node.id);
+      if (!outcome.ok && outcome.message) notify(outcome.message);
+    },
+    [notify],
+  );
 
   const handleConfigureJira = useCallback((node: TreeNode) => {
     setJiraDialog({ kind: 'folder', node });
@@ -327,32 +342,37 @@ export function App() {
     [],
   );
 
-  const handleReturnToLockedUrl = useCallback(async (node: TreeNode) => {
-    const ok = await returnToLockedUrl(node.id);
-    if (!ok) window.alert('Не удалось вернуться на закреплённый адрес.');
-  }, []);
+  const handleReturnToLockedUrl = useCallback(
+    async (node: TreeNode) => {
+      const ok = await returnToLockedUrl(node.id);
+      if (!ok) notify('Не удалось вернуться на закреплённый адрес.');
+    },
+    [notify],
+  );
 
   /**
-   * Opens every sleeping tab in a folder. A large branch asks first: opening
-   * forty tabs by accident is hard to undo, while the confirm is one click.
+   * Closes every open tab in a folder.
+   *
+   * A pinned row survives and turns grey; an unpinned one leaves the tree. The
+   * count is measured first so a large branch can be confirmed, and so a folder
+   * with nothing open does not ask a pointless question.
    */
-  const handleWakeSubtree = useCallback(
+  const handleCloseSubtree = useCallback(
     async (node: TreeNode) => {
-      const all = nodes;
-      const sleeping = subtreeIds(node.id, all).filter((id) => {
-        const candidate = all.find((n) => n.id === id);
-        return candidate?.type === 'tab' && candidate.tabState === 'saved';
-      });
-      if (sleeping.length === 0) return;
-      if (
-        sleeping.length > 15 &&
-        !window.confirm(`Открыть ${sleeping.length} вкладок из папки «${node.title}»?`)
-      ) {
-        return;
+      const ids = new Set(subtreeIds(node.id, nodes));
+      const open = bindings.filter((binding) => ids.has(binding.nodeId)).length;
+      if (open === 0) return;
+      if (open > 8) {
+        const ok = await dialog.confirm({
+          title: 'Закрыть вкладки папки',
+          message: `Закрыть ${open} открытых вкладок из «${node.title}»?`,
+          confirmLabel: 'Закрыть',
+        });
+        if (!ok) return;
       }
-      await wakeSubtree(node.id);
+      await closeSubtree(node.id, nodes);
     },
-    [nodes],
+    [bindings, dialog, nodes],
   );
 
   /** Takes a node out of the tree and returns its tab to the Inbox. */
@@ -373,31 +393,30 @@ export function App() {
     [nodes, selection.ids],
   );
 
-  const handleSleepSelected = useCallback(async () => {
+  /** Closes the open tabs among the selected rows, one level deep per row. */
+  const handleCloseSelected = useCallback(async () => {
+    if (!selectedNodes.length) return;
     for (const node of selectedNodes) {
-      if (node.type === 'tab' && node.tabState === 'active') await sleepSubtree(node.id);
+      if (node.type === 'tab') {
+        await closeNodeTab(node.id);
+        continue;
+      }
+      await closeSubtree(node.id, nodes);
     }
-  }, [selectedNodes]);
-
-  const handleWakeSelected = useCallback(async () => {
-    const sleeping = selectedNodes.filter(
-      (node) => node.type === 'tab' && node.tabState === 'saved',
-    );
-    if (sleeping.length === 0) return;
-    if (
-      sleeping.length > 15 &&
-      !window.confirm(`Открыть ${sleeping.length} вкладок из выделения?`)
-    ) {
-      return;
-    }
-    for (const node of sleeping) await wakeSubtree(node.id);
-  }, [selectedNodes]);
+    selectOnly(null);
+  }, [nodes, selectOnly, selectedNodes]);
 
   const handleDeleteSelected = useCallback(async () => {
     if (!selectedNodes.length) return;
     const only = selectedNodes.length === 1 ? selectedNodes[0] : undefined;
     const label = only ? `«${only.title}»` : `${selectedNodes.length} узлов`;
-    if (!window.confirm(`Удалить ${label}? Вложенное содержимое тоже будет удалено.`)) return;
+    const ok = await dialog.confirm({
+      title: 'Удалить из структуры',
+      message: `Удалить ${label}? Вложенное содержимое тоже будет удалено, открытые вкладки закроются.`,
+      confirmLabel: 'Удалить',
+      danger: true,
+    });
+    if (!ok) return;
     // Deleting a parent already removes its children; skip rows inside a deleted subtree.
     const doomed = new Set(selectedNodes.map((node) => node.id));
     for (const node of selectedNodes) {
@@ -413,7 +432,7 @@ export function App() {
       if (!nested) await deleteNode(node.id, true);
     }
     selectOnly(null);
-  }, [nodes, selectedNodes, selectOnly]);
+  }, [dialog, nodes, selectedNodes, selectOnly]);
 
   const handleSendSelectedToInbox = useCallback(async () => {
     for (const node of selectedNodes) await returnNodeToInbox(node.id);
@@ -423,52 +442,97 @@ export function App() {
   /* ----------------------------- workspace ------------------------------ */
 
   const handleCreateWorkspace = useCallback(async () => {
-    const name = window.prompt('Название пространства', 'Новое пространство');
+    const name = await dialog.prompt({
+      title: 'Новое пространство',
+      message: 'Название появится в переключателе слева сверху.',
+      value: 'Новое пространство',
+      confirmLabel: 'Создать',
+    });
     if (!name) return;
-    await createWorkspace(name.trim(), '📁');
-  }, []);
+    await createWorkspace(name, '📁');
+  }, [dialog]);
 
   const handleDeleteWorkspace = useCallback(
     async (ws: Workspace) => {
       if (workspaces.length === 1) {
-        window.alert('Нельзя удалить последнее пространство.');
+        notify('Нельзя удалить последнее пространство.');
         return;
       }
-      if (!window.confirm(`Удалить пространство «${ws.name}» со всеми папками и заметками?`)) return;
+      const ok = await dialog.confirm({
+        title: 'Удалить пространство',
+        message: `Удалить «${ws.name}» со всеми папками и заметками?`,
+        confirmLabel: 'Удалить',
+        danger: true,
+      });
+      if (!ok) return;
       await deleteWorkspace(ws.id);
     },
-    [workspaces.length],
+    [dialog, notify, workspaces.length],
   );
 
-  const handleSleepWorkspace = useCallback(async () => {
+  const handleCloseWorkspaceTabs = useCallback(async () => {
     if (!workspaceId) return;
     for (const node of nodes) {
-      if (node.type === 'tab' && node.tabState !== 'saved') await sleepNode(node.id);
+      if (node.type === 'tab') await closeNodeTab(node.id);
     }
   }, [nodes, workspaceId]);
 
+  /**
+   * Where a new folder or note should land.
+   *
+   * "New" must mean "here": a user who selected a row inside a branch expects
+   * the sibling next to it, not a new root at the bottom of the tree. The
+   * active tab stands in when nothing is selected, so the common case of
+   * filing work while reading a page needs no extra click.
+   */
+  const creationSpot = useCallback(async (): Promise<{
+    parentId: string | null;
+    order?: string;
+  }> => {
+    const selected = nodes.filter((node) => selection.ids.has(node.id));
+    const anchor =
+      selected.length === 1
+        ? selected[0]
+        : nodes.find((node) => node.id === activeTabNodeId);
+    if (!anchor) return { parentId: null };
+    if (anchor.type === 'folder') {
+      if (anchor.collapsed) await updateNode(anchor.id, { collapsed: false });
+      return { parentId: anchor.id };
+    }
+    // A tab or a note: place the new row right after it, sharing its parent.
+    const order =
+      workspaceId != null
+        ? await orderAfterNode(workspaceId, anchor.parentId, anchor.id)
+        : undefined;
+    return { parentId: anchor.parentId, ...(order ? { order } : {}) };
+  }, [activeTabNodeId, nodes, selection.ids, workspaceId]);
+
   const handleAddFolder = useCallback(async () => {
     if (!workspaceId) return;
+    const spot = await creationSpot();
     const created = await createNode({
       workspaceId,
-      parentId: null,
+      parentId: spot.parentId,
       type: 'folder',
       title: 'Новая папка',
+      ...(spot.order ? { order: spot.order } : {}),
     });
     selectOnly(created.id);
-  }, [workspaceId]);
+  }, [creationSpot, selectOnly, workspaceId]);
 
   const handleAddDoc = useCallback(async () => {
     if (!workspaceId) return;
+    const spot = await creationSpot();
     const created = await createNode({
       workspaceId,
-      parentId: null,
+      parentId: spot.parentId,
       type: 'doc',
       title: 'Заметка.md',
+      ...(spot.order ? { order: spot.order } : {}),
     });
     if (created.docId) await openDocPage(created.docId);
     selectOnly(created.id);
-  }, [workspaceId, openDocPage]);
+  }, [creationSpot, openDocPage, selectOnly, workspaceId]);
 
   /**
    * Downloads the whole database as JSON. A blob URL keeps the file inside the
@@ -507,22 +571,22 @@ export function App() {
     try {
       parsed = parseBackup(JSON.parse(await file.text()));
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Не удалось прочитать файл.');
+      notify(error instanceof Error ? error.message : 'Не удалось прочитать файл.');
       return;
     }
-    if (
-      !window.confirm(
-        `Заменить все пространства данными из копии? Сейчас: ${workspaces.length} простр., ${nodes.length} узлов.`,
-      )
-    ) {
-      return;
-    }
+    const ok = await dialog.confirm({
+      title: 'Восстановить из копии',
+      message: `Заменить все пространства данными из копии? Сейчас: ${workspaces.length} простр., ${nodes.length} узлов.`,
+      confirmLabel: 'Заменить',
+      danger: true,
+    });
+    if (!ok) return;
     const result = await restoreBackup(parsed);
     selectOnly(null);
-    window.alert(
+    notify(
       `Восстановлено: ${result.workspaces} простр., ${result.nodes} узлов, ${result.docs} заметок.`,
     );
-  }, [nodes.length, workspaces.length]);
+  }, [dialog, nodes.length, notify, selectOnly, workspaces.length]);
 
   /**
    * Hands the user the `userChrome.css` that hides Firefox's tab strip.
@@ -567,18 +631,18 @@ export function App() {
       const files = await readDirectoryFiles(picked);
       const plan = planImport(files);
       if (plan.notes === 0) {
-        window.alert('В папке не нашлось файлов .md.');
+        notify('В папке не нашлось файлов .md.');
         return;
       }
       const root = picked[0]?.webkitRelativePath.split('/')[0] ?? 'Импорт';
       const result = await applyImport(plan, root);
       await saveSettings({ activeWorkspaceId: result.workspaceId });
       selectOnly(null);
-      window.alert(`Импортировано: ${result.docs} заметок, ${result.nodes} узлов.`);
+      notify(`Импортировано: ${result.docs} заметок, ${result.nodes} узлов.`);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Не удалось импортировать папку.');
+      notify(error instanceof Error ? error.message : 'Не удалось импортировать папку.');
     }
-  }, [selectOnly]);
+  }, [notify, selectOnly]);
 
   /** Downloads one branch as a ZIP laid out for an Obsidian vault. */
   const handleExportFolder = useCallback(async (node: TreeNode) => {
@@ -592,9 +656,9 @@ export function App() {
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Не удалось собрать архив.');
+      notify(error instanceof Error ? error.message : 'Не удалось собрать архив.');
     }
-  }, []);
+  }, [notify]);
 
   const handleCollapseAll = useCallback(async () => {
     for (const node of nodes) {
@@ -622,7 +686,8 @@ export function App() {
         onCreateWorkspace={() => void handleCreateWorkspace()}
         onRenameWorkspace={(ws, name) => void renameWorkspace(ws.id, { name })}
         onDeleteWorkspace={(ws) => void handleDeleteWorkspace(ws)}
-        onSleepWorkspace={() => void handleSleepWorkspace()}
+        onCloseWorkspaceTabs={() => void handleCloseWorkspaceTabs()}
+        onToggleShowFilter={() => void patchSettings({ showFilter: !settings.showFilter })}
         onAddFolder={() => void handleAddFolder()}
         onAddDoc={() => void handleAddDoc()}
         onOpenSearch={() => undefined}
@@ -649,8 +714,7 @@ export function App() {
           activeTabNodeId={activeTabNodeId}
           selectedIds={selection.ids}
           selectedCount={selectedNodes.length}
-          onSleepSelected={() => void handleSleepSelected()}
-          onWakeSelected={() => void handleWakeSelected()}
+          onCloseSelected={() => void handleCloseSelected()}
           onDeleteSelected={() => void handleDeleteSelected()}
           onSendSelectedToInbox={() => void handleSendSelectedToInbox()}
           onClearSelection={() => selectOnly(null)}
@@ -661,7 +725,7 @@ export function App() {
           onToggleCollapse={(node) => void handleToggleCollapse(node)}
           onToggleStatus={(node, status) => void handleToggleStatus(node, status)}
           onRename={(node, title) => void handleRename(node, title)}
-          onSleep={(node) => void sleepNode(node.id)}
+          onClose={(node) => void closeNodeTab(node.id)}
           onDelete={(node) => void handleDelete(node)}
           onSendToInbox={(node) => void handleSendToInbox(node.id)}
           onCreateChild={(node) => void handleCreateChild(node)}
@@ -670,7 +734,7 @@ export function App() {
           onExportFolder={(node) => void handleExportFolder(node)}
           onToggleLock={(node) => void handleToggleLock(node)}
           onReturnToLockedUrl={(node) => void handleReturnToLockedUrl(node)}
-          onWakeSubtree={(node) => void handleWakeSubtree(node)}
+          onCloseSubtree={(node) => void handleCloseSubtree(node)}
           driftedLockIds={driftedLockIds}
           onPickColor={(node, color) => void handlePickColor(node, color)}
           expandedId={expandedId}
@@ -694,6 +758,9 @@ export function App() {
         )}
       </main>
 
+      {dialog.request && <Dialog request={dialog.request} onResolve={dialog.resolve} />}
+      <Notice text={notice} onDismiss={() => setNotice(null)} />
+
       {jiraDialog && (
         <JiraModal
           connection={jiraConnections[0]}
@@ -714,5 +781,3 @@ export function App() {
     </div>
   );
 }
-
-export { sleepSubtree };

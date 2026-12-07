@@ -7,7 +7,7 @@ import type { NewTabPlacement, Settings, TreeNode, Workspace } from '@/lib/types
 
 /** Chips are grouped by intent: lifecycle first, then note type, then status. */
 const FILTER_GROUPS: ReadonlyArray<{ label: string; filters: QuickFilter[] }> = [
-  { label: 'Вкладки', filters: ['active', 'sleeping'] },
+  { label: 'Вкладки', filters: ['active', 'closed'] },
   { label: 'Тип', filters: ['docs'] },
   { label: 'Статус', filters: ['todo', 'in_progress', 'blocked', 'done'] },
 ];
@@ -36,7 +36,7 @@ export interface ToolbarProps {
   onCreateWorkspace: () => void;
   onRenameWorkspace: (ws: Workspace, name: string) => void;
   onDeleteWorkspace: (ws: Workspace) => void;
-  onSleepWorkspace: () => void;
+  onCloseWorkspaceTabs: () => void;
   onAddFolder: () => void;
   onAddDoc: () => void;
   onOpenSearch: () => void;
@@ -51,6 +51,8 @@ export interface ToolbarProps {
   onDownloadUserChrome: () => void;
   onImportFolder: () => void;
   onOpenJira: () => void;
+  /** Shows or hides the search row and the filter chips. */
+  onToggleShowFilter: () => void;
 }
 
 export interface ContainerOption {
@@ -72,7 +74,7 @@ export function Toolbar(props: ToolbarProps) {
     onCreateWorkspace,
     onRenameWorkspace,
     onDeleteWorkspace,
-    onSleepWorkspace,
+    onCloseWorkspaceTabs,
     onAddFolder,
     onAddDoc,
     onCollapseAll,
@@ -84,6 +86,7 @@ export function Toolbar(props: ToolbarProps) {
     onDownloadUserChrome,
     onImportFolder,
     onOpenJira,
+    onToggleShowFilter,
   } = props;
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -201,11 +204,11 @@ export function Toolbar(props: ToolbarProps) {
                     type="button"
                     className="menu__item"
                     onClick={() => {
-                      onSleepWorkspace();
+                      onCloseWorkspaceTabs();
                       setMenuOpen(false);
                     }}
                   >
-                    <Icon name="moon" size={12} /> Усыпить все вкладки
+                    <Icon name="close" size={12} /> Закрыть все вкладки
                   </button>
                   <div className="menu__sep" />
                   <div className="menu__label">Новые вкладки из вкладки</div>
@@ -292,7 +295,7 @@ export function Toolbar(props: ToolbarProps) {
                           setMenuOpen(false);
                         }}
                       >
-                        <Icon name="external" size={12} /> Скрыть полосу вкладок
+                        <Icon name="layout" size={12} /> Скрыть полосу вкладок
                       </button>
                     </>
                   )}
@@ -305,7 +308,7 @@ export function Toolbar(props: ToolbarProps) {
                       setMenuOpen(false);
                     }}
                   >
-                    <Icon name="external" size={12} /> Сохранить копию в файл
+                    <Icon name="download" size={12} /> Сохранить копию в файл
                   </button>
                   <button
                     type="button"
@@ -315,7 +318,7 @@ export function Toolbar(props: ToolbarProps) {
                       setMenuOpen(false);
                     }}
                   >
-                    <Icon name="inbox" size={12} /> Восстановить из копии
+                    <Icon name="upload" size={12} /> Восстановить из копии
                   </button>
                   <button
                     type="button"
@@ -325,7 +328,7 @@ export function Toolbar(props: ToolbarProps) {
                       setMenuOpen(false);
                     }}
                   >
-                    <Icon name="folder" size={12} /> Импортировать папку .md
+                    <Icon name="folder-import" size={12} /> Импортировать папку .md
                   </button>
                   <button
                     type="button"
@@ -335,7 +338,7 @@ export function Toolbar(props: ToolbarProps) {
                       setMenuOpen(false);
                     }}
                   >
-                    <Icon name="external" size={12} /> Подключение к Jira
+                    <Icon name="link" size={12} /> Подключение к Jira
                   </button>
                   <div className="menu__sep" />
                   <button
@@ -354,11 +357,21 @@ export function Toolbar(props: ToolbarProps) {
           )}
         </div>
 
-        <button type="button" className="icon-button" title="Новая папка" onClick={onAddFolder}>
-          <Icon name="folder" size={13} />
+        <button
+          type="button"
+          className="icon-button"
+          title="Новая папка (в текущей позиции)"
+          onClick={onAddFolder}
+        >
+          <Icon name="folder-plus" size={13} />
         </button>
-        <button type="button" className="icon-button" title="Новая заметка .md" onClick={onAddDoc}>
-          <Icon name="doc" size={13} />
+        <button
+          type="button"
+          className="icon-button"
+          title="Новая заметка .md (в текущей позиции)"
+          onClick={onAddDoc}
+        >
+          <Icon name="doc-plus" size={13} />
         </button>
         <button
           type="button"
@@ -370,6 +383,15 @@ export function Toolbar(props: ToolbarProps) {
         </button>
         <button
           type="button"
+          className={`icon-button${settings.showFilter ? ' is-active' : ''}`}
+          title="Фильтр и поиск"
+          aria-pressed={settings.showFilter}
+          onClick={onToggleShowFilter}
+        >
+          <Icon name="search" size={13} />
+        </button>
+        <button
+          type="button"
           className={`icon-button${settings.showInbox ? ' is-active' : ''}`}
           title="Показать нераспределённые вкладки"
           onClick={() => void saveSettings({ showInbox: !settings.showInbox })}
@@ -378,6 +400,8 @@ export function Toolbar(props: ToolbarProps) {
         </button>
       </div>
 
+      {settings.showFilter && (
+        <>
       <div className="toolbar__row">
         <label className="search">
           <Icon name="search" size={12} />
@@ -426,6 +450,8 @@ export function Toolbar(props: ToolbarProps) {
           </button>
         )}
       </div>
+        </>
+      )}
     </header>
   );
 }
