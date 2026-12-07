@@ -8,8 +8,9 @@ import {
   saveSettings,
   uid,
 } from './db';
-import { bindTab, dropUnpinnedNode, isFirefox } from './actions';
+import { bindTab, dropUnpinnedNode, hasUserMetadata, isFirefox } from './actions';
 import { isEditorUrl } from './urls';
+import { saveAutoSnapshot } from './snapshots';
 import { sessionsTabValues, sidePanel, sidebarAction, toolbarAction } from './browser-api';
 import type { NewTabPlacement, TreeNode } from './types';
 import { broadcastChange } from './sync-channel';
@@ -147,6 +148,29 @@ async function setSessionNodeId(tabId: number, nodeId: string): Promise<void> {
 let syncPromise: Promise<void> | null = null;
 
 /**
+ * Windows whose closing burst is already being handled.
+ *
+ * Closing a window fires `tabs.onRemoved` once per tab, and the snapshot has to
+ * be taken on the first of them: `windows.onRemoved` arrives only after the last
+ * tab is gone, by which point there is nothing left to save.
+ */
+const closingWindows = new Set<number>();
+
+/** Serialises removals so the snapshot always lands before the first drop. */
+let removeQueue: Promise<void> = Promise.resolve();
+
+function enqueueRemove(task: () => Promise<void>): Promise<void> {
+  removeQueue = removeQueue.then(task, task);
+  return removeQueue;
+}
+
+/** `removeInfo` is Chromium/Firefox shaped but absent from older shims. */
+interface RemovedInfo {
+  windowId?: number;
+  isWindowClosing?: boolean;
+}
+
+/**
  * Wires the tab lifecycle into IndexedDB. Idempotent: the background entrypoint
  * and tests can call it more than once without stacking duplicate listeners.
  * Returns a promise that resolves once the initial reconcile has finished, so
@@ -197,23 +221,23 @@ export function createTabSync(): Promise<void> {
   });
 
   /* ---------------- Tab removed ---------------- */
-  browser.tabs.onRemoved.addListener(async (tabId) => {
+  browser.tabs.onRemoved.addListener((tabId, removeInfo) => {
     pendingCreate.delete(tabId);
-    if (!ready) return;
-    const binding = await db.bindings.get(tabId);
-    if (!binding) return;
-    await db.bindings.delete(tabId);
-    const node = await db.nodes.get(binding.nodeId);
-    if (!node) return;
-    // Closing a pinned tab leaves its row, so the bookmark can be reopened from
-    // the address it remembers. An unpinned row only stood for a live tab, and
-    // keeping it would fill the tree with grey rows nobody asked to keep.
-    if (node.lockUrl) {
-      await db.nodes.update(node.id, { tabState: 'saved', updatedAt: Date.now() });
-    } else {
-      await dropUnpinnedNode(node);
-    }
-    broadcastChange();
+    void enqueueRemove(() =>
+      handleTabRemoved(tabId, removeInfo as RemovedInfo | undefined, ready),
+    );
+  });
+
+  /* ---------------- Window removed ---------------- */
+  // SAFETY: `windows.onRemoved` is present in both engines' runtime but missing
+  // from the Chromium-flavoured generated types; only an optional probe is made.
+  const windowsApi = (browser as unknown as {
+    windows?: { onRemoved?: { addListener: (fn: (windowId: number) => void) => void } };
+  }).windows;
+  windowsApi?.onRemoved?.addListener((windowId: number) => {
+    // The burst is over; a reopened window may reuse the id.
+    closingWindows.delete(windowId);
+    if (ready) broadcastChange();
   });
 
   /* ---------------- Tab updated ---------------- */
@@ -305,6 +329,57 @@ export function createTabSync(): Promise<void> {
   });
 
   return syncPromise;
+}
+
+/**
+ * Handles one closed tab: unbind it, then decide what the row becomes.
+ *
+ * Two rules matter here and both were learned the hard way. A node that is not a
+ * live tab — a note whose editor page was open, a folder the user dragged out —
+ * loses its binding and nothing else; the row and its `.md` body belong to the
+ * tree, not to the browser. And an unpinned row is dropped only when it holds
+ * nothing of the user's: a tab with a title, dates, labels or a note is work,
+ * and closing a window must not take it away.
+ */
+async function handleTabRemoved(
+  tabId: number,
+  removeInfo: RemovedInfo | undefined,
+  ready: boolean,
+): Promise<void> {
+  if (!ready) return;
+
+  // First removal of a closing window: take the snapshot before anything is
+  // deleted. Later events of the same burst find the id already marked.
+  const windowId = removeInfo?.windowId;
+  if (removeInfo?.isWindowClosing === true && windowId != null && !closingWindows.has(windowId)) {
+    closingWindows.add(windowId);
+    try {
+      await saveAutoSnapshot('window_close');
+    } catch {
+      /* a snapshot must never block the close itself */
+    }
+    // A window id can be reused; a stuck marker would suppress the next one.
+    setTimeout(() => closingWindows.delete(windowId), 10_000);
+  }
+
+  const binding = await db.bindings.get(tabId);
+  if (!binding) return;
+  await db.bindings.delete(tabId);
+  const node = await db.nodes.get(binding.nodeId);
+  if (!node) return;
+
+  if (node.type !== 'tab') {
+    // The editor page closed: the note is a reading surface, not a live tab.
+    broadcastChange();
+    return;
+  }
+
+  if (hasUserMetadata(node)) {
+    await db.nodes.update(node.id, { tabState: 'saved', updatedAt: Date.now() });
+  } else {
+    await dropUnpinnedNode(node);
+  }
+  broadcastChange();
 }
 
 /**

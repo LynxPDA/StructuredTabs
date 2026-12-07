@@ -148,7 +148,52 @@ function countTasksLocal(content: string): { total: number; done: number } {
 }
 
 export async function updateNode(id: string, patch: Partial<TreeNode>): Promise<void> {
-  await db.nodes.update(id, { ...patch, updatedAt: Date.now() });
+  const node = await db.nodes.get(id);
+  if (!node) return;
+  const next = withPinnedMetadata(node, patch);
+  await db.nodes.update(id, { ...next, updatedAt: Date.now() });
+}
+
+/** Fields only the user fills in: they mark a row as work, not as a live tab. */
+const METADATA_KEYS = [
+  'customTitle',
+  'inlineNote',
+  'status',
+  'startDate',
+  'dueDate',
+  'labels',
+  'color',
+] as const;
+
+/**
+ * True when the user has attached something of their own to a row.
+ *
+ * Such a node must survive its browser tab closing even without a pin: the tab
+ * was only the surface, while the title, dates and note are the work. Rows with
+ * nothing on them are still thrown away with their tab, which is what keeps a
+ * tree of temporary tabs from turning into a graveyard of grey lines.
+ */
+export function hasUserMetadata(node: TreeNode): boolean {
+  if (node.lockUrl) return true;
+  for (const key of METADATA_KEYS) {
+    const value = node[key];
+    if (Array.isArray(value) ? value.length > 0 : value !== undefined && value !== '') return true;
+  }
+  return false;
+}
+
+/**
+ * Pins a tab row as soon as the user gives it properties.
+ *
+ * Filling in a card is a statement that the row is meant to last, and a row that
+ * silently disappears with its tab right after that is the one surprise this
+ * project cannot afford. `lockUrl` captures nothing here: `bindTab` and
+ * `setLockUrl` already keep the address in step.
+ */
+function withPinnedMetadata(node: TreeNode, patch: Partial<TreeNode>): Partial<TreeNode> {
+  if (node.type !== 'tab' || node.lockUrl) return patch;
+  if (!METADATA_KEYS.some((key) => key in patch)) return patch;
+  return { ...patch, lockUrl: true };
 }
 
 export async function deleteNode(id: string, cascade: boolean): Promise<void> {
@@ -277,7 +322,8 @@ export async function bindTab(tabId: number, nodeId: string, tab?: BrowserTab): 
     lastKnownFavIconUrl: info?.favIconUrl ?? node.favIconUrl,
   });
   await db.nodes.update(nodeId, {
-    tabState: 'active',
+    // `tabState` describes a tab row; a note with an open editor page has none.
+    ...(node.type === 'tab' ? { tabState: 'active' as const } : {}),
     // Remember the container so a sleeping tab reopens in the same identity.
     ...(info && 'cookieStoreId' in info && typeof info.cookieStoreId === 'string'
       ? { cookieStoreId: info.cookieStoreId }
@@ -460,10 +506,10 @@ export async function openNodeTab(nodeId: string, options?: { active?: boolean }
 /**
  * Closes a node's browser tab, keeping or dropping the row.
  *
- * A pinned node is a bookmark: closing its tab leaves the row in place so it
- * can be reopened from the address it remembers. An unpinned node was only ever
- * a live tab, so the row goes with it — otherwise every closed tab would pile
- * up in the tree as a dead grey line.
+ * A row the user has touched — pinned, renamed, dated, annotated — is a
+ * bookmark: closing its tab leaves the row in place so it can be reopened from
+ * the address it remembers. A bare tab was only ever a live tab, so the row goes
+ * with it; otherwise every closed tab would pile up as a dead grey line.
  */
 export async function closeNodeTab(nodeId: string): Promise<void> {
   const node = await db.nodes.get(nodeId);
@@ -482,8 +528,8 @@ export async function closeNodeTab(nodeId: string): Promise<void> {
     }
   }
 
-  if (node.lockUrl) {
-    await markTabSaved(nodeId);
+  if (hasUserMetadata(node)) {
+    await markTabSaved(node.id);
   } else {
     await dropUnpinnedNode(node);
   }
