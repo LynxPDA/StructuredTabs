@@ -28,8 +28,7 @@
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
-  "private": "true",
+  "license": "Apache-2.0",
   "type": "module",
   "devDependencies": {
     "@types/react": "^19.3.3",
@@ -63,5 +62,6 @@
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1"
-  }
+  },
+  "private": true
 }
