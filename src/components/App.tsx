@@ -10,7 +10,7 @@ import {
   createWorkspace,
   deleteNode,
   deleteWorkspace,
-  moveNodeAndSyncOrder,
+  moveNode,
   openNodeTab,
   renameDoc,
   renameWorkspace,
@@ -249,8 +249,7 @@ export function App() {
       beforeId?: string | null;
       afterId?: string | null;
     }) => {
-      // Keeps the browser tab strip in step with the tree when enabled.
-      void moveNodeAndSyncOrder(input.nodeId, input.parentId, input.beforeId, input.afterId);
+      void moveNode(input.nodeId, input.parentId, input.beforeId, input.afterId);
     },
     [],
   );

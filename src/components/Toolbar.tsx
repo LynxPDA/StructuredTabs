@@ -289,20 +289,6 @@ export function Toolbar(props: ToolbarProps) {
                     type="button"
                     className="menu__item"
                     onClick={() =>
-                      void saveSettings({ syncTabOrder: !settings.syncTabOrder })
-                    }
-                  >
-                    <Icon
-                      name={settings.syncTabOrder ? 'check' : 'chevron'}
-                      size={12}
-                      style={{ opacity: settings.syncTabOrder ? 1 : 0.25 }}
-                    />
-                    <span className="menu__item-text">{t('workspace.syncTabOrder')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="menu__item"
-                    onClick={() =>
                       void saveSettings({ confirmDelete: settings.confirmDelete === false })
                     }
                   >

@@ -499,8 +499,8 @@ describe('new tab placement', () => {
   });
 });
 
-describe('browser tab strip order', () => {
-  it('mirrors the tree order onto the strip after a move', async () => {
+describe('moving a row', () => {
+  it('leaves the browser strip untouched: the panel and the strip are separate', async () => {
     const first = await actions.createNode({
       workspaceId,
       parentId: null,
@@ -531,49 +531,13 @@ describe('browser tab strip order', () => {
     await actions.bindTab(secondTab.id, second.id, secondTab);
 
     // Drag the second node above the first in the tree.
-    await actions.moveNodeAndSyncOrder(second.id, null, first.id);
-    await waitFor(async () => fake.tabOrder(1)[0] === secondTab.id);
-
-    expect(fake.tabOrder(1)).toEqual([secondTab.id, firstTab.id]);
-  });
-
-  it('leaves the strip untouched when syncing is disabled', async () => {
-    await db.meta.put({
-      key: 'settings',
-      value: { activeWorkspaceId: workspaceId, syncTabOrder: false },
-    });
-    const first = await actions.createNode({
-      workspaceId,
-      parentId: null,
-      type: 'tab',
-      title: 'First',
-      url: 'https://first.example/',
-    });
-    const second = await actions.createNode({
-      workspaceId,
-      parentId: null,
-      type: 'tab',
-      title: 'Second',
-      url: 'https://second.example/',
-    });
-    const firstTab = fake.seedTab({
-      windowId: 1,
-      url: 'https://first.example/',
-      title: 'First',
-      active: true,
-    });
-    const secondTab = fake.seedTab({
-      windowId: 1,
-      url: 'https://second.example/',
-      title: 'Second',
-      active: false,
-    });
-    await actions.bindTab(firstTab.id, first.id, firstTab);
-    await actions.bindTab(secondTab.id, second.id, secondTab);
-
-    await actions.moveNodeAndSyncOrder(second.id, null, first.id);
+    await actions.moveNode(second.id, null, first.id);
     await new Promise((resolve) => setTimeout(resolve, 30));
 
+    // The tree changed, the strip did not: there is no tab-order syncing left.
+    const rows = await db.nodes.where('workspaceId').equals(workspaceId).toArray();
+    const ordered = rows.sort((a, b) => (a.order < b.order ? -1 : 1));
+    expect(ordered[0]?.id).toBe(second.id);
     expect(fake.tabOrder(1)).toEqual([firstTab.id, secondTab.id]);
   });
 });

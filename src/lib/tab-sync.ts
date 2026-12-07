@@ -466,19 +466,22 @@ export async function reconcileBindings(): Promise<void> {
   for (const node of candidates) {
     const existing = await db.bindings.where('nodeId').equals(node.id).first();
     if (existing) continue;
-    if (!freeTabs.length) break;
 
     const binding = previousByNodeId.get(node.id);
     const ownUrl = normalizeUrl(node.url);
     const lastUrl = normalizeUrl(binding?.lastKnownUrl);
     if (!ownUrl && !lastUrl) continue;
 
-    const match = pickTabForNode(freeTabs, {
-      ownUrl,
-      lastUrl,
-      lastTitle: binding?.lastKnownTitle,
-      lastIndex: binding?.lastKnownIndex,
-    });
+    // No free tabs left, but the remaining rows still have to go to sleep: the
+    // loop must not stop just because the matching is over.
+    const match = freeTabs.length
+      ? pickTabForNode(freeTabs, {
+          ownUrl,
+          lastUrl,
+          lastTitle: binding?.lastKnownTitle,
+          lastIndex: binding?.lastKnownIndex,
+        })
+      : undefined;
     if (match?.id != null) {
       await bindTab(match.id, node.id, match as never);
       await setSessionNodeId(match.id, node.id);

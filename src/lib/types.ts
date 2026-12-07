@@ -138,8 +138,6 @@ export interface Settings {
    * - `inbox`   — left unsorted for manual filing
    */
   newTabPlacement: NewTabPlacement;
-  /** Keep the browser's own tab strip order in sync with tree drags. */
-  syncTabOrder: boolean;
   /** The search row and the filter chips are hidden until asked for. */
   showFilter: boolean;
   /** How a note opens on the right: visual editor first, or raw markdown. */
@@ -159,7 +157,6 @@ export const DEFAULT_SETTINGS: Settings = {
   autoBindOnRestore: true,
   inboxOpen: true,
   newTabPlacement: 'child',
-  syncTabOrder: true,
   showFilter: false,
   editorMode: 'wysiwyg',
 };

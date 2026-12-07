@@ -1,7 +1,6 @@
 import { browser } from 'wxt/browser';
 import {
   childrenOf,
-  compareOrder,
   db,
   getSettings,
   isDescendant,
@@ -375,89 +374,6 @@ export async function saveOrderForNode(nodeId: string): Promise<void> {
   const node = await db.nodes.get(nodeId);
   if (!node) return;
   await db.nodes.update(nodeId, { order: node.order, updatedAt: Date.now() });
-}
-
-/**
- * Mirrors the tree order onto the browser's own tab strip.
- *
- * Extensions cannot move a tab into an arbitrary position without knowing the
- * index, so this walks the flattened tree in document order and moves each live
- * tab to the matching slot. Only tabs that are both bound and in the same
- * window participate; unbound (Inbox) tabs keep their relative order at the end
- * by being ignored.
- *
- * Best effort by design: a closed tab or a window switch mid-walk just skips the
- * row, because the tree — not the strip — is the source of truth.
- */
-export async function syncBrowserTabOrder(workspaceId: string): Promise<void> {
-  const settings = await getSettings();
-  if (!settings.syncTabOrder) return;
-
-  const all = await db.nodes.where('workspaceId').equals(workspaceId).toArray();
-  const bindings = await db.bindings.toArray();
-  const tabIdByNode = new Map(bindings.map((b) => [b.nodeId, b.tabId]));
-
-  const byParent = new Map<string | null, TreeNode[]>();
-  for (const node of all) {
-    const bucket = byParent.get(node.parentId) ?? [];
-    bucket.push(node);
-    byParent.set(node.parentId, bucket);
-  }
-  for (const bucket of byParent.values()) {
-    bucket.sort((a, b) => compareOrder(a.order, b.order));
-  }
-
-  // Depth-first flatten: a tab's own row comes before its children.
-  const orderedTabIds: number[] = [];
-  const visit = (node: TreeNode) => {
-    const bound = tabIdByNode.get(node.id);
-    if (node.type === 'tab' && bound != null) orderedTabIds.push(bound);
-    for (const child of byParent.get(node.id) ?? []) visit(child);
-  };
-  for (const root of byParent.get(null) ?? []) visit(root);
-  if (orderedTabIds.length < 2) return;
-
-  let windowId: number | null = null;
-  for (const tabId of orderedTabIds) {
-    const binding = bindings.find((b) => b.tabId === tabId);
-    if (binding && binding.windowId >= 0) {
-      windowId = binding.windowId;
-      break;
-    }
-  }
-  if (windowId == null) return;
-
-  const live = (await browser.tabs.query({ windowId })) as BrowserTab[];
-  const liveIds = new Set(live.map((t) => t.id).filter((id): id is number => id != null));
-  const target = orderedTabIds.filter((id) => liveIds.has(id));
-  if (target.length < 2) return;
-
-  // Pinned tabs are anchored at the front by the browser; leave them alone.
-  const firstIndex = live.findIndex((t) => t.id != null && !t.pinned);
-  if (firstIndex < 0) return;
-
-  for (let offset = 0; offset < target.length; offset += 1) {
-    const tabId = target[offset];
-    if (tabId == null) continue;
-    try {
-      await browser.tabs.move(tabId, { windowId, index: firstIndex + offset });
-    } catch {
-      /* tab closed mid-walk */
-    }
-  }
-}
-
-/** Moves a node and keeps the browser tab strip consistent with the new order. */
-export async function moveNodeAndSyncOrder(
-  nodeId: string,
-  newParentId: string | null,
-  beforeId?: string | null,
-  afterId?: string | null,
-): Promise<void> {
-  const node = await db.nodes.get(nodeId);
-  if (!node) return;
-  await moveNode(nodeId, newParentId, beforeId, afterId);
-  await syncBrowserTabOrder(node.workspaceId);
 }
 
 /**

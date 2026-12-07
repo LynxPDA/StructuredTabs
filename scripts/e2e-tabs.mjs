@@ -151,7 +151,7 @@ try {
           const t = d.transaction('meta', 'readwrite');
           t.objectStore('meta').put({
             key: 'settings',
-            value: { activeWorkspaceId: workspaceId, newTabPlacement: mode, syncTabOrder: true },
+            value: { activeWorkspaceId: workspaceId, newTabPlacement: mode },
           });
           return t;
         });
