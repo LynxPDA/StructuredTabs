@@ -280,6 +280,55 @@ export function TreePanel(props: TreePanelProps) {
   // the user can actually see — filtered and collapsed rows are not in it.
   const visibleOrder: string[] = [];
 
+  /**
+   * Moves the keyboard focus between rows.
+   *
+   * Rows carry a `data-node-id` attribute instead of refs: the tree is re-created
+   * from scratch on every render, so a ref map would have to be rebuilt in the
+   * same pass and could hold a detached element by the time a key arrives.
+   */
+  const focusRow = (id: string) => {
+    const element = rootRef.current?.querySelector<HTMLElement>(`[data-node-id="${id}"]`);
+    element?.focus();
+  };
+
+  const handleNavigate = useCallback(
+    (node: TreeNode, action: 'prev' | 'next' | 'expand' | 'collapse') => {
+      const index = visibleOrder.indexOf(node.id);
+      if (index === -1) return;
+      if (action === 'prev') {
+        const previous = index > 0 ? visibleOrder[index - 1] : undefined;
+        if (previous) focusRow(previous);
+        return;
+      }
+      if (action === 'next') {
+        const next = visibleOrder[index + 1];
+        if (next) focusRow(next);
+        return;
+      }
+      // Left/right follow the tree pattern: a folder folds first, and only then
+      // does the focus move to the parent; the reverse order when expanding.
+      const isFolder = node.type !== 'doc';
+      if (action === 'collapse') {
+        if (isFolder && !node.collapsed) {
+          onToggleCollapse(node);
+          return;
+        }
+        if (node.parentId) focusRow(node.parentId);
+        return;
+      }
+      if (isFolder && node.collapsed) {
+        onToggleCollapse(node);
+        return;
+      }
+      const next = visibleOrder[index + 1];
+      if (next) focusRow(next);
+    },
+    // `visibleOrder` is rebuilt on every render, so the callback has to follow it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [nodes, onToggleCollapse],
+  );
+
   const renderNode = (node: TreeNode, depth: number) => {
     if (rowRefs.has(node.id)) return;
     rowRefs.add(node.id);
@@ -338,55 +387,6 @@ export function TreePanel(props: TreePanelProps) {
   };
 
   for (const root of tree.roots) renderNode(root, 0);
-
-  /**
-   * Moves the keyboard focus between rows.
-   *
-   * Rows carry a `data-node-id` attribute instead of refs: the tree is re-created
-   * from scratch on every render, so a ref map would have to be rebuilt in the
-   * same pass and could hold a detached element by the time a key arrives.
-   */
-  const focusRow = (id: string) => {
-    const element = rootRef.current?.querySelector<HTMLElement>(`[data-node-id="${id}"]`);
-    element?.focus();
-  };
-
-  const handleNavigate = useCallback(
-    (node: TreeNode, action: 'prev' | 'next' | 'expand' | 'collapse') => {
-      const index = visibleOrder.indexOf(node.id);
-      if (index === -1) return;
-      if (action === 'prev') {
-        const previous = index > 0 ? visibleOrder[index - 1] : undefined;
-        if (previous) focusRow(previous);
-        return;
-      }
-      if (action === 'next') {
-        const next = visibleOrder[index + 1];
-        if (next) focusRow(next);
-        return;
-      }
-      // Left/right follow the tree pattern: a folder folds first, and only then
-      // does the focus move to the parent; the reverse order when expanding.
-      const isFolder = node.type !== 'doc';
-      if (action === 'collapse') {
-        if (isFolder && !node.collapsed) {
-          onToggleCollapse(node);
-          return;
-        }
-        if (node.parentId) focusRow(node.parentId);
-        return;
-      }
-      if (isFolder && node.collapsed) {
-        onToggleCollapse(node);
-        return;
-      }
-      const next = visibleOrder[index + 1];
-      if (next) focusRow(next);
-    },
-    // `visibleOrder` is rebuilt on every render, so the callback has to follow it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [nodes, onToggleCollapse],
-  );
 
   return (
     <DndStateContext.Provider value={drop}>
