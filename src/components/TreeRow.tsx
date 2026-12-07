@@ -286,17 +286,24 @@ export function TreeRow(props: TreeRowProps) {
         </span>
       )}
 
-      {node.type === 'tab' && node.lockUrl && (
+      {node.type === 'tab' && (
         <button
           type="button"
-          className={`row-lock${lockDrifted ? ' is-drifted' : ''}`}
-          title={lockDrifted ? 'Вкладка ушла с закреплённого адреса' : 'Адрес закреплён'}
+          className={`row-lock${node.lockUrl ? ' is-locked' : ''}${lockDrifted ? ' is-drifted' : ''}`}
+          title={
+            lockDrifted
+              ? 'Вкладка ушла с закреплённого адреса — нажмите, чтобы открепить'
+              : node.lockUrl
+                ? 'Адрес закреплён — нажмите, чтобы открепить'
+                : 'Закрепить адрес (режим закладки)'
+          }
+          aria-pressed={node.lockUrl === true}
           onClick={(event) => {
             event.stopPropagation();
             onToggleLock(node);
           }}
         >
-          <Icon name="lock" size={10} />
+          <Icon name={node.lockUrl ? 'lock' : 'unlock'} size={10} />
         </button>
       )}
 
@@ -379,19 +386,6 @@ export function TreeRow(props: TreeRowProps) {
                 }}
               >
                 <Icon name="plus" size={12} />
-              </button>
-            )}
-            {node.type === 'tab' && (
-              <button
-                type="button"
-                className={`row-action${node.lockUrl ? ' is-active' : ''}`}
-                title={node.lockUrl ? 'Открепить адрес' : 'Закрепить адрес (режим закладки)'}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onToggleLock(node);
-                }}
-              >
-                <Icon name={node.lockUrl ? 'lock' : 'unlock'} size={12} />
               </button>
             )}
             {node.type === 'folder' && (

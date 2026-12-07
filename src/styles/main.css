@@ -1031,22 +1031,41 @@ button {
 
 /* A pinned node keeps a bookmark: the lock stays visible so the row does not
    look like an ordinary tab that merely refuses to update. */
+/*
+ * One glyph carries both the state and the toggle, so an unlocked row must not
+ * shout: it stays nearly invisible until the row is hovered.
+ */
 .row-lock {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0 2px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
   border: none;
   border-radius: 3px;
   background: transparent;
   color: var(--fg-faint);
+  opacity: 0;
   cursor: pointer;
+  transition: opacity 0.12s ease, color 0.12s ease;
+}
+
+.tree-row:hover .row-lock,
+.tree-row.is-selected .row-lock,
+.row-lock.is-locked {
+  opacity: 1;
 }
 
 .row-lock:hover {
   color: var(--accent);
   background: var(--bg-active);
+}
+
+/* A bookmark is a property of the row, so it stays visible without hovering. */
+.row-lock.is-locked {
+  color: var(--fg-muted);
 }
 
 /* The live tab left the pinned address; clicking sends it back. */

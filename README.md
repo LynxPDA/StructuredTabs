@@ -181,8 +181,9 @@ folder wake-up, inherited accent colours, expandable tab property cards with
 dates/labels/notes, and Jira Server / Data Center JQL folders. The second
 reworked what happens to a tab when it closes and made notes pleasant to write:
 
-- **A pinned row is a bookmark.** Closing the tab leaves the row in the tree,
-  greyed out and reopenable with a click. Closing an unpinned row drops it and
+- **A pinned row is a bookmark.** One lock glyph on the row shows the state and
+  toggles it; pinned rows keep it visible and closing their tab leaves the row
+  in the tree, greyed out and reopenable with a click. Closing an unpinned row drops it and
   lifts its children, so the tree only shows what is really there.
 - **Deleting from the structure closes the tab.** Bindings go first, which is
   what keeps the removal from racing `tabs.onRemoved`.

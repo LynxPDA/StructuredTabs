@@ -53,6 +53,24 @@ const rowTitles = (panel) =>
     [...document.querySelectorAll('.tree-row')].map((r) => r.textContent.trim().slice(0, 30)),
   );
 
+/** Clicks the single lock glyph that both shows and toggles the pin. */
+const clickLock = async (panel, rowText) => {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const clicked = await panel.evaluate((text) => {
+      const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+        r.textContent.includes(text),
+      );
+      const button = row?.querySelector('.row-lock');
+      if (!button) return false;
+      button.click();
+      return true;
+    }, rowText);
+    if (clicked) return true;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return false;
+};
+
 /** Hovers a row so its action buttons mount, then clicks one by title. */
 const clickRowAction = async (panel, rowText, title) => {
   const point = await panel.evaluate((text) => {
@@ -119,11 +137,54 @@ try {
   const opened = await readNode(panel, 'n-mdn');
   check('clicking a closed row reopens it', opened?.tabState === 'active', opened?.tabState);
 
-  // Pinning makes the row outlive its tab.
-  const pinned = await clickRowAction(panel, 'MDN', 'Закрепить адрес (режим закладки)');
-  check('a row offers a pin action', pinned);
+  // Pinning makes the row outlive its tab. One glyph carries the state and the
+  // toggle, so there must never be a second lock sitting next to it.
+  const lockCount = await panel.evaluate(() => {
+    const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+      r.textContent.includes('MDN'),
+    );
+    return row?.querySelectorAll('.row-lock').length ?? -1;
+  });
+  check('a tab row has exactly one lock glyph', lockCount === 1, `locks=${lockCount}`);
+  const pinned = await clickLock(panel, 'MDN');
+  check('the lock glyph pins the row', pinned);
   await new Promise((r) => setTimeout(r, 500));
   check('the pin is stored', (await readNode(panel, 'n-mdn'))?.lockUrl === true);
+  // `opacity` is animated, so measure after the transition has settled.
+  await new Promise((r) => setTimeout(r, 350));
+  const pinnedGlyph = await panel.evaluate(() => {
+    const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+      r.textContent.includes('MDN'),
+    );
+    const lock = row?.querySelector('.row-lock');
+    return {
+      count: row?.querySelectorAll('.row-lock').length ?? -1,
+      locked: lock?.classList.contains('is-locked') === true,
+      title: lock?.title ?? '',
+      // A pinned row must show the glyph without waiting for a hover.
+      opacity: lock ? getComputedStyle(lock).opacity : '0',
+    };
+  });
+  check(
+    'a pinned row still has one lock and shows it',
+    pinnedGlyph.count === 1 && pinnedGlyph.locked && pinnedGlyph.opacity === '1',
+    JSON.stringify(pinnedGlyph),
+  );
+  check(
+    'the lock tooltip offers to unpin',
+    pinnedGlyph.title.includes('открепить'),
+    pinnedGlyph.title,
+  );
+
+  // Clicking the same glyph again must unpin and hide it again.
+  await clickLock(panel, 'MDN');
+  await new Promise((r) => setTimeout(r, 600));
+  const unpinned = await readNode(panel, 'n-mdn');
+  check('the same glyph unpins the row', unpinned?.lockUrl !== true);
+  // Pin it back: the rest of the suite needs a bookmark.
+  await clickLock(panel, 'MDN');
+  await new Promise((r) => setTimeout(r, 600));
+  check('pinning is repeatable', (await readNode(panel, 'n-mdn'))?.lockUrl === true);
 
   const closed = await clickRowAction(panel, 'MDN', 'Закрыть вкладку');
   check('an open row offers a close action', closed);
