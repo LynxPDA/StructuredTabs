@@ -26,15 +26,30 @@ import {
 } from '@/lib/actions';
 import { db, ensureInitialData, orderAfterNode, saveSettings } from '@/lib/db';
 import { detectLanguage, setLanguage, t, useLanguage, type Language } from '@/lib/i18n';
-import { buildFolderZip, safeName } from '@/lib/export-zip';
-import { applyImport, planImport, readDirectoryFiles } from '@/lib/import-folder';
 import {
-  type BackupFile,
-  backupFileName,
-  createBackup,
-  parseBackup,
-  restoreBackup,
-} from '@/lib/backup';
+  BACKUP_MANIFEST,
+  backupZipFileName,
+  buildBackupZip,
+  buildFolderZip,
+  buildWorkspaceZip,
+  safeName,
+  workspaceZipFileName,
+} from '@/lib/export-zip';
+import {
+  applyImport,
+  importWorkspaceFromZip,
+  planImport,
+  readDirectoryFiles,
+  readZipFiles,
+} from '@/lib/import-folder';
+import { type BackupFile, backupFileName, createBackup, parseBackup } from '@/lib/backup';
+import {
+  listAutoSnapshots,
+  restoreBackupKeepingSnapshot,
+  restoreFromSnapshot,
+  saveAutoSnapshot,
+  type AutoSnapshot,
+} from '@/lib/snapshots';
 import {
   applySelection,
   flattenNodeIds,
@@ -55,6 +70,45 @@ import { syncJiraFolder } from '@/lib/jira-sync';
 import type { JiraConnection } from '@/lib/jira-client';
 import type { JiraFolderConfig } from '@/lib/types';
 import type { NodeStatus, Settings, TreeNode, Workspace } from '@/lib/types';
+
+/** Hands bytes to the browser as a download without touching host permissions. */
+function downloadBytes(data: Uint8Array, fileName: string, type = 'application/zip'): void {
+  const blob = new Blob([data as BlobPart], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  // Revoking synchronously can cancel the download in Firefox.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** Opens a file picker and resolves with the chosen file, or null. */
+function pickFile(accept: string): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.onchange = () => resolve(input.files?.[0] ?? null);
+    // A cancelled picker fires no `change` event in every engine.
+    input.oncancel = () => resolve(null);
+    input.click();
+  });
+}
+
+/**
+ * Pulls the backup manifest out of either a `.zip` or a plain `.json` file.
+ *
+ * The archive wraps the same `structuredtabs-backup` payload the JSON format
+ * uses, so both paths converge on one parser and one restore routine.
+ */
+async function readBackupFromFile(file: File): Promise<unknown> {
+  if (!/\.zip$/i.test(file.name)) return JSON.parse(await file.text());
+  const files = await readZipFiles(file);
+  const manifest = files.find((entry) => entry.path.endsWith(BACKUP_MANIFEST));
+  if (!manifest) throw new Error(t('backup.error.foreign'));
+  return JSON.parse(manifest.content);
+}
 
 function editorUrl(docId: string): string {
   return browser.runtime.getURL(
@@ -83,6 +137,12 @@ export function App() {
   }, []);
   const dialog = useDialog();
   const [notice, setNotice] = useState<string | null>(null);
+  // Auto-snapshots are read on demand: they only change on a window close or a
+  // restore, so a live query would re-render the panel for nothing.
+  const [autoSnapshots, setAutoSnapshots] = useState<AutoSnapshot[]>([]);
+  const refreshSnapshots = useCallback(() => {
+    void listAutoSnapshots().then(setAutoSnapshots);
+  }, []);
   const notify = useCallback((text: string) => setNotice(text), []);
   const [selection, setSelection] = useState<SelectionState>({ ids: new Set(), anchor: null });
   const selectOnly = useCallback(
@@ -100,6 +160,10 @@ export function App() {
 
   const workspaceId = activeWorkspace?.id ?? null;
   const nodes = useWorkspaceNodes(workspaceId);
+
+  useEffect(() => {
+    refreshSnapshots();
+  }, [refreshSnapshots, nodes.length]);
   // Tree order is needed for Shift-click ranges, so it is derived once here.
   const treeOrder = useMemo(() => flattenNodeIds(nodes), [nodes]);
 
@@ -579,6 +643,12 @@ export function App() {
    * browser: no host permission and no download API are needed.
    */
   const handleExportBackup = useCallback(async () => {
+    const { data } = await buildBackupZip();
+    downloadBytes(data, backupZipFileName());
+  }, []);
+
+  /** The plain-JSON backup stays reachable: it is the format older builds read. */
+  const handleExportBackupJson = useCallback(async () => {
     const backup = await createBackup();
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -586,7 +656,6 @@ export function App() {
     link.href = url;
     link.download = backupFileName();
     link.click();
-    // Revoke on the next tick: revoking synchronously can cancel the download.
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }, []);
 
@@ -595,21 +664,14 @@ export function App() {
    * restore replaces every workspace, node and note in the database.
    */
   const handleImportBackup = useCallback(async () => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'application/json,.json';
-    const file = await new Promise<File | null>((resolve) => {
-      input.onchange = () => resolve(input.files?.[0] ?? null);
-      // A cancelled picker fires no event in some browsers; the dialog simply
-      // stays unhandled, which is why the promise also resolves on focus.
-      input.oncancel = () => resolve(null);
-      input.click();
-    });
+    // Both formats are accepted: the archive is what this build writes, and the
+    // plain JSON is what every earlier build was able to produce.
+    const file = await pickFile('.zip,.json,application/zip,application/json');
     if (!file) return;
 
     let parsed: BackupFile;
     try {
-      parsed = parseBackup(JSON.parse(await file.text()));
+      parsed = parseBackup(await readBackupFromFile(file));
     } catch (error) {
       notify(error instanceof Error ? error.message : t('workspace.readFailed'));
       return;
@@ -624,8 +686,11 @@ export function App() {
       danger: true,
     });
     if (!ok) return;
-    const result = await restoreBackup(parsed);
+    // Snapshot before replacing: a restore is the one action that can lose data
+    // the user did not mean to lose, and the ring buffer makes it reversible.
+    const result = await restoreBackupKeepingSnapshot(parsed);
     selectOnly(null);
+    refreshSnapshots();
     notify(
       t('workspace.restored', {
         workspaces: result.workspaces,
@@ -633,7 +698,7 @@ export function App() {
         docs: result.docs,
       }),
     );
-  }, [dialog, nodes.length, notify, selectOnly, workspaces.length]);
+  }, [dialog, nodes.length, notify, refreshSnapshots, selectOnly, workspaces.length]);
 
   /**
    * Imports a folder of `.md` files as a new workspace.
@@ -676,17 +741,76 @@ export function App() {
   const handleExportFolder = useCallback(async (node: TreeNode) => {
     try {
       const { data } = await buildFolderZip(node.id);
-      const blob = new Blob([data as BlobPart], { type: 'application/zip' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${safeName(node.customTitle || node.title)}.zip`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      downloadBytes(data, `${safeName(node.customTitle || node.title)}.zip`);
     } catch (error) {
       notify(error instanceof Error ? error.message : t('workspace.zipFailed'));
     }
   }, [notify]);
+
+  /** Saves the active workspace as a ZIP; the file alone can be re-imported. */
+  const handleExportWorkspaceZip = useCallback(async () => {
+    if (!activeWorkspace) return;
+    try {
+      const { data } = await buildWorkspaceZip(activeWorkspace.id);
+      downloadBytes(data, workspaceZipFileName(activeWorkspace));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('workspace.zipFailed'));
+    }
+  }, [activeWorkspace, notify]);
+
+  /**
+   * Adds a workspace from a ZIP. The current data is untouched: an import is an
+   * addition, never a replacement, which is what makes it safe to try.
+   */
+  const handleImportWorkspaceZip = useCallback(async () => {
+    const file = await pickFile('.zip,application/zip');
+    if (!file) return;
+    try {
+      const files = await readZipFiles(file);
+      const result = await importWorkspaceFromZip(files);
+      await saveSettings({ activeWorkspaceId: result.workspaceId });
+      selectOnly(null);
+      notify(t('workspace.imported', { docs: result.docs, nodes: result.nodes }));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('workspace.importFailed'));
+    }
+  }, [notify, selectOnly]);
+
+  /** Restores one of the automatic snapshots taken before a destructive step. */
+  const handleRestoreSnapshot = useCallback(
+    async (id: string) => {
+      const ok = await dialog.confirm({
+        title: t('settings.restoreSnapshotTitle'),
+        message: t('settings.restoreSnapshotMessage'),
+        confirmLabel: t('workspace.restoreConfirm'),
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        const result = await restoreFromSnapshot(id);
+        selectOnly(null);
+        refreshSnapshots();
+        notify(
+          t('workspace.restored', {
+            workspaces: result.workspaces,
+            nodes: result.nodes,
+            docs: result.docs,
+          }),
+        );
+      } catch (error) {
+        notify(error instanceof Error ? error.message : t('workspace.readFailed'));
+      }
+    },
+    [dialog, notify, refreshSnapshots, selectOnly],
+  );
+
+  // A manual snapshot is the user's own safety point, separate from the ones a
+  // window close writes automatically.
+  const handleManualSnapshot = useCallback(async () => {
+    await saveAutoSnapshot('manual');
+    refreshSnapshots();
+    notify(t('settings.snapshotSaved'));
+  }, [notify, refreshSnapshots]);
 
   const handleCollapseAll = useCallback(async () => {
     for (const node of nodes) {
@@ -724,11 +848,18 @@ export function App() {
           if (!activeWorkspace) return;
           void renameWorkspace(activeWorkspace.id, { cookieStoreId });
         }}
-        onSetLanguage={(language) => void patchSettings({ language })}
+        onPatchSettings={(patch) => void patchSettings(patch)}
         onImportFolder={() => void handleImportFolder()}
         onOpenJira={() => setJiraDialog({ kind: 'connection' })}
+        onExportWorkspaceZip={() => void handleExportWorkspaceZip()}
+        onImportWorkspaceZip={() => void handleImportWorkspaceZip()}
         onExportBackup={() => void handleExportBackup()}
+        onExportBackupJson={() => void handleExportBackupJson()}
         onImportBackup={() => void handleImportBackup()}
+        onSnapshot={() => void handleManualSnapshot()}
+        snapshots={autoSnapshots}
+        onRestoreSnapshot={(id) => void handleRestoreSnapshot(id)}
+        onPinActiveTab={pinActiveTab}
       />
 
       <main className="app__main">

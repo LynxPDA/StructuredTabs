@@ -1,16 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
+import { SettingsMenu, type ContainerOption } from './SettingsMenu';
+import { WorkspaceMenu } from './WorkspaceMenu';
 import { createNode } from '@/lib/actions';
 import { saveSettings } from '@/lib/db';
-import { LANGUAGES, t } from '@/lib/i18n';
+import { t } from '@/lib/i18n';
 import { quickFilterLabel, type QuickFilter } from '@/lib/useData';
-import type {
-  LanguageSetting,
-  NewTabPlacement,
-  Settings,
-  TreeNode,
-  Workspace,
-} from '@/lib/types';
+import type { AutoSnapshot } from '@/lib/snapshots';
+import type { Settings, TreeNode, Workspace } from '@/lib/types';
 
 /** Chips are grouped by intent: lifecycle first, then note type, then status. */
 const FILTER_GROUPS: ReadonlyArray<{
@@ -26,16 +23,6 @@ const ANY_FILTERS = new Set<QuickFilter>(
   FILTER_GROUPS.flatMap((group) => group.filters),
 );
 export { ANY_FILTERS };
-
-/** Menu entries for `settings.newTabPlacement`, in display order. */
-const NEW_TAB_PLACEMENTS: ReadonlyArray<{
-  value: NewTabPlacement;
-  label: 'workspace.placement.child' | 'workspace.placement.sibling' | 'workspace.placement.inbox';
-}> = [
-  { value: 'child', label: 'workspace.placement.child' },
-  { value: 'sibling', label: 'workspace.placement.sibling' },
-  { value: 'inbox', label: 'workspace.placement.inbox' },
-];
 
 export interface ToolbarProps {
   workspaces: Workspace[];
@@ -54,21 +41,25 @@ export interface ToolbarProps {
   onAddDoc: () => void;
   onCollapseAll: () => void;
   onExportBackup: () => void;
+  onExportBackupJson: () => void;
   onImportBackup: () => void;
   /** Firefox containers; empty in Chromium, where the section stays hidden. */
   containers: ContainerOption[];
   onSetWorkspaceContainer: (cookieStoreId: string | undefined) => void;
-  onSetLanguage: (language: LanguageSetting) => void;
+  /** Applies a settings patch from the settings popover. */
+  onPatchSettings: (patch: Partial<Settings>) => void;
   onImportFolder: () => void;
   onOpenJira: () => void;
+  /** Workspace ZIP: one workspace in and out, never touching the others. */
+  onExportWorkspaceZip: () => void;
+  onImportWorkspaceZip: () => void;
+  snapshots: AutoSnapshot[];
+  onRestoreSnapshot: (id: string) => void;
+  onSnapshot: () => void;
+  /** Pins the active browser tab; `null` when it is already filed. */
+  onPinActiveTab: (() => void) | null;
   /** Shows or hides the search row and the filter chips. */
   onToggleShowFilter: () => void;
-}
-
-export interface ContainerOption {
-  cookieStoreId: string;
-  name: string;
-  color: string;
 }
 
 export function Toolbar(props: ToolbarProps) {
@@ -89,33 +80,25 @@ export function Toolbar(props: ToolbarProps) {
     onAddDoc,
     onCollapseAll,
     onExportBackup,
+    onExportBackupJson,
     onImportBackup,
     containers,
     onSetWorkspaceContainer,
-    onSetLanguage,
+    onPatchSettings,
     onImportFolder,
     onOpenJira,
+    onExportWorkspaceZip,
+    onImportWorkspaceZip,
+    snapshots,
+    onRestoreSnapshot,
+    onSnapshot,
+    onPinActiveTab,
     onToggleShowFilter,
   } = props;
 
   const [menuOpen, setMenuOpen] = useState(false);
-  const [renaming, setRenaming] = useState(false);
-  const [draft, setDraft] = useState(activeWorkspace?.name ?? '');
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setDraft(activeWorkspace?.name ?? '');
-  }, [activeWorkspace?.name]);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDoc = (event: MouseEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenuOpen(false);
-    };
-    document.addEventListener('mousedown', onDoc);
-    return () => document.removeEventListener('mousedown', onDoc);
-  }, [menuOpen]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -144,236 +127,50 @@ export function Toolbar(props: ToolbarProps) {
     <header className="toolbar">
       <div className="toolbar__row">
         <div style={{ position: 'relative', flex: '1 1 auto', minWidth: 0 }}>
-          {renaming ? (
-            <input
-              autoFocus
-              className="row-rename"
-              value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onBlur={() => {
-                setRenaming(false);
-                if (activeWorkspace && draft.trim()) onRenameWorkspace(activeWorkspace, draft.trim());
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') event.currentTarget.blur();
-                if (event.key === 'Escape') {
-                  setDraft(activeWorkspace?.name ?? '');
-                  setRenaming(false);
-                }
-              }}
-            />
-          ) : (
-            <button
-              type="button"
-              className="workspace-select"
-              onClick={() => setMenuOpen((open) => !open)}
-              title={t('workspace.switch')}
-            >
-              <span className="workspace-select__name">
-                {activeWorkspace?.name ?? t('workspace.none')}
-              </span>
-              <Icon name="chevron" size={11} style={{ transform: 'rotate(90deg)', opacity: 0.6 }} />
-            </button>
-          )}
+          <button
+            type="button"
+            className="workspace-select"
+            onClick={() => setMenuOpen((open) => !open)}
+            title={t('workspace.switch')}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+          >
+            <span className="workspace-select__name">
+              {activeWorkspace?.name ?? t('workspace.none')}
+            </span>
+            <Icon name="chevron" size={11} style={{ transform: 'rotate(90deg)', opacity: 0.6 }} />
+          </button>
 
           {menuOpen && (
-            <div className="menu" ref={menuRef} style={{ top: 28, left: 0 }}>
-              <div className="menu__label">{t('workspace.menu')}</div>
-              {workspaces.map((ws) => (
-                <button
-                  key={ws.id}
-                  type="button"
-                  className="menu__item"
-                  onClick={() => {
-                    onSwitchWorkspace(ws.id);
-                    setMenuOpen(false);
-                  }}
-                >
-                  <span className="menu__item-text">{ws.name}</span>
-                  {ws.id === activeWorkspace?.id && <Icon name="check" size={12} />}
-                </button>
-              ))}
-              <div className="menu__sep" />
-              <button
-                type="button"
-                className="menu__item"
-                onClick={() => {
-                  onCreateWorkspace();
-                  setMenuOpen(false);
-                }}
-              >
-                <Icon name="plus" size={12} /> {t('workspace.new')}
-              </button>
-              {activeWorkspace && (
-                <>
-                  <button
-                    type="button"
-                    className="menu__item"
-                    onClick={() => {
-                      setRenaming(true);
-                      setMenuOpen(false);
-                    }}
-                  >
-                    <Icon name="edit" size={12} /> {t('workspace.rename')}
-                  </button>
-                  <button
-                    type="button"
-                    className="menu__item"
-                    onClick={() => {
-                      onCloseWorkspaceTabs();
-                      setMenuOpen(false);
-                    }}
-                  >
-                    <Icon name="close" size={12} /> {t('workspace.closeTabs')}
-                  </button>
-                  <div className="menu__sep" />
-                  <div className="menu__label">{t('workspace.placement')}</div>
-                  {NEW_TAB_PLACEMENTS.map((option) => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      className="menu__item"
-                      onClick={() => {
-                        void saveSettings({ newTabPlacement: option.value });
-                        setMenuOpen(false);
-                      }}
-                    >
-                      <span>{settings.newTabPlacement === option.value ? '•' : ''}</span>
-                      <span className="menu__item-text">{t(option.label)}</span>
-                      {settings.newTabPlacement === option.value && (
-                        <Icon name="check" size={12} />
-                      )}
-                    </button>
-                  ))}
-                  {containers.length > 0 && (
-                    <>
-                      <div className="menu__sep" />
-                      <div className="menu__label">{t('workspace.container')}</div>
-                      <button
-                        type="button"
-                        className="menu__item"
-                        onClick={() => {
-                          onSetWorkspaceContainer(undefined);
-                          setMenuOpen(false);
-                        }}
-                      >
-                        <span>{activeWorkspace.cookieStoreId ? '' : '•'}</span>
-                        <span className="menu__item-text">{t('workspace.noContainer')}</span>
-                        {!activeWorkspace.cookieStoreId && <Icon name="check" size={12} />}
-                      </button>
-                      {containers.map((container) => (
-                        <button
-                          key={container.cookieStoreId}
-                          type="button"
-                          className="menu__item"
-                          onClick={() => {
-                            onSetWorkspaceContainer(container.cookieStoreId);
-                            setMenuOpen(false);
-                          }}
-                        >
-                          <span
-                            className="container-dot"
-                            style={{ background: container.color }}
-                            aria-hidden="true"
-                          />
-                          <span className="menu__item-text">{container.name}</span>
-                          {activeWorkspace.cookieStoreId === container.cookieStoreId && (
-                            <Icon name="check" size={12} />
-                          )}
-                        </button>
-                      ))}
-                    </>
-                  )}
-                  <div className="menu__sep" />
-                  <button
-                    type="button"
-                    className="menu__item"
-                    onClick={() =>
-                      void saveSettings({ confirmDelete: settings.confirmDelete === false })
-                    }
-                  >
-                    <Icon
-                      name={settings.confirmDelete === false ? 'chevron' : 'check'}
-                      size={12}
-                      style={{ opacity: settings.confirmDelete === false ? 0.25 : 1 }}
-                    />
-                    <span className="menu__item-text">{t('workspace.confirmDelete')}</span>
-                  </button>
-                  <div className="menu__sep" />
-                  <div className="menu__label">Language</div>
-                  {LANGUAGES.map((option) => (
-                    <button
-                      key={option.value}
-                      type="button"
-                      className="menu__item"
-                      onClick={() => {
-                        onSetLanguage(option.value);
-                        setMenuOpen(false);
-                      }}
-                    >
-                      <span>{settings.language === option.value ? '•' : ''}</span>
-                      <span className="menu__item-text">{option.label}</span>
-                      {settings.language === option.value && <Icon name="check" size={12} />}
-                    </button>
-                  ))}
-                  <div className="menu__sep" />
-                  <button
-                    type="button"
-                    className="menu__item"
-                    onClick={() => {
-                      onExportBackup();
-                      setMenuOpen(false);
-                    }}
-                  >
-                    <Icon name="download" size={12} /> {t('workspace.exportBackup')}
-                  </button>
-                  <button
-                    type="button"
-                    className="menu__item"
-                    onClick={() => {
-                      onImportBackup();
-                      setMenuOpen(false);
-                    }}
-                  >
-                    <Icon name="upload" size={12} /> {t('workspace.importBackup')}
-                  </button>
-                  <button
-                    type="button"
-                    className="menu__item"
-                    onClick={() => {
-                      onImportFolder();
-                      setMenuOpen(false);
-                    }}
-                  >
-                    <Icon name="folder-import" size={12} /> {t('workspace.importFolder')}
-                  </button>
-                  <button
-                    type="button"
-                    className="menu__item"
-                    onClick={() => {
-                      onOpenJira();
-                      setMenuOpen(false);
-                    }}
-                  >
-                    <Icon name="link" size={12} /> {t('workspace.jira')}
-                  </button>
-                  <div className="menu__sep" />
-                  <button
-                    type="button"
-                    className="menu__item is-danger"
-                    onClick={() => {
-                      onDeleteWorkspace(activeWorkspace);
-                      setMenuOpen(false);
-                    }}
-                  >
-                    <Icon name="trash" size={12} /> {t('workspace.delete')}
-                  </button>
-                </>
-              )}
-            </div>
+            <WorkspaceMenu
+              workspaces={workspaces}
+              activeWorkspace={activeWorkspace}
+              onSwitch={onSwitchWorkspace}
+              onCreate={onCreateWorkspace}
+              onRename={(name) => {
+                if (activeWorkspace) onRenameWorkspace(activeWorkspace, name);
+              }}
+              onDelete={onDeleteWorkspace}
+              onCloseTabs={onCloseWorkspaceTabs}
+              onExportZip={onExportWorkspaceZip}
+              onImportZip={onImportWorkspaceZip}
+              onImportFolder={onImportFolder}
+              onOpenJira={onOpenJira}
+              onClose={() => setMenuOpen(false)}
+            />
           )}
         </div>
 
+        {onPinActiveTab && (
+          <button
+            type="button"
+            className="icon-button"
+            title={t('toolbar.pinActiveTab')}
+            onClick={onPinActiveTab}
+          >
+            <Icon name="pin" size={13} />
+          </button>
+        )}
         <button
           type="button"
           className="icon-button"
@@ -415,6 +212,38 @@ export function Toolbar(props: ToolbarProps) {
         >
           <Icon name="inbox" size={13} />
         </button>
+        {/*
+          Gear at the far right: settings belong to the panel, not to a
+          workspace, so they sit apart from the workspace switcher.
+        */}
+        <div style={{ position: 'relative', flex: '0 0 auto' }}>
+          <button
+            type="button"
+            className={`icon-button${settingsOpen ? ' is-active' : ''}`}
+            title={t('settings.title')}
+            aria-haspopup="menu"
+            aria-expanded={settingsOpen}
+            onClick={() => setSettingsOpen((open) => !open)}
+          >
+            <Icon name="settings" size={13} />
+          </button>
+          {settingsOpen && (
+            <SettingsMenu
+              settings={settings}
+              activeWorkspace={activeWorkspace}
+              containers={containers}
+              snapshots={snapshots}
+              onPatch={onPatchSettings}
+              onSetWorkspaceContainer={onSetWorkspaceContainer}
+              onExportBackup={onExportBackup}
+              onExportBackupJson={onExportBackupJson}
+              onImportBackup={onImportBackup}
+              onRestoreSnapshot={onRestoreSnapshot}
+              onSnapshot={onSnapshot}
+              onClose={() => setSettingsOpen(false)}
+            />
+          )}
+        </div>
       </div>
 
       {settings.showFilter && (

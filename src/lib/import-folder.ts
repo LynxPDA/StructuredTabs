@@ -6,10 +6,18 @@
  * exists in both engines, so a one-way import is what ships: the archive shape
  * matches the ZIP export, which makes export → edit → import a usable round trip.
  */
+import { unzipSync } from 'fflate';
 import { countTasks, db, newOrder, uid } from './db';
 import { createWorkspace } from './actions';
 import { broadcastChange } from './sync-channel';
-import type { DocRecord, TreeNode } from './types';
+import { t } from './i18n';
+import { STATUS_ORDER, type DocRecord, type NodeStatus, type TreeNode } from './types';
+import {
+  WORKSPACE_FORMAT,
+  WORKSPACE_MANIFEST,
+  WORKSPACE_VERSION,
+  type WorkspaceArchive,
+} from './export-zip';
 
 export interface ImportedFile {
   /** Path relative to the picked folder, e.g. "Проект/План.md". */
@@ -29,6 +37,65 @@ export interface ImportPlan {
   notes: number;
 }
 
+/**
+ * Reads the YAML front matter this project writes, and nothing else.
+ *
+ * A full YAML parser would be a dependency for five keys. The exporter emits a
+ * fixed shape — `start`, `due`, `status`, `labels` — so the importer reads that
+ * shape and ignores unknown keys, which is also what keeps a hand-written note
+ * with its own front matter from breaking the import.
+ */
+export function parseFrontMatter(content: string): {
+  body: string;
+  props: Pick<TreeNode, 'startDate' | 'dueDate' | 'status' | 'labels'>;
+} {
+  const props: Pick<TreeNode, 'startDate' | 'dueDate' | 'status' | 'labels'> = {};
+  if (!content.startsWith('---')) return { body: content, props };
+  const end = content.indexOf('\n---', 3);
+  if (end === -1) return { body: content, props };
+
+  const header = content.slice(3, end);
+  // The body starts after the closing delimiter and the blank line the exporter
+  // writes, so a round trip does not accumulate empty lines at the top.
+  const body = content.slice(end + 4).replace(/^\r?\n/, '');
+
+  const isoDate = (value: string): string | undefined =>
+    /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
+
+  for (const raw of header.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const colon = line.indexOf(':');
+    if (colon === -1) continue;
+    const key = line.slice(0, colon).trim();
+    const value = line.slice(colon + 1).trim();
+    if (key === 'start') {
+      const date = isoDate(value);
+      if (date) props.startDate = date;
+    } else if (key === 'due') {
+      const date = isoDate(value);
+      if (date) props.dueDate = date;
+    } else if (key === 'status') {
+      if ((STATUS_ORDER as readonly string[]).includes(value)) props.status = value as NodeStatus;
+    } else if (key === 'labels') {
+      // The exporter writes `["a", "b"]`; a bare list is accepted as well.
+      const inner = value.replace(/^\[/, '').replace(/\]$/, '');
+      const labels = inner
+        .split(',')
+        .map((part) => part.trim().replace(/^["']|["']$/g, ''))
+        .filter(Boolean);
+      if (labels.length) props.labels = labels;
+    }
+  }
+  return { body, props };
+}
+
+/** Reads a `.url` shortcut written by the exporter or by Windows. */
+export function parseUrlShortcut(content: string): string | null {
+  const match = /^URL=(.+)$/im.exec(content);
+  return match?.[1]?.trim() || null;
+}
+
 /** Strips the `.md` extension; every other file is ignored. */
 function noteName(fileName: string): string | null {
   return /\.md$/i.test(fileName) ? fileName.replace(/\.md$/i, '') : null;
@@ -40,6 +107,43 @@ function segments(path: string): string[] {
     .split('/')
     .map((part) => part.trim())
     .filter((part) => part.length > 0 && part !== '.' && part !== '..');
+}
+
+/**
+ * Creates the folder chain for a path and returns the deepest folder's id.
+ *
+ * Shared by notes, `.url` shortcuts and `.gitkeep` markers: an empty folder has
+ * no other row to create its parents, and a shortcut outside a note would
+ * otherwise land at the root.
+ */
+function ensureFolders(
+  parts: string[],
+  folderId: Map<string, string>,
+  nodes: ImportPlan['nodes'],
+  lastOrder: Map<string | null, string>,
+): string | null {
+  let parentId: string | null = null;
+  let prefix = '';
+  for (const part of parts) {
+    prefix = prefix ? `${prefix}/${part}` : part;
+    let id = folderId.get(prefix);
+    if (!id) {
+      id = `folder:${prefix}`;
+      folderId.set(prefix, id);
+      const order = newOrder(lastOrder.get(parentId) ?? null, null);
+      lastOrder.set(parentId, order);
+      nodes.push({
+        id,
+        parentId,
+        type: 'folder',
+        order,
+        title: part,
+        collapsed: false,
+      });
+    }
+    parentId = id;
+  }
+  return parentId;
 }
 
 /**
@@ -61,35 +165,43 @@ export function planImport(files: ImportedFile[]): ImportPlan {
     const parts = segments(file.path);
     const fileName = parts.pop();
     if (!fileName) continue;
-    const title = noteName(fileName);
-    if (title === null) continue;
 
-    let parentId: string | null = null;
-    let prefix = '';
-    for (const part of parts) {
-      prefix = prefix ? `${prefix}/${part}` : part;
-      let id = folderId.get(prefix);
-      if (!id) {
-        id = `folder:${prefix}`;
-        folderId.set(prefix, id);
-        const order = newOrder(lastOrder.get(parentId) ?? null, null);
-        lastOrder.set(parentId, order);
-        nodes.push({
-          id,
-          parentId,
-          type: 'folder',
-          order,
-          title: part,
-          collapsed: false,
-        });
-      }
-      parentId = id;
+    // `.gitkeep` marks an empty folder: the directory matters, the file does not.
+    if (/^\.gitkeep$/i.test(fileName)) {
+      ensureFolders(parts, folderId, nodes, lastOrder);
+      continue;
     }
 
+    if (/\.url$/i.test(fileName)) {
+      const url = parseUrlShortcut(file.content);
+      // `about:blank` and extension pages are placeholders, not bookmarks.
+      if (!url || /^(about|moz-extension|chrome|data):/i.test(url)) continue;
+      const parentId = ensureFolders(parts, folderId, nodes, lastOrder);
+      const order = newOrder(lastOrder.get(parentId) ?? null, null);
+      lastOrder.set(parentId, order);
+      nodes.push({
+        id: `url:${file.path}`,
+        parentId,
+        type: 'tab',
+        order,
+        title: fileName.replace(/\.url$/i, ''),
+        url,
+        lockUrl: true,
+        tabState: 'saved',
+        collapsed: false,
+      });
+      continue;
+    }
+
+    const title = noteName(fileName);
+    if (title === null) continue;
+    const { body, props } = parseFrontMatter(file.content);
+
+    const parentId = ensureFolders(parts, folderId, nodes, lastOrder);
     const order = newOrder(lastOrder.get(parentId) ?? null, null);
     lastOrder.set(parentId, order);
     const docId = `doc:${file.path}`;
-    const counts = countTasks(file.content);
+    const counts = countTasks(body);
     nodes.push({
       id: `note:${file.path}`,
       parentId,
@@ -100,8 +212,9 @@ export function planImport(files: ImportedFile[]): ImportPlan {
       docId,
       tasksTotal: counts.total,
       tasksDone: counts.done,
+      ...props,
     });
-    docs.push({ id: docId, title, content: file.content });
+    docs.push({ id: docId, title, content: body });
   }
 
   return { nodes, docs, notes: docs.length };
@@ -161,6 +274,90 @@ export async function applyImport(
     workspaceId: workspace.id,
     updatedAt: now,
   }));
+
+  await db.transaction('rw', db.nodes, db.docs, async () => {
+    await db.nodes.bulkAdd(nodes);
+    await db.docs.bulkAdd(docs);
+  });
+  broadcastChange();
+
+  return { workspaceId: workspace.id, nodes: nodes.length, docs: docs.length };
+}
+
+/** Reads a `.zip` from disk into the same shape `planImport` already accepts. */
+export async function readZipFiles(file: File): Promise<ImportedFile[]> {
+  const buffer = new Uint8Array(await file.arrayBuffer());
+  const entries = unzipSync(buffer);
+  const decoder = new TextDecoder();
+  const files: ImportedFile[] = [];
+  for (const [path, bytes] of Object.entries(entries)) {
+    // Directories have no bytes; their existence is implied by the files inside.
+    if (!bytes.length && path.endsWith('/')) continue;
+    files.push({ path, content: decoder.decode(bytes) });
+  }
+  return files;
+}
+
+/** True when the archive carries a workspace manifest rather than loose notes. */
+export function isWorkspaceArchive(files: ImportedFile[]): boolean {
+  return files.some((file) => file.path === WORKSPACE_MANIFEST);
+}
+
+/**
+ * Adds a workspace archive as a *new* workspace.
+ *
+ * Nothing existing is deleted or overwritten: ids are remapped, so importing the
+ * same archive twice yields two independent workspaces instead of a half-merged
+ * one. That is the difference between this and a full backup restore, which does
+ * replace the database.
+ */
+export async function importWorkspaceFromZip(files: ImportedFile[]): Promise<ApplyImportResult> {
+  const manifestFile = files.find((file) => file.path === WORKSPACE_MANIFEST);
+  if (!manifestFile) throw new Error(t('workspace.importNoManifest'));
+
+  let archive: WorkspaceArchive;
+  try {
+    archive = JSON.parse(manifestFile.content) as WorkspaceArchive;
+  } catch {
+    throw new Error(t('workspace.importNoManifest'));
+  }
+  if (archive.format !== WORKSPACE_FORMAT) throw new Error(t('workspace.importNoManifest'));
+  if (typeof archive.version !== 'number' || archive.version > WORKSPACE_VERSION) {
+    // A newer file may carry fields this build would drop on the floor.
+    throw new Error(t('workspace.importNewer'));
+  }
+  if (!Array.isArray(archive.nodes) || !Array.isArray(archive.docs)) {
+    throw new Error(t('workspace.importNoManifest'));
+  }
+
+  const workspace = await createWorkspace(archive.workspace?.name ?? t('workspace.importFallbackName'));
+  const now = Date.now();
+  const idMap = new Map<string, string>();
+  for (const node of archive.nodes) if (node?.id) idMap.set(node.id, uid());
+  for (const doc of archive.docs) if (doc?.id) idMap.set(doc.id, uid());
+
+  const nodes: TreeNode[] = [];
+  for (const row of archive.nodes) {
+    const id = idMap.get(row.id);
+    if (!id) continue;
+    nodes.push({
+      ...row,
+      id,
+      workspaceId: workspace.id,
+      parentId: row.parentId ? (idMap.get(row.parentId) ?? null) : null,
+      docId: row.docId ? idMap.get(row.docId) : undefined,
+      createdAt: row.createdAt ?? now,
+      updatedAt: now,
+      // A pinned browser tab has no binding after a move; it comes back as saved.
+      ...(row.type === 'tab' ? { tabState: row.tabState ?? 'saved' } : {}),
+    } as TreeNode);
+  }
+  const docs: DocRecord[] = [];
+  for (const row of archive.docs) {
+    const id = idMap.get(row.id);
+    if (!id) continue;
+    docs.push({ ...row, id, workspaceId: workspace.id, updatedAt: now });
+  }
 
   await db.transaction('rw', db.nodes, db.docs, async () => {
     await db.nodes.bulkAdd(nodes);

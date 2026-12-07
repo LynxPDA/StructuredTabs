@@ -6,8 +6,22 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { unzipSync } from 'fflate';
 import { db } from '@/lib/db';
+import { t } from '@/lib/i18n';
 import { createNode, updateDocContent } from '@/lib/actions';
-import { buildFolderZip, frontMatter, safeName } from '@/lib/export-zip';
+import {
+  WORKSPACE_MANIFEST,
+  WORKSPACE_VERSION,
+  buildBackupZip,
+  buildFolderZip,
+  buildWorkspaceZip,
+  frontMatter,
+  safeName,
+} from '@/lib/export-zip';
+import {
+  importWorkspaceFromZip,
+  isWorkspaceArchive,
+  readZipFiles,
+} from '@/lib/import-folder';
 
 const decoder = new TextDecoder();
 
@@ -191,3 +205,128 @@ describe('front matter', () => {
     expect(text).toContain('# Тело');
   });
 });
+
+/**
+ * Round trip. An archive that cannot be read back is a filesystem dump, not a
+ * backup, so every export is measured by what an import recovers from it.
+ */
+describe('workspace archive round trip', () => {
+  it('restores notes, properties and nesting into a new workspace', async () => {
+    const { workspaceId } = await seedWorkspace();
+    const zip = await buildWorkspaceZip(workspaceId);
+    const files = await readZipFiles(new File([zip.data as BlobPart], 'w.zip'));
+    expect(isWorkspaceArchive(files)).toBe(true);
+
+    const result = await importWorkspaceFromZip(files);
+    expect(result.workspaceId).not.toBe(workspaceId);
+
+    const rows = await db.nodes.where('workspaceId').equals(result.workspaceId).toArray();
+    const restored = rows.find((row) => row.type === 'doc')!;
+    expect(restored.title).toBe('План');
+    expect(restored.dueDate).toBe('2026-03-01');
+    expect(restored.status).toBe('in_progress');
+    expect(restored.labels).toEqual(['release']);
+    expect(restored.color).toBe('blue');
+
+    const folder = rows.find((row) => row.id === restored.parentId)!;
+    expect(folder.title).toBe('Проект');
+
+    // The body survives too, otherwise the properties would be a hollow shell.
+    const doc = await db.docs.get(restored.docId!)!;
+    expect(doc!.content).toContain('- [x] один');
+
+    const tab = rows.find((row) => row.type === 'tab')!;
+    expect(tab.url).toBe('https://example.com/x');
+    expect(tab.lockUrl).toBe(true);
+  });
+
+  it('adds a workspace instead of replacing the existing ones', async () => {
+    const { workspaceId } = await seedWorkspace();
+    const zip = await buildWorkspaceZip(workspaceId);
+    const files = await readZipFiles(new File([zip.data as BlobPart], 'w.zip'));
+
+    await importWorkspaceFromZip(files);
+    await importWorkspaceFromZip(files);
+
+    // Two imports plus the original: nothing was overwritten in either direction.
+    expect(await db.workspaces.count()).toBe(3);
+  });
+
+  it('refuses an archive from a newer format version', async () => {
+    const { workspaceId } = await seedWorkspace();
+    const zip = await buildWorkspaceZip(workspaceId);
+    const entries = unzipSync(zip.data);
+    const manifest = JSON.parse(decoder.decode(entries[WORKSPACE_MANIFEST])) as Record<
+      string,
+      unknown
+    >;
+    manifest.version = WORKSPACE_VERSION + 1;
+    const files = [
+      { path: WORKSPACE_MANIFEST, content: JSON.stringify(manifest) },
+    ];
+    await expect(importWorkspaceFromZip(files)).rejects.toThrow(t('workspace.importNewer'));
+  });
+});
+
+describe('full backup archive', () => {
+  it('carries every workspace and the JSON manifest', async () => {
+    await seedWorkspace();
+    await makeSecondWorkspace();
+    const zip = await buildBackupZip();
+    const files = unzipSync(zip.data);
+    const names = Object.keys(files);
+
+    expect(names).toContain('structuredtabs-backup.json');
+    expect(names.some((name) => name.endsWith('План.md'))).toBe(true);
+    expect(names.some((name) => name.endsWith('.url'))).toBe(true);
+
+    // The manifest must still be a valid backup for the older JSON path.
+    const manifest = JSON.parse(decoder.decode(files['structuredtabs-backup.json']));
+    expect(manifest.format).toBe('structuredtabs-backup');
+    expect(manifest.workspaces).toHaveLength(2);
+  });
+});
+
+async function makeSecondWorkspace(): Promise<void> {
+  await db.workspaces.put({
+    id: 'w2',
+    name: 'Второе',
+    icon: '',
+    order: 'a1',
+    createdAt: 0,
+    updatedAt: 0,
+  });
+  await createNode({ workspaceId: 'w2', parentId: null, type: 'doc', title: 'Заметка' });
+}
+
+async function seedWorkspace() {
+  const workspaceId = await makeWorkspace();
+  const folder = await createNode({
+    workspaceId,
+    parentId: null,
+    type: 'folder',
+    title: 'Проект',
+  });
+  const doc = await createNode({
+    workspaceId,
+    parentId: folder.id,
+    type: 'doc',
+    title: 'План',
+  });
+  await updateDocContent(doc.docId!, '# Шаги\n\n- [x] один\n- [ ] два');
+  await db.nodes.update(doc.id, {
+    dueDate: '2026-03-01',
+    status: 'in_progress',
+    labels: ['release'],
+    color: 'blue',
+  });
+  const tab = await createNode({
+    workspaceId,
+    parentId: folder.id,
+    type: 'tab',
+    title: 'Сайт',
+    url: 'https://example.com/x',
+  });
+  await db.nodes.update(tab.id, { lockUrl: true });
+  return { workspaceId, folder, doc, tab };
+}
