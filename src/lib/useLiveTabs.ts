@@ -1,5 +1,5 @@
 import { INTERNAL_URL } from './urls';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { db } from '@/lib/db';
 import { subscribeToChanges } from '@/lib/sync-channel';
@@ -36,65 +36,128 @@ function toLiveTab(tab: BrowserTab & { id?: number }): LiveTab | null {
 }
 
 /**
- * Live list of tabs in the current window. Extension pages can subscribe to the
- * tabs API directly, so the panel stays in sync without polling.
+ * Live list of tabs in the window the panel lives in.
+ *
+ * Two details keep it honest, and both were observed in Firefox rather than
+ * guessed. The window is resolved once, when the panel mounts: asking
+ * `{ active: true, currentWindow: true }` on every refresh is unreliable at the
+ * moment a tab closes, because the closed tab is already gone while the next one
+ * is not yet active, so the query can briefly return nothing — or a different
+ * window, when the user has two of them. And a closed tab is removed from the
+ * local state before any query runs: the browser's own `onRemoved` event is the
+ * fastest signal there is, and a debounce that waits for a background timer can
+ * be throttled into seconds.
  */
 export function useLiveTabs(): { tabs: LiveTab[]; boundTabIds: Set<number>; activeTabId: number | null } {
   const [tabs, setTabs] = useState<LiveTab[]>([]);
   const [boundTabIds, setBoundTabIds] = useState<Set<number>>(new Set());
   const [activeTabId, setActiveTabId] = useState<number | null>(null);
+  /** The window this panel belongs to; `undefined` until the browser answers. */
+  const ownWindowRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const refresh = async () => {
-      const [current] = await browser.tabs.query({ active: true, currentWindow: true });
-      const windowId = current?.windowId;
+      if (ownWindowRef.current == null) {
+        const current = await browser.windows.getCurrent().catch(() => null);
+        if (current?.id != null) ownWindowRef.current = current.id;
+      }
+      const windowId = ownWindowRef.current;
       const raw = (await browser.tabs.query(
         windowId != null ? { windowId } : { currentWindow: true },
       )) as (BrowserTab & { id?: number })[];
       const bindings = await db.bindings.toArray();
       if (cancelled) return;
       const list = raw.map(toLiveTab).filter((t): t is LiveTab => t != null);
-      const windowScoped = windowId != null ? list.filter((t) => t.windowId === windowId) : list;
       // Extension pages and blank tabs are not user content.
-      const visible = windowScoped.filter((t) => !INTERNAL_URL.test(t.url));
+      const visible = list.filter((t) => !INTERNAL_URL.test(t.url));
       setTabs(visible);
       setBoundTabIds(new Set(bindings.map((b) => b.tabId)));
-      setActiveTabId(current?.id ?? null);
+      setActiveTabId(list.find((t) => t.active)?.id ?? null);
     };
 
+    /** Coalesces bursts such as a page load reporting url + title + favicon. */
     const schedule = () => {
       clearTimeout(timer);
       timer = setTimeout(() => void refresh(), 60);
     };
 
+    /** Reacts now: used for removals and for waking up a throttled document. */
+    const refreshNow = () => {
+      clearTimeout(timer);
+      void refresh();
+    };
+
     void refresh();
 
     const listeners: Array<() => void> = [];
-    const track = (event: { addListener: (fn: () => void) => void; removeListener: (fn: () => void) => void }) => {
-      event.addListener(schedule);
-      listeners.push(() => event.removeListener(schedule));
+    const track = (event: {
+      addListener: (fn: (...args: never[]) => void) => void;
+      removeListener: (fn: (...args: never[]) => void) => void;
+    }, handler: (...args: never[]) => void) => {
+      event.addListener(handler);
+      listeners.push(() => event.removeListener(handler));
     };
-    track(browser.tabs.onCreated as never);
-    track(browser.tabs.onRemoved as never);
-    track(browser.tabs.onUpdated as never);
-    track(browser.tabs.onActivated as never);
-    track(browser.tabs.onMoved as never);
-    track(browser.tabs.onAttached as never);
-    track(browser.tabs.onDetached as never);
+
+    // A removal is both the fastest and the most important signal: the row has to
+    // leave the Inbox in the same tick the browser closed it.
+    const onRemoved = (tabId: number) => {
+      setTabs((previous) => previous.filter((tab) => tab.id !== tabId));
+      refreshNow();
+    };
+    track(browser.tabs.onRemoved as never, onRemoved as never);
+    track(browser.tabs.onCreated as never, schedule);
+    track(browser.tabs.onUpdated as never, schedule);
+    track(browser.tabs.onActivated as never, schedule);
+    track(browser.tabs.onMoved as never, schedule);
+    track(browser.tabs.onAttached as never, schedule);
+    track(browser.tabs.onDetached as never, schedule);
+    // A tab replaced by a prerendered one keeps the same content under a new id.
+    // SAFETY: `tabs.onReplaced` is Chromium-only and optional; Firefox leaves it
+    // undefined, which the guard below handles instead of assuming it exists.
+    const replaced = browser.tabs as unknown as {
+      onReplaced?: {
+        addListener: (fn: (added: number, removed: number) => void) => void;
+        removeListener: (fn: (added: number, removed: number) => void) => void;
+      };
+    };
+    if (replaced.onReplaced) track(replaced.onReplaced as never, refreshNow as never);
+
+    // SAFETY: `windows.onFocusChanged` exists in both engines' runtime but is
+    // absent from the Chromium-flavoured generated types.
+    const windowsApi = (browser as unknown as {
+      windows?: {
+        onFocusChanged?: {
+          addListener: (fn: (windowId: number) => void) => void;
+          removeListener: (fn: (windowId: number) => void) => void;
+        };
+      };
+    }).windows;
+    windowsApi?.onFocusChanged?.addListener(refreshNow);
+    if (windowsApi?.onFocusChanged) {
+      listeners.push(() => windowsApi.onFocusChanged?.removeListener(refreshNow));
+    }
 
     const unsubscribe = subscribeToChanges(schedule);
-    const onFocus = () => schedule();
-    window.addEventListener('focus', onFocus);
+    // Firefox restores a sidebar document without giving it focus, and a
+    // background document can be throttled to a stop: both are woken here.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refreshNow();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('pageshow', refreshNow);
+    window.addEventListener('focus', refreshNow);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
       listeners.forEach((off) => off());
       unsubscribe();
-      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pageshow', refreshNow);
+      window.removeEventListener('focus', refreshNow);
     };
   }, []);
 

@@ -17,6 +17,8 @@ import { broadcastChange } from './sync-channel';
 export interface BrowserTab {
   id?: number;
   windowId: number;
+  /** Zero-based position in the strip; kept on the binding for restart matching. */
+  index?: number;
   url?: string;
   title?: string;
   favIconUrl?: string;
@@ -303,6 +305,40 @@ export async function renameDoc(docId: string, title: string): Promise<void> {
 
 /** ---------- Tab bindings ---------- */
 
+/** Binding row for a tab, as the browser describes it right now. */
+function bindingFor(tabId: number, nodeId: string, node: TreeNode, info: BrowserTab | null) {
+  return {
+    tabId,
+    windowId: info?.windowId ?? -1,
+    nodeId,
+    lastKnownUrl: info?.url ?? node.url ?? '',
+    lastKnownTitle: info?.title ?? node.title,
+    lastKnownFavIconUrl: info?.favIconUrl ?? node.favIconUrl,
+    ...(typeof info?.index === 'number' ? { lastKnownIndex: info.index } : {}),
+  };
+}
+
+/**
+ * Node fields that follow the live tab.
+ *
+ * `tabState` describes a tab row only: a note whose editor page is open is not a
+ * tab, and giving it `active` used to make the tree claim a tab that does not
+ * exist in the strip.
+ */
+function nodeFieldsForTab(node: TreeNode, info: BrowserTab | null): Partial<TreeNode> {
+  return {
+    ...(node.type === 'tab' ? { tabState: 'active' as const } : {}),
+    // Remember the container so a sleeping tab reopens in the same identity.
+    ...(info && 'cookieStoreId' in info && typeof info.cookieStoreId === 'string'
+      ? { cookieStoreId: info.cookieStoreId }
+      : {}),
+    url: node.lockUrl ? node.url : (info?.url ?? node.url),
+    favIconUrl: info?.favIconUrl ?? node.favIconUrl,
+    lastAccessedAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+}
+
 export async function bindTab(tabId: number, nodeId: string, tab?: BrowserTab): Promise<void> {
   const node = await db.nodes.get(nodeId);
   if (!node) return;
@@ -313,26 +349,8 @@ export async function bindTab(tabId: number, nodeId: string, tab?: BrowserTab): 
   for (const row of stale) {
     if (row.tabId !== tabId) await db.bindings.delete(row.tabId);
   }
-  await db.bindings.put({
-    tabId,
-    windowId: info?.windowId ?? -1,
-    nodeId,
-    lastKnownUrl: info?.url ?? node.url ?? '',
-    lastKnownTitle: info?.title ?? node.title,
-    lastKnownFavIconUrl: info?.favIconUrl ?? node.favIconUrl,
-  });
-  await db.nodes.update(nodeId, {
-    // `tabState` describes a tab row; a note with an open editor page has none.
-    ...(node.type === 'tab' ? { tabState: 'active' as const } : {}),
-    // Remember the container so a sleeping tab reopens in the same identity.
-    ...(info && 'cookieStoreId' in info && typeof info.cookieStoreId === 'string'
-      ? { cookieStoreId: info.cookieStoreId }
-      : {}),
-    url: node.lockUrl ? node.url : (info?.url ?? node.url),
-    favIconUrl: info?.favIconUrl ?? node.favIconUrl,
-    lastAccessedAt: Date.now(),
-    updatedAt: Date.now(),
-  });
+  await db.bindings.put(bindingFor(tabId, nodeId, node, info ?? null));
+  await db.nodes.update(nodeId, nodeFieldsForTab(node, info ?? null));
   if (isFirefox) {
     try {
       await sessionsTabValues()?.setTabValue?.(tabId, NODE_KEY, nodeId);

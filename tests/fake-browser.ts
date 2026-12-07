@@ -14,6 +14,8 @@ export interface FakeTab {
   discarded?: boolean;
   openerTabId?: number;
   pendingUrl?: string;
+  /** Zero-based strip position; `queryTabs` fills it in from the fake strip. */
+  index?: number;
 }
 
 type Listener = (...args: unknown[]) => unknown;
@@ -198,9 +200,15 @@ export class FakeBrowser {
     windowId?: number;
     url?: string;
   }): FakeTab[] {
-    return this.tabOrder(query.windowId ?? 1)
-      .map((id) => this.tabs.get(id))
-      .filter((tab): tab is FakeTab => tab != null)
+    const windowId = query.windowId ?? 1;
+    return this.tabOrder(windowId)
+      .map((id, index) => {
+        const tab = this.tabs.get(id);
+        // The real API reports the strip position on every tab object, and the
+        // binding keeps it to tell duplicate URLs apart after a restart.
+        return tab ? { ...tab, index } : undefined;
+      })
+      .filter((tab): tab is FakeTab & { index: number } => tab != null)
       .filter((tab) => {
         if (query.active != null && tab.active !== query.active) return false;
         if (query.windowId != null && tab.windowId !== query.windowId) return false;

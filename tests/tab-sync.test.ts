@@ -217,7 +217,9 @@ describe('restart reconciliation', () => {
       title: 'Sleeping',
       url: 'https://sleep.example/',
     });
-    await actions.updateNode(node.id, { tabState: 'saved' });
+    // A bookmark: the row survives its tab, so a restored tab on the same
+    // address is the user reopening it.
+    await db.nodes.update(node.id, { lockUrl: true, tabState: 'saved' });
     const restored = fake.seedTab({
       windowId: 1,
       url: 'https://sleep.example/',
@@ -225,10 +227,10 @@ describe('restart reconciliation', () => {
       active: true,
     });
 
-    await sync.reconcileBindings();
+    await sync.createTabSync();
+    await fake.onCreated.emit(fake.tabs.get(restored.id));
+    await waitFor(async () => (await db.bindings.get(restored.id)) != null);
 
-    const binding = await db.bindings.where('nodeId').equals(node.id).first();
-    expect(binding?.tabId).toBe(restored.id);
     expect((await db.nodes.get(node.id))?.tabState).toBe('active');
     expect(await actions.openNodeTab(node.id)).toBe(restored.id);
   });

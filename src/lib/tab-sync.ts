@@ -50,6 +50,8 @@ async function nodeIdForTab(tabId: number): Promise<string | null> {
 interface BrowserTabLike {
   id?: number;
   windowId: number;
+  /** Zero-based position in the strip; used to tell duplicate URLs apart. */
+  index?: number;
   url?: string;
   /** Populated by Firefox/Chromium while the URL is still resolving. */
   pendingUrl?: string;
@@ -217,6 +219,9 @@ export function createTabSync(): Promise<void> {
       const attached = await attachNewTab(tab as BrowserTabLike, tab.openerTabId, placement);
       if (attached) return;
     }
+    // No opener, but a sleeping row already holds this address: wake it instead
+    // of leaving a duplicate in the Inbox.
+    if (await adoptReopenedBookmark(tab as BrowserTabLike)) return;
     // Otherwise the tab stays in the Inbox until the user files it.
   });
 
@@ -411,6 +416,12 @@ async function closeStaleNoteTabs(activeTabId: number): Promise<void> {
 /**
  * After a browser restart tab IDs change. All nodes that were "active" without a
  * live binding are matched to open tabs by URL; leftovers become sleeping nodes.
+ *
+ * Chromium has no `sessions.setTabValue`, so after a restart the URL is the only
+ * link back to a row. A pinned row is allowed to have moved on before the
+ * restart, so its binding's `lastKnownUrl` is tried as well: without that, a tab
+ * that had followed a link inside the pinned site would come back unbound and
+ * leave the bookmark grey.
  */
 export async function reconcileBindings(): Promise<void> {
   const tabs = (await browser.tabs.query({})) as BrowserTabLike[];
@@ -418,6 +429,9 @@ export async function reconcileBindings(): Promise<void> {
   const openByTabId = new Map(
     tabs.filter((t) => t.id != null).map((t) => [t.id as number, t]),
   );
+
+  // Remember what each node was last seen on before the stale rows are dropped.
+  const previousByNodeId = new Map(bindings.map((binding) => [binding.nodeId, binding]));
 
   // Drop stale bindings whose tabs no longer exist.
   for (const binding of bindings) {
@@ -432,17 +446,39 @@ export async function reconcileBindings(): Promise<void> {
   // Reattach unbound open tabs to previously-active nodes by URL.
   const boundTabIds = new Set((await db.bindings.toArray()).map((b) => b.tabId));
   const freeTabs = tabs.filter((t) => t.id != null && !boundTabIds.has(t.id));
-  // Both awake and sleeping nodes are candidates: after a restart Firefox may
-  // restore a tab whose node we already flipped to `saved`, and Chromium has no
-  // session store at all, so matching by URL is the only link back.
-  const candidates = await db.nodes.filter((n) => n.type === 'tab').toArray();
+  // A row with a binding before the restart was a live tab and is reattached
+  // here even though the stale-binding pass just marked it `saved`. A sleeping
+  // bookmark is not a candidate: its address showing up in the strip is the user
+  // opening the bookmark again, which `adoptReopenedBookmark` owns instead.
+  const candidates = (await db.nodes.filter((n) => n.type === 'tab').toArray()).filter(
+    (node) => previousByNodeId.has(node.id) || (!node.lockUrl && node.tabState !== 'saved'),
+  );
+
+  // Duplicate addresses are resolved by the position the tab held before, so two
+  // `localhost:3000` rows cannot swap places. Candidates are served in that same
+  // order, which is what makes the pairing one-to-one instead of first-come.
+  candidates.sort((a, b) => {
+    const left = previousByNodeId.get(a.id)?.lastKnownIndex ?? Number.MAX_SAFE_INTEGER;
+    const right = previousByNodeId.get(b.id)?.lastKnownIndex ?? Number.MAX_SAFE_INTEGER;
+    return left - right;
+  });
 
   for (const node of candidates) {
     const existing = await db.bindings.where('nodeId').equals(node.id).first();
     if (existing) continue;
-    const url = normalizeUrl(node.url);
-    if (!url) continue;
-    const match = freeTabs.find((t) => normalizeUrl(t.url) === url);
+    if (!freeTabs.length) break;
+
+    const binding = previousByNodeId.get(node.id);
+    const ownUrl = normalizeUrl(node.url);
+    const lastUrl = normalizeUrl(binding?.lastKnownUrl);
+    if (!ownUrl && !lastUrl) continue;
+
+    const match = pickTabForNode(freeTabs, {
+      ownUrl,
+      lastUrl,
+      lastTitle: binding?.lastKnownTitle,
+      lastIndex: binding?.lastKnownIndex,
+    });
     if (match?.id != null) {
       await bindTab(match.id, node.id, match as never);
       await setSessionNodeId(match.id, node.id);
@@ -452,10 +488,82 @@ export async function reconcileBindings(): Promise<void> {
     }
   }
 
+  // A bookmark the user opened again should light up instead of landing in the
+  // Inbox next to its own grey row. This is a lifecycle event, not a reconcile
+  // one, so it lives in `adoptReopenedBookmark`.
   const settings = await getSettings();
   if (!settings.activeWorkspaceId) {
     const first = await db.workspaces.orderBy('order').first();
     if (first) await saveSettings({ activeWorkspaceId: first.id });
   }
   broadcastChange();
+}
+
+interface NodeMatchKeys {
+  ownUrl: string;
+  lastUrl: string;
+  lastTitle?: string;
+  lastIndex?: number;
+}
+
+/**
+ * Chooses the tab that best stands for a node.
+ *
+ * The stored address wins over the address the tab happened to be on: a pinned
+ * row still points where the bookmark points. Among several tabs on the same
+ * address the title and the tab's old index decide, which is what keeps two
+ * identical URLs from being paired with each other's rows.
+ */
+function pickTabForNode(tabs: BrowserTabLike[], keys: NodeMatchKeys): BrowserTabLike | undefined {
+  const score = (tab: BrowserTabLike): number => {
+    const url = normalizeUrl(tab.url ?? tab.pendingUrl);
+    if (!url) return -1;
+    let value = 0;
+    if (keys.ownUrl && url === keys.ownUrl) value += 100;
+    else if (keys.lastUrl && url === keys.lastUrl) value += 80;
+    else return -1;
+    if (keys.lastTitle && tab.title === keys.lastTitle) value += 10;
+    if (keys.lastIndex != null && typeof tab.index === 'number') {
+      value -= Math.min(Math.abs(tab.index - keys.lastIndex), 9);
+    }
+    return value;
+  };
+
+  let best: BrowserTabLike | undefined;
+  let bestScore = -1;
+  for (const tab of tabs) {
+    const value = score(tab);
+    if (value > bestScore) {
+      best = tab;
+      bestScore = value;
+    }
+  }
+  return bestScore > 0 ? best : undefined;
+}
+
+/**
+ * Binds a freshly opened tab to the one sleeping row that already holds it.
+ *
+ * Only an exact match on a single candidate counts: with two rows on the same
+ * address there is no way to tell which one the user meant, and guessing would
+ * wake the wrong bookmark. Controlled by `settings.autoBindOnRestore`.
+ */
+async function adoptReopenedBookmark(tab: BrowserTabLike): Promise<boolean> {
+  if (tab.id == null) return false;
+  const settings = await getSettings();
+  if (settings.autoBindOnRestore === false) return false;
+  const url = normalizeUrl(tab.url);
+  if (!url) return false;
+
+  const boundNodeIds = new Set((await db.bindings.toArray()).map((b) => b.nodeId));
+  const sleeping = (
+    await db.nodes.filter((n) => n.type === 'tab' && n.tabState === 'saved').toArray()
+  ).filter((node) => node.lockUrl && !boundNodeIds.has(node.id) && normalizeUrl(node.url) === url);
+  if (sleeping.length !== 1) return false;
+
+  const node = sleeping[0] as TreeNode;
+  await bindTab(tab.id, node.id, tab as never);
+  await setSessionNodeId(tab.id, node.id);
+  broadcastChange();
+  return true;
 }

@@ -104,6 +104,14 @@ export interface TabBinding {
   lastKnownUrl: string;
   lastKnownTitle?: string;
   lastKnownFavIconUrl?: string;
+  /**
+   * Position in the strip when the binding was last written.
+   *
+   * Only used when the browser restarts and two tabs share an address: Chromium
+   * has no session store, so the URL is the only link back, and the old index is
+   * what keeps two identical addresses from being paired with each other's rows.
+   */
+  lastKnownIndex?: number;
 }
 
 export interface MetaRecord {
