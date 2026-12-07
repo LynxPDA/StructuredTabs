@@ -30,13 +30,13 @@ describe('matchesQuickFilter', () => {
   it('separates live tabs from sleeping ones', () => {
     expect(matchesQuickFilter(node({ id: 'a', tabState: 'active' }), 'active')).toBe(true);
     expect(matchesQuickFilter(node({ id: 'a', tabState: 'saved' }), 'active')).toBe(false);
-    expect(matchesQuickFilter(node({ id: 'a', tabState: 'saved' }), 'sleeping')).toBe(true);
-    expect(matchesQuickFilter(node({ id: 'a', tabState: 'discarded' }), 'sleeping')).toBe(true);
+    expect(matchesQuickFilter(node({ id: 'a', tabState: 'saved' }), 'closed')).toBe(true);
+    expect(matchesQuickFilter(node({ id: 'a', tabState: 'discarded' }), 'closed')).toBe(true);
   });
 
   it('does not treat a folder as a tab', () => {
     expect(matchesQuickFilter(node({ id: 'f', type: 'folder' }), 'active')).toBe(false);
-    expect(matchesQuickFilter(node({ id: 'f', type: 'folder' }), 'sleeping')).toBe(false);
+    expect(matchesQuickFilter(node({ id: 'f', type: 'folder' }), 'closed')).toBe(false);
   });
 
   it('matches notes only by type', () => {
@@ -52,7 +52,7 @@ describe('matchesQuickFilter', () => {
   });
 
   it('labels every filter', () => {
-    for (const filter of ['active', 'sleeping', 'docs', 'todo'] as const) {
+    for (const filter of ['active', 'closed', 'docs', 'todo'] as const) {
       expect(QUICK_FILTER_LABELS[filter]).toBeTruthy();
     }
   });

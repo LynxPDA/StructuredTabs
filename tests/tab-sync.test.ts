@@ -89,7 +89,7 @@ describe('tab lifecycle', () => {
     expect(binding?.tabId).toBe(childTab.id);
   });
 
-  it('flips a bound node to sleeping when its tab closes, keeping url/title', async () => {
+  it('keeps a pinned row when its tab closes, remembering url/title', async () => {
     const node = await actions.createNode({
       workspaceId,
       parentId: null,
@@ -97,6 +97,7 @@ describe('tab lifecycle', () => {
       title: 'Docs',
       url: 'https://docs.example/guide',
     });
+    await actions.updateNode(node.id, { lockUrl: true });
     const tab = fake.seedTab({
       windowId: 1,
       url: 'https://docs.example/guide',
@@ -113,6 +114,27 @@ describe('tab lifecycle', () => {
     expect(stored?.url).toBe('https://docs.example/guide');
     expect(stored?.title).toBe('Docs');
     expect(await db.bindings.get(tab.id)).toBeUndefined();
+  });
+
+  it('drops an unpinned row when its tab closes', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Temporary',
+      url: 'https://temp.example/',
+    });
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: 'https://temp.example/',
+      title: 'Temporary',
+      active: false,
+    });
+    await actions.bindTab(tab.id, node.id, tab);
+    await startSync();
+
+    await fake.closeTab(tab.id);
+    await waitFor(async () => (await db.nodes.get(node.id)) === undefined);
   });
 
   it('updates url and title on navigation unless the url is locked', async () => {
@@ -233,31 +255,51 @@ describe('restart reconciliation', () => {
   });
 });
 
-describe('sleep / wake helpers', () => {
-  it('sleepNode closes the browser tab and keeps the node', async () => {
-    const node = await actions.createNode({
+describe('close helpers', () => {
+  it('closeNodeTab keeps a pinned node and drops an unpinned one', async () => {
+    const pinned = await actions.createNode({
       workspaceId,
       parentId: null,
       type: 'tab',
-      title: 'Closable',
-      url: 'https://close.example/',
+      title: 'Pinned',
+      url: 'https://pinned.example/',
     });
-    const tab = fake.seedTab({
+    const pinnedTab = fake.seedTab({
       windowId: 1,
-      url: 'https://close.example/',
-      title: 'Closable',
+      url: 'https://pinned.example/',
+      title: 'Pinned',
       active: false,
     });
-    await actions.bindTab(tab.id, node.id, tab);
+    await actions.bindTab(pinnedTab.id, pinned.id, pinnedTab);
+    await actions.setLockUrl(pinned.id, true);
 
-    await actions.sleepNode(node.id);
+    await actions.closeNodeTab(pinned.id);
 
-    expect(fake.tabs.has(tab.id)).toBe(false);
-    expect(await db.nodes.get(node.id)).toBeDefined();
-    expect((await db.nodes.get(node.id))?.tabState).toBe('saved');
+    expect(fake.tabs.has(pinnedTab.id)).toBe(false);
+    expect((await db.nodes.get(pinned.id))?.tabState).toBe('saved');
+
+    const loose = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Loose',
+      url: 'https://loose.example/',
+    });
+    const looseTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://loose.example/',
+      title: 'Loose',
+      active: false,
+    });
+    await actions.bindTab(looseTab.id, loose.id, looseTab);
+
+    await actions.closeNodeTab(loose.id);
+
+    expect(fake.tabs.has(looseTab.id)).toBe(false);
+    expect(await db.nodes.get(loose.id)).toBeUndefined();
   });
 
-  it('cascading delete closes bound tabs, non-cascading leaves them open', async () => {
+  it('deleting a node closes its tab whether or not children go with it', async () => {
     const keep = await actions.createNode({
       workspaceId,
       parentId: null,
@@ -273,8 +315,10 @@ describe('sleep / wake helpers', () => {
     });
     await actions.bindTab(keepTab.id, keep.id, keepTab);
 
+    // Deleting from the structure means "get this out of my tree", so the tab
+    // goes too; a lone delete only differs in what it does to the children.
     await actions.deleteNode(keep.id, false);
-    expect(fake.tabs.has(keepTab.id)).toBe(true);
+    expect(fake.tabs.has(keepTab.id)).toBe(false);
 
     const drop = await actions.createNode({
       workspaceId,
@@ -323,7 +367,7 @@ describe('sleep / wake helpers', () => {
     expect((await db.bindings.get(second.id))?.nodeId).toBe(node.id);
   });
 
-  it('sleeping then waking the same node keeps a single binding', async () => {
+  it('closing then reopening a pinned node keeps a single binding', async () => {
     const node = await actions.createNode({
       workspaceId,
       parentId: null,
@@ -338,7 +382,8 @@ describe('sleep / wake helpers', () => {
       active: false,
     });
     await actions.bindTab(tab.id, node.id, tab);
-    await actions.sleepNode(node.id);
+    await actions.setLockUrl(node.id, true);
+    await actions.closeNodeTab(node.id);
     expect((await db.nodes.get(node.id))?.tabState).toBe('saved');
 
     const woke = await actions.openNodeTab(node.id);

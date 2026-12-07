@@ -97,10 +97,23 @@ try {
   );
   check('the batch bar reports the count', batchCount.includes('2'), batchCount);
 
-  // Quick filter: "sleeping" must keep only sleeping tabs and their ancestors.
+  // The filter row is hidden by default; the toolbar toggle reveals it.
+  check(
+    'the filter row starts hidden',
+    (await panel.evaluate(() => document.querySelectorAll('.chips').length)) === 0,
+  );
+  await panel.evaluate(() => {
+    const button = [...document.querySelectorAll('.icon-button')].find(
+      (b) => b.getAttribute('title') === 'Фильтр и поиск',
+    );
+    button?.click();
+  });
+  await panel.waitForSelector('.chips');
+
+  // Quick filter: "closed" must keep only closed tabs and their ancestors.
   await panel.evaluate(() => {
     const chip = [...document.querySelectorAll('.chip')].find((c) =>
-      c.textContent.includes('Спящие'),
+      c.textContent.includes('Закрытые'),
     );
     chip?.click();
   });
@@ -108,10 +121,10 @@ try {
   const filtered = await panel.evaluate(() =>
     [...document.querySelectorAll('.tree-row')].map((r) => r.textContent.trim().slice(0, 24)),
   );
-  check('the sleeping chip narrows the tree', filtered.length > 0 && filtered.length < 10,
+  check('the closed chip narrows the tree', filtered.length > 0 && filtered.length < 10,
     `rows=${filtered.length}`);
   check(
-    'the sleeping chip keeps only sleeping tabs',
+    'the closed chip keeps only closed tabs',
     filtered.some((text) => text.includes('MDN')) &&
       !filtered.some((text) => text.includes('Atlas — тех. задание')),
     filtered.join(' | '),
@@ -138,13 +151,25 @@ try {
     `chips=${chipsOn} rows=${restored} of ${initialRows}`,
   );
 
-  // Batch delete: select two rows, delete, confirm the dialog.
-  panel.on('dialog', (dialog) => void dialog.accept());
+  // Batch delete: select two rows, delete, confirm in the in-panel dialog.
+  // The native dialog was the whole reason deletion could get stuck, so the
+  // confirmation must be a DOM node and the test must click it.
   await clickRow('Идеи');
   await clickRow('IndexedDB в расширениях', ['ctrl']);
   await new Promise((r) => setTimeout(r, 250));
   await panel.evaluate(() => {
     const button = document.querySelector('.batch-bar__action.is-danger');
+    button?.click();
+  });
+  await panel.waitForSelector('.modal', { timeout: 5000 });
+  check(
+    'deletion asks inside the panel, not in a native dialog',
+    (await panel.evaluate(() => !!document.querySelector('.modal'))),
+  );
+  await panel.evaluate(() => {
+    const button = [...document.querySelectorAll('.modal__actions .props-action')].find((b) =>
+      b.textContent.includes('Удалить'),
+    );
     button?.click();
   });
   await new Promise((r) => setTimeout(r, 900));

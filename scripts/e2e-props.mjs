@@ -174,9 +174,17 @@ try {
   check('the row shows a due pill', pills.some((p) => p.includes('01-19')), pills.join(' | '));
   check('the row shows a label pill', pills.some((p) => p.includes('release')), pills.join(' | '));
 
-  // Searching by a label must find the row.
+  // Searching by a label must find the row. The search row is behind the
+  // filter toggle now, so it has to be revealed first.
   await panel.evaluate(() => {
-    const input = document.querySelector('.tree-search input, .toolbar input');
+    const button = [...document.querySelectorAll('.icon-button')].find(
+      (b) => b.getAttribute('title') === 'Фильтр и поиск',
+    );
+    button?.click();
+  });
+  await panel.waitForSelector('.search input');
+  await panel.evaluate(() => {
+    const input = document.querySelector('.search input');
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     setter.call(input, 'release');
     input.dispatchEvent(new Event('input', { bubbles: true }));

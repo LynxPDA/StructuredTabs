@@ -134,8 +134,8 @@ describe('lockUrl', () => {
   });
 });
 
-describe('wakeSubtree', () => {
-  it('opens every sleeping tab below the folder and leaves notes alone', async () => {
+describe('closeSubtree', () => {
+  it('closes every live tab below the folder and keeps pinned rows', async () => {
     const folder = await actions.createNode({
       workspaceId,
       parentId: null,
@@ -168,26 +168,41 @@ describe('wakeSubtree', () => {
       type: 'doc',
       title: 'Notes',
     });
-    await db.nodes.update(a.id, { tabState: 'saved' });
-    await db.nodes.update(b.id, { tabState: 'saved' });
+    // Pinned: closing keeps the row so it can be reopened from its address.
+    await db.nodes.update(a.id, { lockUrl: true });
+    // Unpinned: closing drops the row entirely.
+    const tabA = fake.seedTab({
+      windowId: 1,
+      url: 'https://a.example/',
+      title: 'A',
+      active: false,
+    });
+    const tabB = fake.seedTab({
+      windowId: 1,
+      url: 'https://b.example/',
+      title: 'B',
+      active: false,
+    });
+    await actions.bindTab(tabA.id, a.id, tabA);
+    await actions.bindTab(tabB.id, b.id, tabB);
 
-    const opened = await actions.wakeSubtree(folder.id);
+    await actions.closeSubtree(folder.id);
 
-    expect(opened).toBe(2);
-    expect((await db.nodes.get(a.id))?.tabState).toBe('active');
-    expect((await db.nodes.get(b.id))?.tabState).toBe('active');
+    expect(fake.tabs.has(tabA.id)).toBe(false);
+    expect(fake.tabs.has(tabB.id)).toBe(false);
+    expect((await db.nodes.get(a.id))?.tabState).toBe('saved');
+    expect(await db.nodes.get(b.id)).toBeUndefined();
     expect((await db.nodes.toArray()).filter((node) => node.type === 'doc')).toHaveLength(1);
-    expect(fake.tabs.size).toBe(2);
   });
 
-  it('does nothing when every tab is already awake', async () => {
+  it('does nothing when no tab in the folder is open', async () => {
     const folder = await actions.createNode({
       workspaceId,
       parentId: null,
       type: 'folder',
       title: 'Epic',
     });
-    expect(await actions.wakeSubtree(folder.id)).toBe(0);
+    expect(await actions.closeSubtree(folder.id)).toBe(0);
     expect(fake.tabs.size).toBe(0);
   });
 });

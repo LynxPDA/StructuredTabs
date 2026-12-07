@@ -130,12 +130,37 @@ try {
 
   if (editorPage) {
     await editorPage.waitForSelector('.editor-page', { timeout: 20000 });
-    await new Promise((r) => setTimeout(r, 900));
+    await new Promise((r) => setTimeout(r, 1600));
+
+    // The default surface is the visual editor, and it must be left-aligned.
+    check(
+      'the note opens in the visual editor',
+      (await editorPage.evaluate(() => !!document.querySelector('.wysiwyg__surface'))),
+    );
+    const alignment = await editorPage.evaluate(() => {
+      const surface = document.querySelector('.wysiwyg__surface');
+      const heading = surface?.querySelector('h1');
+      return {
+        surface: Math.round(surface?.getBoundingClientRect().left ?? -1),
+        heading: Math.round(heading?.getBoundingClientRect().left ?? -1),
+        width: Math.round(surface?.getBoundingClientRect().width ?? 0),
+      };
+    });
+    // Centring was the reported bug: the block sat in the middle of the page.
+    check(
+      'the note is left-aligned, not centred',
+      alignment.surface === 0 && alignment.heading < 120 && alignment.width > 600,
+      JSON.stringify(alignment),
+    );
+    check(
+      'the visual editor shows a formatting bar',
+      (await editorPage.evaluate(() => document.querySelectorAll('.wysiwyg__button').length)) >= 10,
+    );
 
     const title = await editorPage.title();
     check('the page title is the note title', title.startsWith('Заметка'), title);
 
-    const rendered = await editorPage.$$eval('.md-body, .md-view, .editor-page', (els) =>
+    const rendered = await editorPage.$$eval('.editor-page', (els) =>
       els.map((e) => e.textContent ?? '').join(' '),
     );
     check('the note body is rendered', rendered.includes('готово'));
@@ -171,13 +196,32 @@ try {
     }
   }
 
-  // Second click must focus, not duplicate.
+  // Leaving the note closes its page: the tab is a reading surface, not a
+  // destination, and a stale one only clutters the strip.
+  if (editorPage) {
+    await panel.bringToFront();
+    await new Promise((r) => setTimeout(r, 1200));
+    check('leaving the note closes its page', (await countNotePages()) === 0);
+  }
+
+  // The note row itself must survive that: only the page went away.
+  const rowsAfter = await panel.evaluate(() => document.querySelectorAll('.tree-row').length);
+  check('the note row stays in the tree', rowsAfter >= 1, `rows=${rowsAfter}`);
+
+  // Reopening works and lands on the same document, with the edit kept.
   await panel.evaluate(() => {
     const row = document.querySelector('.tree-row');
     row?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   });
-  await new Promise((r) => setTimeout(r, 1200));
-  check('clicking again does not open a second page', (await countNotePages()) === 1);
+  let reopened = null;
+  for (let i = 0; i < 60; i += 1) {
+    const pages = await browser.pages();
+    reopened = pages.find((p) => p.url().includes('/editor.html'));
+    if (reopened) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  check('clicking the note again reopens its page', reopened != null);
+  check('reopening does not duplicate the page', (await countNotePages()) === 1);
 
   const errors = [];
   panel.on('pageerror', (e) => errors.push(e.message));
