@@ -17,6 +17,12 @@
   --warn: #bf8700;
   --shadow: 0 6px 20px rgba(15, 20, 30, 0.16);
   --row-h: 26px;
+  /* Aliases kept for the components that predate `--fg-*`; declared here so no
+     rule has to lean on a fallback that silently differs per component. */
+  --fg-muted: var(--fg-dim);
+  --text-muted: var(--fg-dim);
+  --accent-border: #c7d2fe;
+  --status-blocked: #d1242f;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -35,6 +41,8 @@
     --ok: #3fb950;
     --warn: #d29922;
     --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    --accent-border: #3b4a72;
+    --status-blocked: #f85149;
   }
 }
 
@@ -276,7 +284,7 @@ button {
   font-weight: 600;
 }
 
-.tree-row.is-sleeping .row-title {
+.tree-row.is-closed .row-title {
   color: var(--fg-dim);
 }
 
@@ -489,6 +497,16 @@ button {
   font-size: 12px;
   color: var(--fg-dim);
   flex: 0 0 auto;
+}
+
+.inbox__caret {
+  flex: 0 0 auto;
+  transition: transform 0.12s ease;
+}
+
+/* Collapsed by default; the list below the header obeys the same flag. */
+.inbox__caret.is-open {
+  transform: rotate(90deg);
 }
 
 .inbox__header:hover {
@@ -912,9 +930,9 @@ button {
   gap: 6px;
   padding: 6px 10px;
   margin: 0 0 4px;
-  border: 1px solid var(--accent-border, #c7d2fe);
+  border: 1px solid var(--accent-border);
   border-radius: 8px;
-  background: var(--accent-soft, #eef2ff);
+  background: var(--accent-soft);
   font-size: 12px;
 }
 
@@ -971,10 +989,10 @@ button {
 
 .chip {
   padding: 2px 8px;
-  border: 1px solid var(--border, #d0d7de);
+  border: 1px solid var(--border);
   border-radius: 999px;
   background: transparent;
-  color: var(--fg-muted, #57606a);
+  color: var(--fg-muted);
   font: inherit;
   font-size: 11px;
   line-height: 1.6;
@@ -1005,8 +1023,11 @@ button {
   min-height: 0;
 }
 
-.md-editor-wrap.is-drop-active::after {
-  content: 'Отпустите, чтобы вставить ссылку';
+/* The hint is localized in React and pushed in as `data-hint`: CSS cannot
+   translate, and duplicating the string in the stylesheet would drift. */
+.md-editor-wrap.is-drop-active::after,
+.wysiwyg.is-drop-active::after {
+  content: attr(data-hint);
   position: absolute;
   inset: 8px;
   display: flex;
@@ -1018,6 +1039,10 @@ button {
   color: var(--accent, #2f6feb);
   font-size: 13px;
   pointer-events: none;
+}
+
+.wysiwyg {
+  position: relative;
 }
 
 /* Container colour dot in the workspace menu. */
@@ -1070,7 +1095,7 @@ button {
 
 /* The live tab left the pinned address; clicking sends it back. */
 .row-lock.is-drifted {
-  color: var(--status-blocked, #d1242f);
+  color: var(--status-blocked);
 }
 
 .row-drift {
@@ -1093,32 +1118,47 @@ button {
   background: rgba(209, 36, 47, 0.2);
 }
 
-/* Accent stripe. Drawn as a pseudo-element so it can hug the row edge without
-   shifting text when a colour is added or removed. */
-.tree-row.has-accent {
-  position: relative;
-}
-
-.tree-row.has-accent::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  /* Inset enough to read as one marker per row rather than a single bar. */
-  top: 6px;
-  bottom: 6px;
+/* Accent stripe. It is a real button, not a pseudo-element: clicking it opens
+   the palette, so the colour is changed where it is displayed instead of from a
+   separate button in the row actions. An uncoloured row keeps the element in
+   place — the padding shift stays constant — and only reveals it on hover. */
+.row-accent {
+  flex: 0 0 auto;
+  align-self: stretch;
   width: 3px;
-  border-radius: 0 2px 2px 0;
-  background: var(--row-accent);
-  opacity: var(--row-accent-opacity, 1);
+  min-height: 16px;
+  margin-right: 4px;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease;
 }
 
-.tree-row.has-inherited-accent::before {
+.row-accent.is-inherited {
   width: 2px;
+}
+
+.tree-row:hover .row-accent,
+.tree-row.is-selected .row-accent,
+.row-accent.has-color,
+.row-accent:focus-visible {
+  opacity: 1;
+}
+
+/* An empty handle needs a visible outline on hover, or there is nothing to aim at. */
+.tree-row:hover .row-accent:not(.has-color),
+.row-accent:not(.has-color):focus-visible {
+  background: var(--border);
 }
 
 .row-palette {
   position: absolute;
-  right: 8px;
+  /* Anchored to the row's left edge: the stripe it belongs to is right there,
+     and the row's right side is where the actions already crowd. */
+  left: 0;
   top: calc(100% + 2px);
   z-index: 20;
   display: flex;

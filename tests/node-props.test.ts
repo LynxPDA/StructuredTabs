@@ -1,6 +1,6 @@
 /**
- * Row properties: the searchable fields, the short note becoming a doc, and the
- * backup guard that keeps a corrupt file from wiping the database.
+ * Row properties: the searchable fields and the backup guard that keeps a
+ * corrupt file from wiping the database.
  */
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeBrowser } from './fake-browser';
@@ -66,41 +66,6 @@ describe('search over new fields', () => {
 
   it('treats an empty query as "no filter"', () => {
     expect(matchingNodeIds(nodes, '   ')).toBeNull();
-  });
-});
-
-describe('promoteInlineNoteToDoc', () => {
-  it('turns the short note into a doc and consumes the field', async () => {
-    const created = await actions.createNode({
-      workspaceId,
-      parentId: null,
-      type: 'tab',
-      title: 'Заметка',
-      url: 'https://example.com/',
-    });
-    await actions.updateNode(created.id, { inlineNote: 'Ссылка пригодится' });
-
-    const docId = await actions.promoteInlineNoteToDoc(created.id);
-
-    expect(docId).toBeTruthy();
-    const doc = await db.docs.get(docId!);
-    expect(doc?.content).toContain('Ссылка пригодится');
-    const stored = await db.nodes.get(created.id);
-    expect(stored?.type).toBe('doc');
-    expect(stored?.docId).toBe(docId);
-    expect(stored?.inlineNote).toBeUndefined();
-    expect(stored?.url).toBeUndefined();
-  });
-
-  it('does nothing for a node without a note', async () => {
-    const created = await actions.createNode({
-      workspaceId,
-      parentId: null,
-      type: 'tab',
-      title: 'Пустая',
-      url: 'https://example.com/',
-    });
-    expect(await actions.promoteInlineNoteToDoc(created.id)).toBeNull();
   });
 });
 

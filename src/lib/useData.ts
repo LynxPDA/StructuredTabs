@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import { db, getSettings } from './db';
+import { t } from './i18n';
 import { contextualIdentities, type ContextualIdentity } from './browser-api';
 import type { JiraConnection } from './jira-client';
 import type { DocRecord, Settings, TabBinding, TreeNode, Workspace } from './types';
@@ -93,15 +94,13 @@ export function buildTree(nodes: TreeNode[]): TreeModel {
 
 export type QuickFilter = 'active' | 'closed' | 'docs' | 'todo' | 'in_progress' | 'blocked' | 'done';
 
-export const QUICK_FILTER_LABELS: Record<QuickFilter, string> = {
-  active: 'Открытые',
-  closed: 'Закрытые',
-  docs: 'Заметки',
-  todo: 'To Do',
-  in_progress: 'In Progress',
-  blocked: 'Blocked',
-  done: 'Done',
-};
+/** Translated chip label; resolved on every render so a language switch renames it. */
+export function quickFilterLabel(filter: QuickFilter): string {
+  if (filter === 'active' || filter === 'closed' || filter === 'docs') {
+    return t(`filter.${filter}`);
+  }
+  return t(`status.${filter}`);
+}
 
 /** True when the node itself satisfies the quick filter. */
 export function matchesQuickFilter(node: TreeNode, filter: QuickFilter): boolean {

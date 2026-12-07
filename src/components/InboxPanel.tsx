@@ -3,6 +3,7 @@ import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-d
 import { browser } from 'wxt/browser';
 import { Icon } from './Icon';
 import { asDragSource, type DragSource } from '@/lib/dnd';
+import { t } from '@/lib/i18n';
 import type { LiveTab } from '@/lib/useLiveTabs';
 
 export interface InboxPanelProps {
@@ -122,16 +123,16 @@ export function InboxPanel({
           className={`inbox__caret${open ? ' is-open' : ''}`}
         />
         <Icon name="inbox" size={13} />
-        <span className="inbox__label">Нераспределённые</span>
+        <span className="inbox__label">{t('inbox.title')}</span>
         <span className="row-count">{unbound.length}</span>
       </button>
 
-      {over && <div className="inbox__hint">Отпустите, чтобы убрать из структуры</div>}
+      {over && <div className="inbox__hint">{t('inbox.dropHint')}</div>}
 
       {open && (
         <div className="inbox__list">
           {unbound.length === 0 ? (
-            <div className="inbox__empty">Все открытые вкладки разложены по структуре.</div>
+            <div className="inbox__empty">{t('inbox.empty')}</div>
           ) : (
             unbound.map((tab) => (
               <InboxRow key={tab.id} tab={tab} isActive={tab.id === activeTabId} />

@@ -2,14 +2,24 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import { createNode } from '@/lib/actions';
 import { saveSettings } from '@/lib/db';
-import { QUICK_FILTER_LABELS, type QuickFilter } from '@/lib/useData';
-import type { NewTabPlacement, Settings, TreeNode, Workspace } from '@/lib/types';
+import { LANGUAGES, t } from '@/lib/i18n';
+import { quickFilterLabel, type QuickFilter } from '@/lib/useData';
+import type {
+  LanguageSetting,
+  NewTabPlacement,
+  Settings,
+  TreeNode,
+  Workspace,
+} from '@/lib/types';
 
 /** Chips are grouped by intent: lifecycle first, then note type, then status. */
-const FILTER_GROUPS: ReadonlyArray<{ label: string; filters: QuickFilter[] }> = [
-  { label: 'Вкладки', filters: ['active', 'closed'] },
-  { label: 'Тип', filters: ['docs'] },
-  { label: 'Статус', filters: ['todo', 'in_progress', 'blocked', 'done'] },
+const FILTER_GROUPS: ReadonlyArray<{
+  label: 'filter.group.tabs' | 'filter.group.type' | 'filter.group.status';
+  filters: QuickFilter[];
+}> = [
+  { label: 'filter.group.tabs', filters: ['active', 'closed'] },
+  { label: 'filter.group.type', filters: ['docs'] },
+  { label: 'filter.group.status', filters: ['todo', 'in_progress', 'blocked', 'done'] },
 ];
 
 const ANY_FILTERS = new Set<QuickFilter>(
@@ -18,10 +28,13 @@ const ANY_FILTERS = new Set<QuickFilter>(
 export { ANY_FILTERS };
 
 /** Menu entries for `settings.newTabPlacement`, in display order. */
-const NEW_TAB_PLACEMENTS: ReadonlyArray<{ value: NewTabPlacement; label: string }> = [
-  { value: 'child', label: 'Внутри исходной' },
-  { value: 'sibling', label: 'Рядом с исходной' },
-  { value: 'inbox', label: 'В нераспределённые' },
+const NEW_TAB_PLACEMENTS: ReadonlyArray<{
+  value: NewTabPlacement;
+  label: 'workspace.placement.child' | 'workspace.placement.sibling' | 'workspace.placement.inbox';
+}> = [
+  { value: 'child', label: 'workspace.placement.child' },
+  { value: 'sibling', label: 'workspace.placement.sibling' },
+  { value: 'inbox', label: 'workspace.placement.inbox' },
 ];
 
 export interface ToolbarProps {
@@ -39,16 +52,13 @@ export interface ToolbarProps {
   onCloseWorkspaceTabs: () => void;
   onAddFolder: () => void;
   onAddDoc: () => void;
-  onOpenSearch: () => void;
   onCollapseAll: () => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
   /** Firefox containers; empty in Chromium, where the section stays hidden. */
   containers: ContainerOption[];
   onSetWorkspaceContainer: (cookieStoreId: string | undefined) => void;
-  /** Firefox only: the `userChrome.css` hint is meaningless elsewhere. */
-  showUserChromeHint: boolean;
-  onDownloadUserChrome: () => void;
+  onSetLanguage: (language: LanguageSetting) => void;
   onImportFolder: () => void;
   onOpenJira: () => void;
   /** Shows or hides the search row and the filter chips. */
@@ -82,8 +92,7 @@ export function Toolbar(props: ToolbarProps) {
     onImportBackup,
     containers,
     onSetWorkspaceContainer,
-    showUserChromeHint,
-    onDownloadUserChrome,
+    onSetLanguage,
     onImportFolder,
     onOpenJira,
     onToggleShowFilter,
@@ -117,12 +126,19 @@ export function Toolbar(props: ToolbarProps) {
         target?.isContentEditable === true;
       if (event.key === '/' && !typing) {
         event.preventDefault();
+        // The field only exists while the filter row is open.
+        if (!settings.showFilter) void saveSettings({ showFilter: true });
         searchRef.current?.focus();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [settings.showFilter]);
+
+  // `/` opens the search row; focus it once React has mounted the input.
+  useEffect(() => {
+    if (settings.showFilter) searchRef.current?.focus();
+  }, [settings.showFilter]);
 
   return (
     <header className="toolbar">
@@ -151,10 +167,10 @@ export function Toolbar(props: ToolbarProps) {
               type="button"
               className="workspace-select"
               onClick={() => setMenuOpen((open) => !open)}
-              title="Переключить пространство"
+              title={t('workspace.switch')}
             >
               <span className="workspace-select__name">
-                {activeWorkspace?.name ?? 'Нет пространства'}
+                {activeWorkspace?.name ?? t('workspace.none')}
               </span>
               <Icon name="chevron" size={11} style={{ transform: 'rotate(90deg)', opacity: 0.6 }} />
             </button>
@@ -162,7 +178,7 @@ export function Toolbar(props: ToolbarProps) {
 
           {menuOpen && (
             <div className="menu" ref={menuRef} style={{ top: 28, left: 0 }}>
-              <div className="menu__label">Пространства</div>
+              <div className="menu__label">{t('workspace.menu')}</div>
               {workspaces.map((ws) => (
                 <button
                   key={ws.id}
@@ -186,7 +202,7 @@ export function Toolbar(props: ToolbarProps) {
                   setMenuOpen(false);
                 }}
               >
-                <Icon name="plus" size={12} /> Новое пространство
+                <Icon name="plus" size={12} /> {t('workspace.new')}
               </button>
               {activeWorkspace && (
                 <>
@@ -198,7 +214,7 @@ export function Toolbar(props: ToolbarProps) {
                       setMenuOpen(false);
                     }}
                   >
-                    <Icon name="edit" size={12} /> Переименовать
+                    <Icon name="edit" size={12} /> {t('workspace.rename')}
                   </button>
                   <button
                     type="button"
@@ -208,10 +224,10 @@ export function Toolbar(props: ToolbarProps) {
                       setMenuOpen(false);
                     }}
                   >
-                    <Icon name="close" size={12} /> Закрыть все вкладки
+                    <Icon name="close" size={12} /> {t('workspace.closeTabs')}
                   </button>
                   <div className="menu__sep" />
-                  <div className="menu__label">Новые вкладки из вкладки</div>
+                  <div className="menu__label">{t('workspace.placement')}</div>
                   {NEW_TAB_PLACEMENTS.map((option) => (
                     <button
                       key={option.value}
@@ -223,7 +239,7 @@ export function Toolbar(props: ToolbarProps) {
                       }}
                     >
                       <span>{settings.newTabPlacement === option.value ? '•' : ''}</span>
-                      <span className="menu__item-text">{option.label}</span>
+                      <span className="menu__item-text">{t(option.label)}</span>
                       {settings.newTabPlacement === option.value && (
                         <Icon name="check" size={12} />
                       )}
@@ -232,7 +248,7 @@ export function Toolbar(props: ToolbarProps) {
                   {containers.length > 0 && (
                     <>
                       <div className="menu__sep" />
-                      <div className="menu__label">Контейнер пространства</div>
+                      <div className="menu__label">{t('workspace.container')}</div>
                       <button
                         type="button"
                         className="menu__item"
@@ -242,7 +258,7 @@ export function Toolbar(props: ToolbarProps) {
                         }}
                       >
                         <span>{activeWorkspace.cookieStoreId ? '' : '•'}</span>
-                        <span className="menu__item-text">Без контейнера</span>
+                        <span className="menu__item-text">{t('workspace.noContainer')}</span>
                         {!activeWorkspace.cookieStoreId && <Icon name="check" size={12} />}
                       </button>
                       {containers.map((container) => (
@@ -281,24 +297,39 @@ export function Toolbar(props: ToolbarProps) {
                       size={12}
                       style={{ opacity: settings.syncTabOrder ? 1 : 0.25 }}
                     />
-                    <span className="menu__item-text">Порядок вкладок в браузере</span>
+                    <span className="menu__item-text">{t('workspace.syncTabOrder')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="menu__item"
+                    onClick={() =>
+                      void saveSettings({ confirmDelete: settings.confirmDelete === false })
+                    }
+                  >
+                    <Icon
+                      name={settings.confirmDelete === false ? 'chevron' : 'check'}
+                      size={12}
+                      style={{ opacity: settings.confirmDelete === false ? 0.25 : 1 }}
+                    />
+                    <span className="menu__item-text">{t('workspace.confirmDelete')}</span>
                   </button>
                   <div className="menu__sep" />
-                  {showUserChromeHint && (
-                    <>
-                      <div className="menu__sep" />
-                      <button
-                        type="button"
-                        className="menu__item"
-                        onClick={() => {
-                          void onDownloadUserChrome();
-                          setMenuOpen(false);
-                        }}
-                      >
-                        <Icon name="layout" size={12} /> Скрыть полосу вкладок
-                      </button>
-                    </>
-                  )}
+                  <div className="menu__label">Language</div>
+                  {LANGUAGES.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className="menu__item"
+                      onClick={() => {
+                        onSetLanguage(option.value);
+                        setMenuOpen(false);
+                      }}
+                    >
+                      <span>{settings.language === option.value ? '•' : ''}</span>
+                      <span className="menu__item-text">{option.label}</span>
+                      {settings.language === option.value && <Icon name="check" size={12} />}
+                    </button>
+                  ))}
                   <div className="menu__sep" />
                   <button
                     type="button"
@@ -308,7 +339,7 @@ export function Toolbar(props: ToolbarProps) {
                       setMenuOpen(false);
                     }}
                   >
-                    <Icon name="download" size={12} /> Сохранить копию в файл
+                    <Icon name="download" size={12} /> {t('workspace.exportBackup')}
                   </button>
                   <button
                     type="button"
@@ -318,7 +349,7 @@ export function Toolbar(props: ToolbarProps) {
                       setMenuOpen(false);
                     }}
                   >
-                    <Icon name="upload" size={12} /> Восстановить из копии
+                    <Icon name="upload" size={12} /> {t('workspace.importBackup')}
                   </button>
                   <button
                     type="button"
@@ -328,7 +359,7 @@ export function Toolbar(props: ToolbarProps) {
                       setMenuOpen(false);
                     }}
                   >
-                    <Icon name="folder-import" size={12} /> Импортировать папку .md
+                    <Icon name="folder-import" size={12} /> {t('workspace.importFolder')}
                   </button>
                   <button
                     type="button"
@@ -338,7 +369,7 @@ export function Toolbar(props: ToolbarProps) {
                       setMenuOpen(false);
                     }}
                   >
-                    <Icon name="link" size={12} /> Подключение к Jira
+                    <Icon name="link" size={12} /> {t('workspace.jira')}
                   </button>
                   <div className="menu__sep" />
                   <button
@@ -349,7 +380,7 @@ export function Toolbar(props: ToolbarProps) {
                       setMenuOpen(false);
                     }}
                   >
-                    <Icon name="trash" size={12} /> Удалить пространство
+                    <Icon name="trash" size={12} /> {t('workspace.delete')}
                   </button>
                 </>
               )}
@@ -360,7 +391,7 @@ export function Toolbar(props: ToolbarProps) {
         <button
           type="button"
           className="icon-button"
-          title="Новая папка (в текущей позиции)"
+          title={t('toolbar.newFolder')}
           onClick={onAddFolder}
         >
           <Icon name="folder-plus" size={13} />
@@ -368,7 +399,7 @@ export function Toolbar(props: ToolbarProps) {
         <button
           type="button"
           className="icon-button"
-          title="Новая заметка .md (в текущей позиции)"
+          title={t('toolbar.newDoc')}
           onClick={onAddDoc}
         >
           <Icon name="doc-plus" size={13} />
@@ -376,7 +407,7 @@ export function Toolbar(props: ToolbarProps) {
         <button
           type="button"
           className="icon-button"
-          title="Свернуть всё"
+          title={t('toolbar.collapseAll')}
           onClick={onCollapseAll}
         >
           <Icon name="collapse" size={13} />
@@ -384,7 +415,7 @@ export function Toolbar(props: ToolbarProps) {
         <button
           type="button"
           className={`icon-button${settings.showFilter ? ' is-active' : ''}`}
-          title="Фильтр и поиск"
+          title={t('toolbar.filter')}
           aria-pressed={settings.showFilter}
           onClick={onToggleShowFilter}
         >
@@ -393,7 +424,7 @@ export function Toolbar(props: ToolbarProps) {
         <button
           type="button"
           className={`icon-button${settings.showInbox ? ' is-active' : ''}`}
-          title="Показать нераспределённые вкладки"
+          title={t('toolbar.inbox')}
           onClick={() => void saveSettings({ showInbox: !settings.showInbox })}
         >
           <Icon name="inbox" size={13} />
@@ -402,54 +433,55 @@ export function Toolbar(props: ToolbarProps) {
 
       {settings.showFilter && (
         <>
-      <div className="toolbar__row">
-        <label className="search">
-          <Icon name="search" size={12} />
-          <input
-            ref={searchRef}
-            value={query}
-            placeholder="Фильтр по заголовку, ссылке и тексту заметок"
-            onChange={(event) => onQueryChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') onQueryChange('');
-            }}
-          />
-          {query && (
-            <button
-              type="button"
-              className="search__clear"
-              title="Очистить"
-              onClick={() => onQueryChange('')}
-            >
-              <Icon name="close" size={11} />
-            </button>
-          )}
-        </label>
-      </div>
-      <div className="chips">
-        {[...ANY_FILTERS].map((filter) => (
-          <button
-            key={filter}
-            type="button"
-            className={`chip${filters.has(filter) ? ' is-on' : ''}`}
-            aria-pressed={filters.has(filter)}
-            onClick={() => onToggleFilter(filter)}
-          >
-            {QUICK_FILTER_LABELS[filter]}
-          </button>
-        ))}
-        {filters.size > 0 && (
-          <button
-            type="button"
-            className="chip chip--clear"
-            onClick={() => {
-              for (const filter of filters) onToggleFilter(filter);
-            }}
-          >
-            Сбросить
-          </button>
-        )}
-      </div>
+          <div className="toolbar__row">
+            <label className="search">
+              <Icon name="search" size={12} />
+              <input
+                ref={searchRef}
+                value={query}
+                placeholder={t('toolbar.searchPlaceholder')}
+                onChange={(event) => onQueryChange(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') onQueryChange('');
+                }}
+              />
+              {query && (
+                <button
+                  type="button"
+                  className="search__clear"
+                  title={t('common.clear')}
+                  onClick={() => onQueryChange('')}
+                >
+                  <Icon name="close" size={11} />
+                </button>
+              )}
+            </label>
+          </div>
+          <div className="chips">
+            {[...ANY_FILTERS].map((filter) => (
+              <button
+                key={filter}
+                type="button"
+                className={`chip${filters.has(filter) ? ' is-on' : ''}`}
+                aria-pressed={filters.has(filter)}
+                title={t(FILTER_GROUPS.find((group) => group.filters.includes(filter))?.label ?? 'filter.group.tabs')}
+                onClick={() => onToggleFilter(filter)}
+              >
+                {quickFilterLabel(filter)}
+              </button>
+            ))}
+            {filters.size > 0 && (
+              <button
+                type="button"
+                className="chip chip--clear"
+                onClick={() => {
+                  for (const filter of filters) onToggleFilter(filter);
+                }}
+              >
+                {t('common.reset')}
+              </button>
+            )}
+          </div>
         </>
       )}
     </header>
@@ -458,5 +490,10 @@ export function Toolbar(props: ToolbarProps) {
 
 /** Adds a folder at the root of the workspace. */
 export async function addRootFolder(workspaceId: string): Promise<TreeNode> {
-  return createNode({ workspaceId, parentId: null, type: 'folder', title: 'Новая папка' });
+  return createNode({
+    workspaceId,
+    parentId: null,
+    type: 'folder',
+    title: t('node.defaultFolder'),
+  });
 }

@@ -13,13 +13,17 @@ import {
   normalizeBaseUrl,
   type JiraConnection,
 } from '@/lib/jira-client';
+import { t } from '@/lib/i18n';
 import type { JiraFolderConfig } from '@/lib/types';
 
-const AUTH_LABELS: Record<JiraConnection['authMode'], string> = {
-  session: 'Сессия браузера (SSO)',
-  pat: 'Personal Access Token',
-  basic: 'Логин и пароль',
-};
+const AUTH_MODES: ReadonlyArray<{
+  value: JiraConnection['authMode'];
+  label: 'jira.auth.session' | 'jira.auth.pat' | 'jira.auth.basic';
+}> = [
+  { value: 'session', label: 'jira.auth.session' },
+  { value: 'pat', label: 'jira.auth.pat' },
+  { value: 'basic', label: 'jira.auth.basic' },
+];
 
 export interface JiraModalProps {
   /** Existing connection, when editing; `undefined` creates a new one. */
@@ -65,18 +69,20 @@ export function JiraModal(props: JiraModalProps) {
 
   const testConnection = async () => {
     setBusy(true);
-    setStatus('Проверяю…');
+    setStatus(t('jira.testing'));
     const target = current();
     // The permission prompt needs the click that started this call.
     const granted = await ensureHostPermission(target.baseUrl);
     if (!granted) {
       setBusy(false);
-      setStatus('Нет разрешения на доступ к этому серверу.');
+      setStatus(t('jira.noPermission'));
       return;
     }
     const result = await jiraMyself(target);
     setBusy(false);
-    setStatus(result.ok ? `Подключено как ${result.value || 'пользователь'}` : result.message);
+    setStatus(
+      result.ok ? t('jira.connectedAs', { name: result.value || t('jira.user') }) : result.message,
+    );
   };
 
   const save = async () => {
@@ -99,7 +105,7 @@ export function JiraModal(props: JiraModalProps) {
     onClose();
     // Asking last keeps a stalled prompt from blocking the save.
     const granted = await ensureHostPermission(target.baseUrl);
-    if (!granted) setStatus('Адрес сохранён, но доступ к серверу не выдан.');
+    if (!granted) setStatus(t('jira.savedNoAccess'));
   };
 
   return (
@@ -112,11 +118,13 @@ export function JiraModal(props: JiraModalProps) {
       >
         <div className="modal__title">
           <Icon name="link" size={13} />{' '}
-          {folder ? `Jira для папки «${folder.title}»` : 'Подключение к Jira'}
+          {folder
+            ? t('jira.folderTitle', { title: folder.title })
+            : t('jira.connectionTitle')}
         </div>
 
         <label className="modal__field">
-          <span>Адрес сервера</span>
+          <span>{t('jira.server')}</span>
           <input
             className="props-input"
             placeholder="https://jira.example.com"
@@ -126,15 +134,15 @@ export function JiraModal(props: JiraModalProps) {
         </label>
 
         <label className="modal__field">
-          <span>Авторизация</span>
+          <span>{t('jira.auth')}</span>
           <select
             className="props-input"
             value={authMode}
             onChange={(event) => setAuthMode(event.target.value as JiraConnection['authMode'])}
           >
-            {Object.entries(AUTH_LABELS).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
+            {AUTH_MODES.map((mode) => (
+              <option key={mode.value} value={mode.value}>
+                {t(mode.label)}
               </option>
             ))}
           </select>
@@ -142,7 +150,7 @@ export function JiraModal(props: JiraModalProps) {
 
         {authMode === 'pat' && (
           <label className="modal__field">
-            <span>Токен</span>
+            <span>{t('jira.token')}</span>
             <input
               className="props-input"
               type="password"
@@ -155,7 +163,7 @@ export function JiraModal(props: JiraModalProps) {
         {authMode === 'basic' && (
           <>
             <label className="modal__field">
-              <span>Пользователь</span>
+              <span>{t('jira.user')}</span>
               <input
                 className="props-input"
                 value={basicUser}
@@ -163,7 +171,7 @@ export function JiraModal(props: JiraModalProps) {
               />
             </label>
             <label className="modal__field">
-              <span>Пароль</span>
+              <span>{t('jira.password')}</span>
               <input
                 className="props-input"
                 type="password"
@@ -177,7 +185,7 @@ export function JiraModal(props: JiraModalProps) {
         {folder && (
           <>
             <label className="modal__field">
-              <span>JQL</span>
+              <span>{t('jira.jql')}</span>
               <textarea
                 className="props-input props-textarea"
                 rows={3}
@@ -187,7 +195,7 @@ export function JiraModal(props: JiraModalProps) {
               />
             </label>
             <label className="modal__field">
-              <span>Не больше задач</span>
+              <span>{t('jira.maxResults')}</span>
               <input
                 className="props-input"
                 type="number"
@@ -206,7 +214,7 @@ export function JiraModal(props: JiraModalProps) {
 
         <div className="modal__actions">
           <button type="button" className="props-action" onClick={() => void testConnection()}>
-            Проверить
+            {t('jira.test')}
           </button>
           <button
             type="button"
@@ -214,10 +222,10 @@ export function JiraModal(props: JiraModalProps) {
             disabled={busy || !baseUrl.trim() || (folder ? !jql.trim() : false)}
             onClick={() => void save()}
           >
-            Сохранить
+            {t('common.save')}
           </button>
           <button type="button" className="props-action" onClick={onClose}>
-            Отмена
+            {t('common.cancel')}
           </button>
         </div>
       </div>

@@ -1,0 +1,541 @@
+/**
+ * Interface language.
+ *
+ * English and Russian are first-class: the extension is published to both
+ * audiences, and the user may simply prefer one over the browser's own locale.
+ * Anything that is not Russian falls back to English, so an untranslated locale
+ * still gets a complete interface rather than a half-empty one.
+ *
+ * Strings that end up in the database (the default workspace name, a new
+ * folder's title) are translated at creation time: rewriting stored titles when
+ * the language changes would rename the user's own work.
+ */
+import { useSyncExternalStore } from 'react';
+
+export type Language = 'en' | 'ru';
+
+const en = {
+  'common.cancel': 'Cancel',
+  'common.close': 'Close',
+  'common.delete': 'Delete',
+  'common.save': 'Save',
+  'common.ok': 'OK',
+  'common.confirm': 'Confirm',
+  'common.clear': 'Clear',
+  'common.reset': 'Reset',
+  'common.untitled': 'Untitled',
+  'common.expand': 'Expand',
+  'common.collapse': 'Collapse',
+
+  'accent.slate': 'Grey',
+  'accent.red': 'Red',
+  'accent.orange': 'Orange',
+  'accent.amber': 'Yellow',
+  'accent.green': 'Green',
+  'accent.teal': 'Teal',
+  'accent.blue': 'Blue',
+  'accent.purple': 'Purple',
+
+  'status.todo': 'To Do',
+  'status.in_progress': 'In Progress',
+  'status.blocked': 'Blocked',
+  'status.done': 'Done',
+
+  'filter.active': 'Open',
+  'filter.closed': 'Closed',
+  'filter.docs': 'Notes',
+  'filter.group.tabs': 'Tabs',
+  'filter.group.type': 'Type',
+  'filter.group.status': 'Status',
+
+  'workspace.defaultName': 'Work',
+  'workspace.switch': 'Switch workspace',
+  'workspace.none': 'No workspace',
+  'workspace.menu': 'Workspaces',
+  'workspace.new': 'New workspace',
+  'workspace.rename': 'Rename',
+  'workspace.closeTabs': 'Close all tabs',
+  'workspace.placement': 'New tabs from a tab',
+  'workspace.placement.child': 'Inside the opener',
+  'workspace.placement.sibling': 'Next to the opener',
+  'workspace.placement.inbox': 'Leave unsorted',
+  'workspace.container': 'Workspace container',
+  'workspace.noContainer': 'No container',
+  'workspace.syncTabOrder': 'Browser tab order',
+  'workspace.exportBackup': 'Save a copy to a file',
+  'workspace.importBackup': 'Restore from a copy',
+  'workspace.importFolder': 'Import a folder of .md',
+  'workspace.jira': 'Connect to Jira',
+  'workspace.delete': 'Delete workspace',
+  'workspace.confirmDelete': 'Confirm before deleting',
+  'workspace.createTitle': 'New workspace',
+  'workspace.createMessage': 'The name appears in the switcher at the top left.',
+  'workspace.createValue': 'New workspace',
+  'workspace.createConfirm': 'Create',
+  'workspace.cannotDeleteLast': 'The last workspace cannot be deleted.',
+  'workspace.deleteTitle': 'Delete workspace',
+  'workspace.deleteMessage': 'Delete “{name}” with all its folders and notes?',
+  'workspace.restoreTitle': 'Restore from a copy',
+  'workspace.restoreMessage':
+    'Replace every workspace with the contents of the copy? Now: {workspaces} workspaces, {nodes} rows.',
+  'workspace.restoreConfirm': 'Replace',
+  'workspace.restored':
+    'Restored: {workspaces} workspaces, {nodes} rows, {docs} notes.',
+  'workspace.readFailed': 'The file could not be read.',
+  'workspace.importEmpty': 'No .md files were found in that folder.',
+  'workspace.importFallbackName': 'Import',
+  'workspace.imported': 'Imported: {docs} notes, {nodes} rows.',
+  'workspace.importFailed': 'The folder could not be imported.',
+  'workspace.zipFailed': 'The archive could not be built.',
+
+  'toolbar.newFolder': 'New folder',
+  'toolbar.newDoc': 'New note',
+  'toolbar.collapseAll': 'Collapse all',
+  'toolbar.filter': 'Filter and search',
+  'toolbar.inbox': 'Show unsorted tabs',
+  'toolbar.searchPlaceholder': 'Filter by title, link and note text',
+
+  'tree.aria': 'Tab structure',
+  'tree.nothingFound': 'Nothing found',
+  'tree.empty': 'Empty. Create a folder or drag a tab up from the list below.',
+  'tree.rootDrop': 'Drop here to move to the top level',
+  'tree.lock.drifted': 'The tab left the pinned address — click to unpin',
+  'tree.lock.locked': 'The address is pinned — click to unpin',
+  'tree.lock.unlocked': 'Pin the address (bookmark mode)',
+  'tree.returnTo': 'Go back to {url}',
+  'tree.returnLabel': 'back',
+  'tree.jiraStale': 'The issue is no longer in the query',
+  'tree.addChild': 'Add a nested item',
+  'tree.closeSubtree': 'Close every open tab of this folder',
+  'tree.sendToInbox': 'Send back to unsorted',
+  'tree.accent': 'Accent colour',
+  'tree.paletteClear': 'Clear (inherit from the folder)',
+  'tree.jiraRefresh': 'Refresh from Jira',
+  'tree.jiraConfigure': 'Attach a Jira JQL query',
+  'tree.exportZip': 'Export to ZIP (Obsidian)',
+  'tree.closeTab': 'Close the tab',
+  'tree.delete': 'Delete from the structure',
+  'tree.due': 'Due: {date}',
+  'tree.props': 'Properties',
+  'tree.propsCollapse': 'Collapse properties',
+  'tree.batchAria': 'Selection actions',
+  'tree.batchCount': 'Selected: {count}',
+  'tree.batchClose': 'Close',
+  'tree.batchInbox': 'Send to unsorted',
+  'tree.batchDelete': 'Delete',
+  'tree.batchClear': 'Clear the selection',
+  'tree.confirmDeleteTitle': 'Delete from the structure',
+  'tree.confirmDeleteSubtree':
+    'Delete “{title}” with everything inside? The tabs will be closed.',
+  'tree.confirmDeleteRow': 'Delete “{title}” from the structure? The open tab will be closed.',
+  'tree.confirmDeleteBatch': 'Delete {label}? Nested items go with it and open tabs will close.',
+  'tree.confirmDeleteMany': '{count} rows',
+  'tree.confirmCloseTitle': 'Close the folder’s tabs',
+  'tree.confirmClose': 'Close {count} open tabs from “{title}”?',
+  'tree.confirmCloseLabel': 'Close',
+  'tree.returnFailed': 'Could not go back to the pinned address.',
+
+  'app.loading': 'Loading StructuredTabs…',
+
+  'badge.noStatus': 'No status',
+  'badge.tasks': 'Checklist: {done} of {total}',
+
+  'props.status': 'Status',
+  'props.dates': 'Dates',
+  'props.start': 'Start',
+  'props.due': 'End',
+  'props.overdue': 'Overdue',
+  'props.labels': 'Labels',
+  'props.addLabel': 'add…',
+  'props.removeLabel': 'Remove the label',
+  'props.note': 'Note',
+  'props.notePlaceholder': 'A short note about this row…',
+  'props.collapse': 'Collapse',
+
+  'inbox.title': 'Unsorted',
+  'inbox.empty': 'Every open tab is filed into the structure.',
+  'inbox.dropHint': 'Drop to take it out of the structure',
+
+  'note.titleAria': 'Note title',
+  'note.saved': 'Saved',
+  'note.savedSeconds': '{count} s ago',
+  'note.savedMinutes': '{count} min ago',
+  'note.saving': 'Saving…',
+  'note.modeVisual': 'Visual',
+  'note.modeMarkdown': 'Markdown',
+  'note.modeSplit': 'Split',
+  'note.noId': 'No note link was given.',
+  'note.notFound': 'The note is gone — it may have been deleted.',
+  'note.dropHint': 'Drop to insert a link',
+  'note.formatAria': 'Note formatting',
+  'note.link': 'Link',
+  'note.linkRemove': 'An empty address removes the link',
+  'note.h1': 'Heading 1',
+  'note.h2': 'Heading 2',
+  'note.h3': 'Heading 3',
+  'note.bold': 'Bold',
+  'note.italic': 'Italic',
+  'note.strike': 'Strikethrough',
+  'note.code': 'Code',
+  'note.bullet': 'Bulleted list',
+  'note.ordered': 'Numbered list',
+  'note.tasks': 'Checklist',
+  'note.quote': 'Quote',
+  'note.codeBlock': 'Code block',
+  'note.rule': 'Divider',
+  'note.table': 'Table',
+
+  'node.defaultFolder': 'New folder',
+  'node.defaultDoc': 'Note.md',
+  'node.defaultTab': 'New tab',
+  'node.fallbackTab': 'Tab',
+
+  'jira.auth.session': 'Browser session (SSO)',
+  'jira.auth.pat': 'Personal Access Token',
+  'jira.auth.basic': 'User and password',
+  'jira.testing': 'Checking…',
+  'jira.noPermission': 'No permission to reach this server.',
+  'jira.connectedAs': 'Connected as {name}',
+  'jira.connected': 'Connected',
+  'jira.savedNoAccess': 'The address was saved, but access to the server was not granted.',
+  'jira.folderTitle': 'Jira for “{title}”',
+  'jira.connectionTitle': 'Connect to Jira',
+  'jira.server': 'Server address',
+  'jira.auth': 'Authentication',
+  'jira.token': 'Token',
+  'jira.user': 'User',
+  'jira.password': 'Password',
+  'jira.jql': 'JQL',
+  'jira.maxResults': 'At most this many issues',
+  'jira.test': 'Test',
+  'jira.folderMissing': 'The folder was not found.',
+  'jira.connectionMissing': 'The Jira connection was not found.',
+  'jira.error.captcha': 'Jira asks for a captcha. Sign in to Jira in this browser and retry.',
+  'jira.error.unauthenticated': 'Jira did not authorise the request. Sign in or use a token.',
+  'jira.error.forbidden': 'No access to Jira. Check the account or the token.',
+  'jira.error.notFound': 'The Jira endpoint was not found. Check the server address.',
+  'jira.error.rejected': 'Jira rejected the request: {detail}',
+  'jira.error.badJql': 'Jira rejected the request. Check the JQL.',
+  'jira.error.server': 'Jira answered with error {status}. Try again later.',
+  'jira.error.status': 'Jira answered with error {status}.',
+  'jira.error.timeout': 'Jira did not answer within 15 seconds.',
+  'jira.error.network':
+    'Could not reach Jira. Check the address and the permission for that site.',
+
+  'export.untitled': 'Untitled',
+  'export.nodeMissing': 'The row was not found.',
+
+  'backup.error.notObject': 'This file is not a backup: an object was expected.',
+  'backup.error.foreign': 'Unknown file format: this is not a StructuredTabs backup.',
+  'backup.error.newer': 'The copy was made by a newer version ({version} > {current}).',
+  'backup.error.workspaceId': 'Corrupt copy: a workspace has no identifier.',
+  'backup.error.nodeId': 'Corrupt copy: a row has no identifier.',
+  'backup.error.workspaceRef': 'Corrupt copy: a row points at a missing workspace.',
+  'backup.error.parentRef': 'Corrupt copy: a row points at a missing parent.',
+  'backup.error.date': 'Corrupt copy: the “{field}” field must be a string.',
+  'backup.error.note': 'Corrupt copy: the row note must be a string.',
+  'backup.error.labels': 'Corrupt copy: labels must be a list of strings.',
+  'backup.error.doc': 'Corrupt copy: a note has no identifier or text.',
+  'backup.error.arrays': 'Corrupt copy: the workspace, row or note list is missing.',
+} as const;
+
+export type TranslationKey = keyof typeof en;
+
+const ru: Record<TranslationKey, string> = {
+  'common.cancel': 'Отмена',
+  'common.close': 'Закрыть',
+  'common.delete': 'Удалить',
+  'common.save': 'Сохранить',
+  'common.ok': 'ОК',
+  'common.confirm': 'Подтвердить',
+  'common.clear': 'Очистить',
+  'common.reset': 'Сбросить',
+  'common.untitled': 'Без названия',
+  'common.expand': 'Развернуть',
+  'common.collapse': 'Свернуть',
+
+  'accent.slate': 'Серый',
+  'accent.red': 'Красный',
+  'accent.orange': 'Оранжевый',
+  'accent.amber': 'Жёлтый',
+  'accent.green': 'Зелёный',
+  'accent.teal': 'Бирюзовый',
+  'accent.blue': 'Синий',
+  'accent.purple': 'Фиолетовый',
+
+  'status.todo': 'To Do',
+  'status.in_progress': 'In Progress',
+  'status.blocked': 'Blocked',
+  'status.done': 'Done',
+
+  'filter.active': 'Открытые',
+  'filter.closed': 'Закрытые',
+  'filter.docs': 'Заметки',
+  'filter.group.tabs': 'Вкладки',
+  'filter.group.type': 'Тип',
+  'filter.group.status': 'Статус',
+
+  'workspace.defaultName': 'Работа',
+  'workspace.switch': 'Переключить пространство',
+  'workspace.none': 'Нет пространства',
+  'workspace.menu': 'Пространства',
+  'workspace.new': 'Новое пространство',
+  'workspace.rename': 'Переименовать',
+  'workspace.closeTabs': 'Закрыть все вкладки',
+  'workspace.placement': 'Новые вкладки из вкладки',
+  'workspace.placement.child': 'Внутри исходной',
+  'workspace.placement.sibling': 'Рядом с исходной',
+  'workspace.placement.inbox': 'В нераспределённые',
+  'workspace.container': 'Контейнер пространства',
+  'workspace.noContainer': 'Без контейнера',
+  'workspace.syncTabOrder': 'Порядок вкладок в браузере',
+  'workspace.exportBackup': 'Сохранить копию в файл',
+  'workspace.importBackup': 'Восстановить из копии',
+  'workspace.importFolder': 'Импортировать папку .md',
+  'workspace.jira': 'Подключение к Jira',
+  'workspace.delete': 'Удалить пространство',
+  'workspace.confirmDelete': 'Подтверждать удаление',
+  'workspace.createTitle': 'Новое пространство',
+  'workspace.createMessage': 'Название появится в переключателе слева сверху.',
+  'workspace.createValue': 'Новое пространство',
+  'workspace.createConfirm': 'Создать',
+  'workspace.cannotDeleteLast': 'Нельзя удалить последнее пространство.',
+  'workspace.deleteTitle': 'Удалить пространство',
+  'workspace.deleteMessage': 'Удалить «{name}» со всеми папками и заметками?',
+  'workspace.restoreTitle': 'Восстановить из копии',
+  'workspace.restoreMessage':
+    'Заменить все пространства данными из копии? Сейчас: {workspaces} простр., {nodes} узлов.',
+  'workspace.restoreConfirm': 'Заменить',
+  'workspace.restored': 'Восстановлено: {workspaces} простр., {nodes} узлов, {docs} заметок.',
+  'workspace.readFailed': 'Не удалось прочитать файл.',
+  'workspace.importEmpty': 'В папке не нашлось файлов .md.',
+  'workspace.importFallbackName': 'Импорт',
+  'workspace.imported': 'Импортировано: {docs} заметок, {nodes} узлов.',
+  'workspace.importFailed': 'Не удалось импортировать папку.',
+  'workspace.zipFailed': 'Не удалось собрать архив.',
+
+  'toolbar.newFolder': 'Новая папка',
+  'toolbar.newDoc': 'Новая заметка',
+  'toolbar.collapseAll': 'Свернуть всё',
+  'toolbar.filter': 'Фильтр и поиск',
+  'toolbar.inbox': 'Показать нераспределённые вкладки',
+  'toolbar.searchPlaceholder': 'Фильтр по заголовку, ссылке и тексту заметок',
+
+  'tree.aria': 'Структура вкладок',
+  'tree.nothingFound': 'Ничего не найдено',
+  'tree.empty': 'Пусто. Создайте папку или перетащите вкладку из списка ниже.',
+  'tree.rootDrop': 'Перетащите сюда, чтобы переместить на верхний уровень',
+  'tree.lock.drifted': 'Вкладка ушла с закреплённого адреса — нажмите, чтобы открепить',
+  'tree.lock.locked': 'Адрес закреплён — нажмите, чтобы открепить',
+  'tree.lock.unlocked': 'Закрепить адрес (режим закладки)',
+  'tree.returnTo': 'Вернуться на {url}',
+  'tree.returnLabel': 'вернуть',
+  'tree.jiraStale': 'Задача больше не попадает в запрос',
+  'tree.addChild': 'Добавить вложенный элемент',
+  'tree.closeSubtree': 'Закрыть все открытые вкладки папки',
+  'tree.sendToInbox': 'Вернуть в Нераспределённые',
+  'tree.accent': 'Цвет акцента',
+  'tree.paletteClear': 'Сбросить (наследовать от папки)',
+  'tree.jiraRefresh': 'Обновить из Jira',
+  'tree.jiraConfigure': 'Подключить JQL-запрос Jira',
+  'tree.exportZip': 'Экспортировать в ZIP (Obsidian)',
+  'tree.closeTab': 'Закрыть вкладку',
+  'tree.delete': 'Удалить из структуры',
+  'tree.due': 'Срок: {date}',
+  'tree.props': 'Свойства',
+  'tree.propsCollapse': 'Свернуть свойства',
+  'tree.batchAria': 'Действия с выделением',
+  'tree.batchCount': 'Выбрано: {count}',
+  'tree.batchClose': 'Закрыть',
+  'tree.batchInbox': 'В нераспределённые',
+  'tree.batchDelete': 'Удалить',
+  'tree.batchClear': 'Снять выделение',
+  'tree.confirmDeleteTitle': 'Удалить из структуры',
+  'tree.confirmDeleteSubtree':
+    'Удалить «{title}» вместе со всем содержимым? Вкладки будут закрыты.',
+  'tree.confirmDeleteRow':
+    'Удалить «{title}» из структуры? Открытая вкладка будет закрыта.',
+  'tree.confirmDeleteBatch': 'Удалить {label}? Вложенное тоже будет удалено, вкладки закроются.',
+  'tree.confirmDeleteMany': '{count} узлов',
+  'tree.confirmCloseTitle': 'Закрыть вкладки папки',
+  'tree.confirmClose': 'Закрыть {count} открытых вкладок из «{title}»?',
+  'tree.confirmCloseLabel': 'Закрыть',
+  'tree.returnFailed': 'Не удалось вернуться на закреплённый адрес.',
+
+  'app.loading': 'Загрузка StructuredTabs…',
+
+  'badge.noStatus': 'Без статуса',
+  'badge.tasks': 'Чеклист: {done} из {total}',
+
+  'props.status': 'Статус',
+  'props.dates': 'Сроки',
+  'props.start': 'Начало',
+  'props.due': 'Окончание',
+  'props.overdue': 'Просрочено',
+  'props.labels': 'Лейблы',
+  'props.addLabel': 'добавить…',
+  'props.removeLabel': 'Убрать лейбл',
+  'props.note': 'Заметка',
+  'props.notePlaceholder': 'Короткая заметка к строке…',
+  'props.collapse': 'Свернуть',
+
+  'inbox.title': 'Нераспределённые',
+  'inbox.empty': 'Все открытые вкладки разложены по структуре.',
+  'inbox.dropHint': 'Отпустите, чтобы убрать из структуры',
+
+  'note.titleAria': 'Название заметки',
+  'note.saved': 'Сохранено',
+  'note.savedSeconds': '{count} с назад',
+  'note.savedMinutes': '{count} мин назад',
+  'note.saving': 'Сохранение…',
+  'note.modeVisual': 'Визуальный',
+  'note.modeMarkdown': 'Markdown',
+  'note.modeSplit': 'Сплит',
+  'note.noId': 'Ссылка на заметку не указана.',
+  'note.notFound': 'Заметка не найдена — возможно, она была удалена.',
+  'note.dropHint': 'Отпустите, чтобы вставить ссылку',
+  'note.formatAria': 'Форматирование заметки',
+  'note.link': 'Ссылка',
+  'note.linkRemove': 'Пустой адрес убирает ссылку',
+  'note.h1': 'Заголовок 1',
+  'note.h2': 'Заголовок 2',
+  'note.h3': 'Заголовок 3',
+  'note.bold': 'Жирный',
+  'note.italic': 'Курсив',
+  'note.strike': 'Зачёркнутый',
+  'note.code': 'Код',
+  'note.bullet': 'Маркированный список',
+  'note.ordered': 'Нумерованный список',
+  'note.tasks': 'Чеклист',
+  'note.quote': 'Цитата',
+  'note.codeBlock': 'Блок кода',
+  'note.rule': 'Разделитель',
+  'note.table': 'Таблица',
+
+  'node.defaultFolder': 'Новая папка',
+  'node.defaultDoc': 'Заметка.md',
+  'node.defaultTab': 'Новая вкладка',
+  'node.fallbackTab': 'Вкладка',
+
+  'jira.auth.session': 'Сессия браузера (SSO)',
+  'jira.auth.pat': 'Personal Access Token',
+  'jira.auth.basic': 'Логин и пароль',
+  'jira.testing': 'Проверяю…',
+  'jira.noPermission': 'Нет разрешения на доступ к этому серверу.',
+  'jira.connectedAs': 'Подключено как {name}',
+  'jira.connected': 'Подключено',
+  'jira.savedNoAccess': 'Адрес сохранён, но доступ к серверу не выдан.',
+  'jira.folderTitle': 'Jira для папки «{title}»',
+  'jira.connectionTitle': 'Подключение к Jira',
+  'jira.server': 'Адрес сервера',
+  'jira.auth': 'Авторизация',
+  'jira.token': 'Токен',
+  'jira.user': 'Пользователь',
+  'jira.password': 'Пароль',
+  'jira.jql': 'JQL',
+  'jira.maxResults': 'Не больше задач',
+  'jira.test': 'Проверить',
+  'jira.folderMissing': 'Папка не найдена.',
+  'jira.connectionMissing': 'Подключение к Jira не найдено.',
+  'jira.error.captcha': 'Jira требует капчу. Войдите в Jira в этом браузере и повторите.',
+  'jira.error.unauthenticated':
+    'Jira не авторизовала запрос. Войдите в Jira в браузере или используйте токен.',
+  'jira.error.forbidden': 'Нет доступа к Jira. Проверьте права пользователя или токен.',
+  'jira.error.notFound': 'Эндпоинт Jira не найден. Проверьте адрес сервера.',
+  'jira.error.rejected': 'Jira отклонила запрос: {detail}',
+  'jira.error.badJql': 'Jira отклонила запрос. Проверьте JQL.',
+  'jira.error.server': 'Jira ответила ошибкой {status}. Попробуйте позже.',
+  'jira.error.status': 'Jira ответила ошибкой {status}.',
+  'jira.error.timeout': 'Jira не ответила за 15 секунд.',
+  'jira.error.network':
+    'Не удалось связаться с Jira. Проверьте адрес и разрешение на доступ к сайту.',
+
+  'export.untitled': 'Без названия',
+  'export.nodeMissing': 'Узел не найден.',
+
+  'backup.error.notObject': 'Файл не похож на резервную копию: ожидался объект.',
+  'backup.error.foreign': 'Неизвестный формат файла: это не резервная копия StructuredTabs.',
+  'backup.error.newer': 'Копия сделана более новой версией расширения ({version} > {current}).',
+  'backup.error.workspaceId': 'Повреждённая копия: пространство без идентификатора.',
+  'backup.error.nodeId': 'Повреждённая копия: узел без идентификатора.',
+  'backup.error.workspaceRef': 'Повреждённая копия: узел ссылается на несуществующее пространство.',
+  'backup.error.parentRef': 'Повреждённая копия: узел ссылается на несуществующего родителя.',
+  'backup.error.date': 'Повреждённая копия: поле «{field}» должно быть строкой.',
+  'backup.error.note': 'Повреждённая копия: заметка узла должна быть строкой.',
+  'backup.error.labels': 'Повреждённая копия: лейблы должны быть списком строк.',
+  'backup.error.doc': 'Повреждённая копия: заметка без идентификатора или текста.',
+  'backup.error.arrays': 'Повреждённая копия: нет списка пространств, узлов или заметок.',
+};
+
+const DICTIONARIES: Record<Language, Record<TranslationKey, string>> = { en, ru };
+
+export const LANGUAGES: ReadonlyArray<{ value: Language | 'auto'; label: string }> = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'en', label: 'English' },
+  { value: 'ru', label: 'Русский' },
+];
+
+/** Language of the browser's own interface, mapped onto the supported set. */
+export function detectLanguage(): Language {
+  const raw =
+    (typeof navigator !== 'undefined' && navigator.language) ||
+    (typeof browser !== 'undefined' && browser.i18n?.getUILanguage?.()) ||
+    '';
+  return String(raw).toLowerCase().startsWith('ru') ? 'ru' : 'en';
+}
+
+let current: Language | null = null;
+const listeners = new Set<() => void>();
+
+function applyDocumentLanguage(language: Language): void {
+  if (typeof document !== 'undefined') document.documentElement.lang = language;
+}
+
+/** The language every `t()` call uses right now. */
+export function getLanguage(): Language {
+  if (!current) {
+    current = detectLanguage();
+    applyDocumentLanguage(current);
+  }
+  return current;
+}
+
+/** Switches the interface language and re-renders every subscribed component. */
+export function setLanguage(language: Language): void {
+  const next = DICTIONARIES[language] ? language : 'en';
+  applyDocumentLanguage(next);
+  if (current === next) return;
+  current = next;
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** React view of the language, so a switch repaints the panel immediately. */
+export function useLanguage(): Language {
+  return useSyncExternalStore(subscribe, getLanguage, getLanguage);
+}
+
+function interpolate(template: string, params?: Record<string, string | number>): string {
+  if (!params) return template;
+  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
+    key in params ? String(params[key]) : match,
+  );
+}
+
+/**
+ * Looks a string up in the active dictionary.
+ *
+ * The key is checked at compile time, which is what keeps a renamed string from
+ * silently disappearing from one language only.
+ */
+export function t(
+  key: TranslationKey,
+  params?: Record<string, string | number>,
+): string {
+  const dictionary = DICTIONARIES[getLanguage()] ?? en;
+  return interpolate(dictionary[key] ?? en[key] ?? key, params);
+}

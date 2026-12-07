@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { db } from '@/lib/db';
 import { subscribeToChanges } from '@/lib/sync-channel';
+import { t } from '@/lib/i18n';
 import type { BrowserTab } from '@/lib/actions';
 
 export interface LiveTab {
@@ -27,7 +28,7 @@ function toLiveTab(tab: BrowserTab & { id?: number }): LiveTab | null {
     id: tab.id,
     windowId: tab.windowId,
     url: tab.url ?? '',
-    title: tab.title || tab.url || 'Без названия',
+    title: tab.title || tab.url || t('common.untitled'),
     favIconUrl: tab.favIconUrl,
     active: tab.active,
     discarded: tab.discarded,

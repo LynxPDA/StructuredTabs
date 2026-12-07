@@ -17,6 +17,7 @@ import {
   useNoteMatches,
 } from '@/lib/useData';
 import { resolveAccents, type AccentKey } from '@/lib/colors';
+import { t } from '@/lib/i18n';
 import type { TreeNode } from '@/lib/types';
 
 export interface TreePanelProps {
@@ -53,7 +54,6 @@ export interface TreePanelProps {
   onToggleExpand: (node: TreeNode) => void;
   knownLabels: string[];
   onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
-  onPromoteNote: (node: TreeNode) => void;
   onRefreshJira: (node: TreeNode) => void;
   onConfigureJira: (node: TreeNode) => void;
   onMoveNode: (input: {
@@ -140,7 +140,6 @@ export function TreePanel(props: TreePanelProps) {
     onToggleExpand,
     knownLabels,
     onPatchNode,
-    onPromoteNote,
     onRefreshJira,
     onConfigureJira,
     onMoveNode,
@@ -316,7 +315,6 @@ export function TreePanel(props: TreePanelProps) {
         onToggleExpand={onToggleExpand}
         knownLabels={knownLabels}
         onPatchNode={onPatchNode}
-        onPromoteNote={onPromoteNote}
         onRefreshJira={onRefreshJira}
         onConfigureJira={onConfigureJira}
       />,
@@ -332,37 +330,35 @@ export function TreePanel(props: TreePanelProps) {
   return (
     <DndStateContext.Provider value={drop}>
       {selectedCount > 1 && (
-        <div className="batch-bar" role="toolbar" aria-label="Действия с выделением">
-          <span className="batch-bar__count">Выбрано: {selectedCount}</span>
+        <div className="batch-bar" role="toolbar" aria-label={t('tree.batchAria')}>
+          <span className="batch-bar__count">{t('tree.batchCount', { count: selectedCount })}</span>
           <button type="button" className="batch-bar__action" onClick={onCloseSelected}>
-            <Icon name="close" size={12} /> Закрыть
+            <Icon name="close" size={12} /> {t('tree.batchClose')}
           </button>
           <button type="button" className="batch-bar__action" onClick={onSendSelectedToInbox}>
-            <Icon name="inbox" size={12} /> В нераспределённые
+            <Icon name="inbox" size={12} /> {t('tree.batchInbox')}
           </button>
           <button
             type="button"
             className="batch-bar__action is-danger"
             onClick={onDeleteSelected}
           >
-            <Icon name="trash" size={12} /> Удалить
+            <Icon name="trash" size={12} /> {t('tree.batchDelete')}
           </button>
           <button
             type="button"
             className="batch-bar__close"
             onClick={onClearSelection}
-            aria-label="Снять выделение"
+            aria-label={t('tree.batchClear')}
           >
             <Icon name="close" size={12} />
           </button>
         </div>
       )}
-      <div className="app__tree" role="tree" aria-label="Структура вкладок">
+      <div className="app__tree" role="tree" aria-label={t('tree.aria')}>
         {rows.length === 0 ? (
           <div className="tree-empty">
-            {query
-              ? 'Ничего не найдено'
-              : 'Пусто. Создайте папку или перетащите вкладку из списка ниже.'}
+            {query ? t('tree.nothingFound') : t('tree.empty')}
           </div>
         ) : (
           rows
@@ -370,7 +366,7 @@ export function TreePanel(props: TreePanelProps) {
         <div
           ref={rootRef}
           className={`tree-root-drop${rootOver ? ' is-over' : ''}`}
-          title="Перетащите сюда, чтобы переместить на верхний уровень"
+          title={t('tree.rootDrop')}
         />
       </div>
     </DndStateContext.Provider>

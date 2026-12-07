@@ -9,8 +9,10 @@ export default defineConfig({
     const isFirefox = browser === 'firefox';
     return {
       name: 'StructuredTabs',
-      description:
-        'Jira Structure-style tab tree with folders, sleeping tabs and Markdown notes.',
+      // Chrome reads `__MSG_*` only when a `_locales` default exists; the
+      // English string is the same one bundled in `public/_locales/en`.
+      default_locale: 'en',
+      description: '__MSG_ext_description__',
       version: '0.1.0',
       permissions: [
         'tabs',
@@ -25,7 +27,7 @@ export default defineConfig({
       commands: {
         'toggle-panel': {
           suggested_key: { default: 'Alt+Shift+S' },
-          description: 'Show / hide StructuredTabs panel',
+          description: '__MSG_command_toggle_panel__',
         },
       },
       ...(isFirefox

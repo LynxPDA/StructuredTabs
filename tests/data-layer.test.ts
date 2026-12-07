@@ -4,7 +4,7 @@
  * instead of mocks.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db, childrenOf, ensureInitialData, getSettings, newOrder } from '@/lib/db';
+import { db, childrenOf, ensureInitialData, getSettings, newOrder, saveSettings } from '@/lib/db';
 import {
   createNode,
   deleteNode,
@@ -274,5 +274,46 @@ describe('first-run seeding', () => {
 
     expect(await db.workspaces.count()).toBe(1);
     expect((await db.workspaces.toArray())[0]?.id).toBe(workspaceId);
+  });
+});
+
+/**
+ * The two settings added in the third iteration. Both default to the safer
+ * behaviour, so an upgraded profile keeps the old manners until the user asks
+ * for the new one.
+ */
+describe('settings defaults and patches', () => {
+  it('asks before deleting and follows the browser language out of the box', async () => {
+    await db.meta.clear();
+    await ensureInitialData();
+    const settings = await getSettings();
+    expect(settings.confirmDelete).toBe(true);
+    expect(settings.language).toBe('auto');
+  });
+
+  it('persists a switched-off confirmation', async () => {
+    await saveSettings({ confirmDelete: false });
+    expect((await getSettings()).confirmDelete).toBe(false);
+  });
+
+  it('persists an explicit language without touching the other preferences', async () => {
+    const before = await getSettings();
+    await saveSettings({ language: 'ru' });
+    const after = await getSettings();
+    expect(after.language).toBe('ru');
+    expect(after.confirmDelete).toBe(before.confirmDelete);
+    expect(after.newTabPlacement).toBe(before.newTabPlacement);
+  });
+
+  it('ignores an unknown stored language by falling back in the reader', async () => {
+    // A hand-edited or downgraded settings blob must not break the dictionaries.
+    await db.meta.put({
+      key: 'settings',
+      value: { ...(await getSettings()), language: 'de' },
+    });
+    const stored = await getSettings();
+    // `getSettings` merges over the defaults, so the key survives here; the
+    // panel narrows it at the call site (`settings.language === 'auto' ? …`).
+    expect(stored.language).toBe('de');
   });
 });

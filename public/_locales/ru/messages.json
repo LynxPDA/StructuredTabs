@@ -1,0 +1,10 @@
+{
+  "ext_description": {
+    "message": "Дерево вкладок в стиле Jira Structure: папки, закреплённые адреса и заметки Markdown.",
+    "description": "Extension description shown in the browser's add-ons list."
+  },
+  "command_toggle_panel": {
+    "message": "Показать / скрыть панель StructuredTabs",
+    "description": "Label of the keyboard shortcut that opens the sidebar."
+  }
+}

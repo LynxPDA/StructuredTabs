@@ -1,28 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { Icon } from './Icon';
-import { NodePropsDrawer, todayIso } from './NodePropsDrawer';
-import { StatusDot, TaskBadge } from './Badges';
+import { NodePropsDrawer } from './NodePropsDrawer';
+import { TaskBadge } from './Badges';
 import { useDropState, dropPositionFor, asDragSource, type DragSource } from '@/lib/dnd';
-import {
-  NODE_DRAG_TYPE,
-  type DragPayload,
-} from '@/lib/markdown-insert';
+import { NODE_DRAG_TYPE, type DragPayload } from '@/lib/markdown-insert';
 import {
   ACCENT_COLORS,
   ACCENT_KEYS,
-  ACCENT_LABELS,
+  accentLabel,
   accentStyle,
   type AccentKey,
   type NodeAccent,
 } from '@/lib/colors';
+import { formatIsoDayMonth, formatIsoDate, todayIso } from '@/lib/dates';
+import { t } from '@/lib/i18n';
 import type { TreeNode } from '@/lib/types';
 
 export interface TreeRowProps {
   node: TreeNode;
   depth: number;
   hasChildren: boolean;
-  /** Number of tab nodes inside this folder's subtree (active + sleeping). */
   /** Tab count and aggregated checklist progress for this subtree. */
   totals?: { tabs: number; tasksDone: number; tasksTotal: number };
   isSelected: boolean;
@@ -35,6 +33,7 @@ export interface TreeRowProps {
   onRename: (node: TreeNode, title: string) => void;
   onClose: (node: TreeNode) => void;
   onDelete: (node: TreeNode) => void;
+  /** Folders and notes only: the Inbox takes a whole branch back out of the tree. */
   onSendToInbox: (node: TreeNode) => void;
   onCreateChild: (node: TreeNode) => void;
   onExportFolder: (node: TreeNode) => void;
@@ -52,7 +51,6 @@ export interface TreeRowProps {
   /** Labels already used in the workspace, for autocompletion. */
   knownLabels: string[];
   onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
-  onPromoteNote: (node: TreeNode) => void;
   onRefreshJira: (node: TreeNode) => void;
   onConfigureJira: (node: TreeNode) => void;
 }
@@ -87,7 +85,6 @@ export function TreeRow(props: TreeRowProps) {
     isCollapsed,
     onToggle,
     onOpen,
-    onToggleStatus,
     onRename,
     onClose,
     onDelete,
@@ -104,7 +101,6 @@ export function TreeRow(props: TreeRowProps) {
     onToggleExpand,
     knownLabels,
     onPatchNode,
-    onPromoteNote,
     onRefreshJira,
     onConfigureJira,
   } = props;
@@ -114,6 +110,8 @@ export function TreeRow(props: TreeRowProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(node.customTitle ?? node.title);
   const [hovered, setHovered] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const paletteRef = useRef<HTMLDivElement>(null);
   const drop = useDropState();
   const isDropTarget = drop.targetId === node.id;
   const canContain = node.type !== 'doc';
@@ -176,8 +174,30 @@ export function TreeRow(props: TreeRowProps) {
     });
   }, [node.id, canContain]);
 
-  const sleeping = node.type === 'tab' && node.tabState !== 'active';
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  /**
+   * The palette is a popover: a click anywhere else or an Escape must close it.
+   *
+   * It is rendered inside the row, so the row's own click handler would reopen
+   * it immediately; the listener runs on `mousedown`, before the row sees the
+   * click, and ignores clicks inside the popover itself.
+   */
+  useEffect(() => {
+    if (!paletteOpen) return;
+    const onDown = (event: MouseEvent) => {
+      if (!paletteRef.current?.contains(event.target as Node)) setPaletteOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPaletteOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [paletteOpen]);
+
+  const closed = node.type === 'tab' && node.tabState !== 'active';
   const accentPaint = accentStyle(accent);
   const note = node.inlineNote ?? '';
 
@@ -188,7 +208,7 @@ export function TreeRow(props: TreeRowProps) {
     isSelected ? 'is-selected' : '',
     isActiveTab ? 'is-active-tab' : '',
     dragging ? 'is-dragging' : '',
-    sleeping ? 'is-closed' : '',
+    closed ? 'is-closed' : '',
     isDropTarget && drop.position === 'inside' ? 'drop-inside' : '',
     isDropTarget && drop.position === 'before' ? 'drop-before' : '',
     isDropTarget && drop.position === 'after' ? 'drop-after' : '',
@@ -205,328 +225,339 @@ export function TreeRow(props: TreeRowProps) {
   return (
     <div className="tree-row-wrap">
       <div
-      ref={rowRef}
-      className={classes}
-      style={{
-        paddingLeft: 4 + depth * 14,
-        ...(accentPaint.color
-          ? {
-              ['--row-accent' as string]: accentPaint.color,
-              ['--row-accent-opacity' as string]: String(accentPaint.opacity),
-            }
-          : {}),
-      }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      onClick={(event) => {
-        onOpen(node, {
-          additive: event.ctrlKey || event.metaKey,
-          range: event.shiftKey,
-        });
-      }}
-      onDoubleClick={() => {
-        setDraft(node.customTitle ?? node.title);
-        setEditing(true);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') onOpen(node);
-        if (event.key === 'F2') {
+        ref={rowRef}
+        className={classes}
+        style={{ paddingLeft: 4 + depth * 14 + (accentPaint.color ? 6 : 0) }}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        onClick={(event) => {
+          onOpen(node, {
+            additive: event.ctrlKey || event.metaKey,
+            range: event.shiftKey,
+          });
+        }}
+        onDoubleClick={() => {
           setDraft(node.customTitle ?? node.title);
           setEditing(true);
-        }
-        if (event.key === 'Delete') onDelete(node);
-      }}
-      role="treeitem"
-      aria-selected={isSelected}
-      aria-expanded={hasChildren ? !isCollapsed : undefined}
-      tabIndex={0}
-    >
-      <button
-        type="button"
-        className={`row-caret${hasChildren ? '' : ' row-caret--empty'}`}
-        onClick={(event) => {
-          event.stopPropagation();
-          if (hasChildren) onToggle();
         }}
-        aria-label={isCollapsed ? 'Развернуть' : 'Свернуть'}
-        tabIndex={-1}
-      >
-        {hasChildren && (
-          <Icon
-            name="chevron"
-            size={12}
-            style={{ transform: isCollapsed ? 'none' : 'rotate(90deg)' }}
-          />
-        )}
-      </button>
-
-      {node.type === 'folder' && (
-        <Icon name="folder" size={14} className="row-type-icon" fill={!isCollapsed} />
-      )}
-      {node.type === 'doc' && <Icon name="doc" size={14} className="row-type-icon" />}
-      {node.type === 'tab' && <Favicon node={node} isActive={!sleeping} />}
-
-      {editing ? (
-        <input
-          autoFocus
-          className="row-rename"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commitRename}
-          onKeyDown={(event) => {
-            event.stopPropagation();
-            if (event.key === 'Enter') commitRename();
-            if (event.key === 'Escape') setEditing(false);
-          }}
-          onClick={(event) => event.stopPropagation()}
-        />
-      ) : (
-        <span className="row-title" title={node.url ?? node.title}>
-          {node.customTitle ?? node.title}
-        </span>
-      )}
-
-      {node.type === 'tab' && (
-        <button
-          type="button"
-          className={`row-lock${node.lockUrl ? ' is-locked' : ''}${lockDrifted ? ' is-drifted' : ''}`}
-          title={
-            lockDrifted
-              ? 'Вкладка ушла с закреплённого адреса — нажмите, чтобы открепить'
-              : node.lockUrl
-                ? 'Адрес закреплён — нажмите, чтобы открепить'
-                : 'Закрепить адрес (режим закладки)'
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') onOpen(node);
+          if (event.key === 'F2') {
+            setDraft(node.customTitle ?? node.title);
+            setEditing(true);
           }
-          aria-pressed={node.lockUrl === true}
-          onClick={(event) => {
-            event.stopPropagation();
-            onToggleLock(node);
-          }}
-        >
-          <Icon name={node.lockUrl ? 'lock' : 'unlock'} size={10} />
-        </button>
-      )}
-
-      {node.type === 'tab' && lockDrifted && (
+          if (event.key === 'Delete') onDelete(node);
+        }}
+        role="treeitem"
+        aria-selected={isSelected}
+        aria-expanded={hasChildren ? !isCollapsed : undefined}
+        tabIndex={0}
+      >
+        {/*
+          The stripe is the colour control: it always shows the resolved hue and
+          a click opens the palette. An uncoloured row only reveals it on hover,
+          so the tree does not look dotted with empty handles.
+        */}
         <button
           type="button"
-          className="row-drift"
-          title={`Вернуться на ${node.url}`}
+          className={`row-accent${accentPaint.color ? ' has-color' : ''}${
+            accent?.inherited ? ' is-inherited' : ''
+          }`}
+          style={accentPaint.color ? { background: accentPaint.color, opacity: accentPaint.opacity } : undefined}
+          title={t('tree.accent')}
+          aria-label={t('tree.accent')}
+          aria-haspopup="menu"
+          aria-expanded={paletteOpen}
           onClick={(event) => {
             event.stopPropagation();
-            onReturnToLockedUrl(node);
+            setPaletteOpen((open) => !open);
           }}
+        />
+
+        <button
+          type="button"
+          className={`row-caret${hasChildren ? '' : ' row-caret--empty'}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (hasChildren) onToggle();
+          }}
+          aria-label={isCollapsed ? t('common.expand') : t('common.collapse')}
+          tabIndex={-1}
         >
-          вернуть
-        </button>
-      )}
-
-      {node.jira?.lastError && (
-        <span className="row-jira-error" title={node.jira.lastError}>
-          Jira
-        </span>
-      )}
-      {node.jiraIssue?.stale && (
-        <span className="row-jira-error" title="Задача больше не попадает в запрос">
-          устарела
-        </span>
-      )}
-      {node.type === 'doc' && <TaskBadge done={node.tasksDone} total={node.tasksTotal} />}
-
-      {node.type === 'folder' && totals ? (
-        <>
-          {totals.tasksTotal > 0 && (
-            <TaskBadge done={totals.tasksDone} total={totals.tasksTotal} />
-          )}
-          {totals.tabs > 0 && <span className="row-count">{totals.tabs}</span>}
-        </>
-      ) : null}
-
-      {paletteOpen && (
-        <div className="row-palette" onClick={(event) => event.stopPropagation()}>
-          {ACCENT_KEYS.map((key) => (
-            <button
-              key={key}
-              type="button"
-              className={`row-palette__swatch${accent?.own === key ? ' is-on' : ''}`}
-              style={{ background: ACCENT_COLORS[key] }}
-              title={ACCENT_LABELS[key]}
-              aria-label={ACCENT_LABELS[key]}
-              onClick={() => {
-                onPickColor(node, key);
-                setPaletteOpen(false);
-              }}
+          {hasChildren && (
+            <Icon
+              name="chevron"
+              size={12}
+              style={{ transform: isCollapsed ? 'none' : 'rotate(90deg)' }}
             />
-          ))}
+          )}
+        </button>
+
+        {node.type === 'folder' && (
+          <Icon name="folder" size={14} className="row-type-icon" fill={!isCollapsed} />
+        )}
+        {node.type === 'doc' && <Icon name="doc" size={14} className="row-type-icon" />}
+        {node.type === 'tab' && <Favicon node={node} isActive={!closed} />}
+
+        {editing ? (
+          <input
+            autoFocus
+            className="row-rename"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={commitRename}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === 'Enter') commitRename();
+              if (event.key === 'Escape') setEditing(false);
+            }}
+            onClick={(event) => event.stopPropagation()}
+          />
+        ) : (
+          <span className="row-title" title={node.url ?? node.title}>
+            {node.customTitle ?? node.title}
+          </span>
+        )}
+
+        {node.type === 'tab' && (
           <button
             type="button"
-            className="row-palette__clear"
-            title="Сбросить (наследовать от папки)"
-            onClick={() => {
-              onPickColor(node, undefined);
-              setPaletteOpen(false);
+            className={`row-lock${node.lockUrl ? ' is-locked' : ''}${lockDrifted ? ' is-drifted' : ''}`}
+            title={
+              lockDrifted
+                ? t('tree.lock.drifted')
+                : node.lockUrl
+                  ? t('tree.lock.locked')
+                  : t('tree.lock.unlocked')
+            }
+            aria-pressed={node.lockUrl === true}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleLock(node);
             }}
           >
-            <Icon name="close" size={10} />
+            <Icon name={node.lockUrl ? 'lock' : 'unlock'} size={10} />
           </button>
-        </div>
-      )}
+        )}
 
-      <span className="row-actions">
-        {(hovered || isSelected) && (
-          <>
-            {node.type === 'folder' && (
-              <button
-                type="button"
-                className="row-action"
-                title="Добавить вложенный элемент"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onCreateChild(node);
-                }}
-              >
-                <Icon name="plus" size={12} />
-              </button>
-            )}
-            {node.type === 'folder' && (
-              <button
-                type="button"
-                className="row-action"
-                title="Закрыть все открытые вкладки папки"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onCloseSubtree(node);
-                }}
-              >
-                <Icon name="close" size={12} />
-              </button>
-            )}
-            <button
-              type="button"
-              className="row-action"
-              title="Вернуть в Нераспределённые"
-              onClick={(event) => {
-                event.stopPropagation();
-                onSendToInbox(node);
-              }}
-            >
-              <Icon name="inbox" size={12} />
-            </button>
-            {node.type !== 'tab' && (
-              <button
-                type="button"
-                className="row-action"
-                title="Цвет акцента"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setPaletteOpen((open) => !open);
-                }}
-              >
-                <Icon name="palette" size={12} />
-              </button>
-            )}
-            {node.type === 'folder' && (
-              <button
-                type="button"
-                className="row-action"
-                title={node.jira ? 'Обновить из Jira' : 'Подключить JQL-запрос Jira'}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  if (node.jira) onRefreshJira(node);
-                  else onConfigureJira(node);
-                }}
-              >
-                <Icon name={node.jira ? 'refresh' : 'link'} size={12} />
-              </button>
-            )}
-            {node.type !== 'tab' && (
-              <button
-                type="button"
-                className="row-action"
-                title="Экспортировать в ZIP (Obsidian)"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onExportFolder(node);
-                }}
-              >
-                <Icon name="download" size={12} />
-              </button>
-            )}
-            {node.type === 'tab' && !sleeping && (
-              <button
-                type="button"
-                className="row-action"
-                title="Закрыть вкладку"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onClose(node);
-                }}
-              >
-                <Icon name="close" size={12} />
-              </button>
-            )}
-            <button
-              type="button"
-              className="row-action row-action--danger"
-              title="Удалить из структуры"
-              onClick={(event) => {
-                event.stopPropagation();
-                onDelete(node);
-              }}
-            >
-              <Icon name="trash" size={12} />
-            </button>
-          </>
-        )}
-        {note.trim() && (
-          <span className="row-pill" title={note.trim()}>
-            {node.type === 'doc' ? '' : '\u{1F4AC}'} заметка
-          </span>
-        )}
-        {node.dueDate && (
-          <span
-            className={`row-pill row-pill--due${
-              node.dueDate < todayIso() && node.status !== 'done' ? ' is-overdue' : ''
-            }`}
-            title={`Срок: ${node.dueDate}`}
+        {node.type === 'tab' && lockDrifted && (
+          <button
+            type="button"
+            className="row-drift"
+            title={t('tree.returnTo', { url: node.url ?? '' })}
+            onClick={(event) => {
+              event.stopPropagation();
+              onReturnToLockedUrl(node);
+            }}
           >
-            {node.dueDate.slice(5)}
+            {t('tree.returnLabel')}
+          </button>
+        )}
+
+        {node.jira?.lastError && (
+          <span className="row-jira-error" title={node.jira.lastError}>
+            Jira
           </span>
         )}
-        {node.labels?.length ? (
-          <span className="row-pill" title={node.labels.join(', ')}>
-            {node.labels[0]}
-            {node.labels.length > 1 ? ` +${node.labels.length - 1}` : ''}
+        {node.jiraIssue?.stale && (
+          <span className="row-jira-error" title={t('tree.jiraStale')}>
+            {t('tree.jiraStale')}
           </span>
+        )}
+        {node.type === 'doc' && <TaskBadge done={node.tasksDone} total={node.tasksTotal} />}
+
+        {node.type === 'folder' && totals ? (
+          <>
+            {totals.tasksTotal > 0 && (
+              <TaskBadge done={totals.tasksDone} total={totals.tasksTotal} />
+            )}
+            {totals.tabs > 0 && <span className="row-count">{totals.tabs}</span>}
+          </>
         ) : null}
-        <button
-          type="button"
-          className={`row-action${expanded ? ' is-active' : ''}`}
-          title={expanded ? 'Свернуть свойства' : 'Свойства'}
-          onClick={(event) => {
-            event.stopPropagation();
-            onToggleExpand(node);
-          }}
-        >
-          <Icon name="sliders" size={12} />
-        </button>
-        {hovered && (
-          <StatusDot value={node.status} onChange={(status) => onToggleStatus(node, status)} />
+
+        {paletteOpen && (
+          <div
+            ref={paletteRef}
+            className="row-palette"
+            role="menu"
+            onClick={(event) => event.stopPropagation()}
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            {ACCENT_KEYS.map((key) => (
+              <button
+                key={key}
+                type="button"
+                role="menuitem"
+                className={`row-palette__swatch${accent?.own === key ? ' is-on' : ''}`}
+                style={{ background: ACCENT_COLORS[key] }}
+                title={accentLabel(key)}
+                aria-label={accentLabel(key)}
+                onClick={() => {
+                  onPickColor(node, key);
+                  setPaletteOpen(false);
+                }}
+              />
+            ))}
+            <button
+              type="button"
+              className="row-palette__clear"
+              title={t('tree.paletteClear')}
+              onClick={() => {
+                onPickColor(node, undefined);
+                setPaletteOpen(false);
+              }}
+            >
+              <Icon name="close" size={10} />
+            </button>
+          </div>
         )}
-        {!hovered && node.status && (
-          <span className={`status-pill status-pill--${node.status}`} title={node.status} />
-        )}
-      </span>
+
+        <span className="row-actions">
+          {(hovered || isSelected) && (
+            <>
+              {node.type === 'folder' && (
+                <button
+                  type="button"
+                  className="row-action"
+                  title={t('tree.addChild')}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onCreateChild(node);
+                  }}
+                >
+                  <Icon name="plus" size={12} />
+                </button>
+              )}
+              {/*
+                Tab rows have no Inbox button: dragging the row out is the same
+                gesture, and the batch bar keeps the action for a selection.
+              */}
+              {node.type !== 'tab' && (
+                <button
+                  type="button"
+                  className="row-action"
+                  title={t('tree.sendToInbox')}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onSendToInbox(node);
+                  }}
+                >
+                  <Icon name="inbox" size={12} />
+                </button>
+              )}
+              {node.type === 'folder' && (
+                <button
+                  type="button"
+                  className="row-action"
+                  title={node.jira ? t('tree.jiraRefresh') : t('tree.jiraConfigure')}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (node.jira) onRefreshJira(node);
+                    else onConfigureJira(node);
+                  }}
+                >
+                  <Icon name={node.jira ? 'refresh' : 'link'} size={12} />
+                </button>
+              )}
+              {node.type !== 'tab' && (
+                <button
+                  type="button"
+                  className="row-action"
+                  title={t('tree.exportZip')}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onExportFolder(node);
+                  }}
+                >
+                  <Icon name="download" size={12} />
+                </button>
+              )}
+              {node.type === 'tab' && !closed && (
+                <button
+                  type="button"
+                  className="row-action"
+                  title={t('tree.closeTab')}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onClose(node);
+                  }}
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              )}
+              {/*
+                The folder's own close sits next to the delete: both are about
+                the branch as a whole, and the pair reads as one decision.
+              */}
+              {node.type === 'folder' && (
+                <button
+                  type="button"
+                  className="row-action"
+                  title={t('tree.closeSubtree')}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onCloseSubtree(node);
+                  }}
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="row-action row-action--danger"
+                title={t('tree.delete')}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onDelete(node);
+                }}
+              >
+                <Icon name="trash" size={12} />
+              </button>
+            </>
+          )}
+          {note.trim() && (
+            <span className="row-pill" title={note.trim()}>
+              {node.type === 'doc' ? '' : '\u{1F4AC}'} {note.trim()}
+            </span>
+          )}
+          {node.dueDate && (
+            <span
+              className={`row-pill row-pill--due${
+                node.dueDate < todayIso() && node.status !== 'done' ? ' is-overdue' : ''
+              }`}
+              title={t('tree.due', { date: formatIsoDate(node.dueDate) })}
+            >
+              {formatIsoDayMonth(node.dueDate)}
+            </span>
+          )}
+          {node.labels?.length ? (
+            <span className="row-pill" title={node.labels.join(', ')}>
+              {node.labels[0]}
+              {node.labels.length > 1 ? ` +${node.labels.length - 1}` : ''}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className={`row-action${expanded ? ' is-active' : ''}`}
+            title={expanded ? t('tree.propsCollapse') : t('tree.props')}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleExpand(node);
+            }}
+          >
+            <Icon name="sliders" size={12} />
+          </button>
+          {node.status && (
+            <span className={`status-pill status-pill--${node.status}`} title={node.status} />
+          )}
+        </span>
       </div>
 
       {expanded && (
         <NodePropsDrawer
           node={node}
-          accent={accent?.own}
           knownLabels={knownLabels}
           onPatch={(patch) => onPatchNode(node, patch)}
-          onPickColor={(color) => onPickColor(node, color)}
-          onPromoteNote={() => onPromoteNote(node)}
           onClose={() => onToggleExpand(node)}
         />
       )}

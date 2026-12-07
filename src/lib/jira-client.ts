@@ -7,10 +7,11 @@
  * a personal access token, and basic auth.
  *
  * The client never throws for an expected HTTP status — it returns a typed
- * failure with a Russian message, because every caller has to show it anyway.
+ * failure with a localized message, because every caller has to show it anyway.
  */
 
 import { permissionsApi } from './browser-api';
+import { t } from './i18n';
 
 export type JiraAuthMode = 'session' | 'pat' | 'basic';
 
@@ -83,15 +84,15 @@ export function describeFailure(
 ): string {
   if (status === 401) {
     if (loginReason === 'CAPTCHA_CHALLENGE') {
-      return 'Jira требует капчу. Войдите в Jira в этом браузере и повторите.';
+      return t('jira.error.captcha');
     }
-    return 'Jira не авторизовала запрос. Войдите в Jira в браузере или используйте токен.';
+    return t('jira.error.unauthenticated');
   }
   if (status === 403) {
-    return 'Нет доступа к Jira. Проверьте права пользователя или токен.';
+    return t('jira.error.forbidden');
   }
   if (status === 404) {
-    return 'Эндпоинт Jira не найден. Проверьте адрес сервера.';
+    return t('jira.error.notFound');
   }
   if (status === 400) {
     // Jira puts the JQL complaint into `errorMessages`; showing it verbatim is
@@ -99,14 +100,14 @@ export function describeFailure(
     try {
       const parsed = JSON.parse(body) as { errorMessages?: string[] };
       const detail = parsed.errorMessages?.join('; ');
-      if (detail) return `Jira отклонила запрос: ${detail}`;
+      if (detail) return t('jira.error.rejected', { detail });
     } catch {
       // Not JSON — fall through to the generic message.
     }
-    return 'Jira отклонила запрос. Проверьте JQL.';
+    return t('jira.error.badJql');
   }
-  if (status >= 500) return `Jira ответила ошибкой ${status}. Попробуйте позже.`;
-  return `Jira ответила ошибкой ${status}.`;
+  if (status >= 500) return t('jira.error.server', { status });
+  return t('jira.error.status', { status });
 }
 
 interface RequestOptions {
@@ -168,8 +169,8 @@ export async function jiraRequest(
     return {
       ok: false,
       message: aborted
-        ? 'Jira не ответила за 15 секунд.'
-        : 'Не удалось связаться с Jira. Проверьте адрес и разрешение на доступ к сайту.',
+        ? t('jira.error.timeout')
+        : t('jira.error.network'),
     };
   } finally {
     clearTimeout(timeout);

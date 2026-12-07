@@ -1,7 +1,7 @@
 {
   "name": "structured-tabs",
   "version": "0.1.0",
-  "description": "Jira Structure-style tab tree for Firefox and Chrome: folders, sleeping tabs, Markdown notes",
+  "description": "Jira Structure-style tab tree for Firefox and Chrome: folders, pinned addresses, Markdown notes, English and Russian",
   "main": "index.js",
   "scripts": {
     "dev": "wxt",

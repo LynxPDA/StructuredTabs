@@ -4,35 +4,95 @@
  * Everything here edits one node and commits immediately: the sidebar is a
  * narrow surface without a save button, and a half-typed date is still a valid
  * state to keep. Text fields debounce so typing does not write per keystroke.
+ *
+ * Dates are typed as `ДД.ММ.ГГГГ` rather than using `input[type=date]`: the
+ * native control renders in the engine's locale, which put the month first on
+ * an English Chromium no matter what the extension said. The stored value stays
+ * `YYYY-MM-DD`; only the two visible fields deal in the day-first order.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon';
-import { ACCENT_COLORS, ACCENT_KEYS, ACCENT_LABELS, type AccentKey } from '@/lib/colors';
-import { STATUS_LABELS, type NodeStatus, type TreeNode } from '@/lib/types';
-
-const STATUS_ORDER: NodeStatus[] = ['todo', 'in_progress', 'blocked', 'done'];
-
-/** Today as `YYYY-MM-DD` in local time, matching the stored format. */
-export function todayIso(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${now.getFullYear()}-${month}-${day}`;
-}
+import { formatIsoDate, maskIsoDate, parseIsoDate, todayIso } from '@/lib/dates';
+import { t } from '@/lib/i18n';
+import { STATUS_ORDER, type TreeNode } from '@/lib/types';
 
 export interface NodePropsDrawerProps {
   node: TreeNode;
-  accent?: AccentKey;
-  /** Every label already used in the workspace, for autocompletion. */
+  /** Labels already used in the workspace, for autocompletion. */
   knownLabels: string[];
   onPatch: (patch: Partial<TreeNode>) => void;
-  onPickColor: (color: AccentKey | undefined) => void;
-  onPromoteNote: () => void;
   onClose: () => void;
 }
 
+/** A date field that keeps its own draft while the user is still typing. */
+function DateField(props: {
+  value: string | undefined;
+  label: string;
+  overdue?: boolean;
+  onChange: (value: string | undefined) => void;
+}) {
+  const { value, label, overdue, onChange } = props;
+  const [draft, setDraft] = useState(formatIsoDate(value));
+  const [invalid, setInvalid] = useState(false);
+  const focused = useRef(false);
+
+  // Adopt an outside change — a Jira sync, a restored backup — unless the field
+  // is mid-edit, where overwriting the draft would eat the typed digits.
+  useEffect(() => {
+    if (focused.current) return;
+    setDraft(formatIsoDate(value));
+    setInvalid(false);
+  }, [value]);
+
+  const commit = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setDraft('');
+      setInvalid(false);
+      onChange(undefined);
+      return;
+    }
+    const parsed = parseIsoDate(trimmed);
+    setInvalid(parsed === null);
+    if (parsed) {
+      setDraft(formatIsoDate(parsed));
+      onChange(parsed);
+    }
+  };
+
+  return (
+    <input
+      className={`props-input props-input--date${overdue ? ' is-overdue' : ''}${
+        invalid ? ' is-invalid' : ''
+      }`}
+      value={draft}
+      placeholder="ДД.ММ.ГГГГ"
+      title={invalid ? label : overdue ? t('props.overdue') : label}
+      aria-label={label}
+      aria-invalid={invalid || undefined}
+      inputMode="numeric"
+      onFocus={() => {
+        focused.current = true;
+      }}
+      onChange={(event) => setDraft(maskIsoDate(event.target.value))}
+      onBlur={(event) => {
+        focused.current = false;
+        commit(event.target.value);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur();
+        if (event.key === 'Escape') {
+          setDraft(formatIsoDate(value));
+          setInvalid(false);
+          event.currentTarget.blur();
+        }
+      }}
+    />
+  );
+}
+
 export function NodePropsDrawer(props: NodePropsDrawerProps) {
-  const { node, accent, knownLabels, onPatch, onPickColor, onPromoteNote, onClose } = props;
+  const { node, knownLabels, onPatch, onClose } = props;
   const [note, setNote] = useState(node.inlineNote ?? '');
   const [labelDraft, setLabelDraft] = useState('');
   const noteTimer = useRef<number | null>(null);
@@ -88,7 +148,7 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
       onMouseDown={(event) => event.stopPropagation()}
     >
       <div className="props-row">
-        <span className="props-label">Статус</span>
+        <span className="props-label">{t('props.status')}</span>
         <div className="props-segments">
           {STATUS_ORDER.map((status) => (
             <button
@@ -97,35 +157,32 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
               className={`props-segment${node.status === status ? ' is-on' : ''}`}
               onClick={() => onPatch({ status: node.status === status ? undefined : status })}
             >
-              {STATUS_LABELS[status]}
+              {t(`status.${status}`)}
             </button>
           ))}
         </div>
       </div>
 
       <div className="props-row">
-        <span className="props-label">Сроки</span>
+        <span className="props-label">{t('props.dates')}</span>
         <div className="props-dates">
-          <input
-            type="date"
-            className="props-input props-input--date"
-            value={node.startDate ?? ''}
-            title="Начало"
-            onChange={(event) => onPatch({ startDate: event.target.value || undefined })}
+          <DateField
+            value={node.startDate}
+            label={t('props.start')}
+            onChange={(value) => onPatch({ startDate: value })}
           />
           <span className="props-dash">→</span>
-          <input
-            type="date"
-            className={`props-input props-input--date${overdue ? ' is-overdue' : ''}`}
-            value={node.dueDate ?? ''}
-            title={overdue ? 'Просрочено' : 'Окончание'}
-            onChange={(event) => onPatch({ dueDate: event.target.value || undefined })}
+          <DateField
+            value={node.dueDate}
+            label={t('props.due')}
+            overdue={overdue}
+            onChange={(value) => onPatch({ dueDate: value })}
           />
         </div>
       </div>
 
       <div className="props-row">
-        <span className="props-label">Лейблы</span>
+        <span className="props-label">{t('props.labels')}</span>
         <div className="props-labels">
           {labels.map((label) => (
             <span key={label} className="props-chip">
@@ -133,7 +190,7 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
               <button
                 type="button"
                 className="props-chip__x"
-                title="Убрать лейбл"
+                title={t('props.removeLabel')}
                 onClick={() => removeLabel(label)}
               >
                 <Icon name="close" size={9} />
@@ -143,7 +200,7 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
           <input
             className="props-input props-input--label"
             value={labelDraft}
-            placeholder={labels.length ? '' : 'добавить…'}
+            placeholder={labels.length ? '' : t('props.addLabel')}
             onChange={(event) => setLabelDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
@@ -173,42 +230,20 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
         )}
       </div>
 
-      <div className="props-row">
-        <span className="props-label">Цвет</span>
-        <div className="props-colors">
-          {ACCENT_KEYS.map((key) => (
-            <button
-              key={key}
-              type="button"
-              className={`props-color${accent === key ? ' is-on' : ''}`}
-              style={{ background: ACCENT_COLORS[key] }}
-              title={ACCENT_LABELS[key]}
-              aria-label={ACCENT_LABELS[key]}
-              onClick={() => onPickColor(accent === key ? undefined : key)}
-            />
-          ))}
-        </div>
-      </div>
-
       <div className="props-row props-row--note">
-        <span className="props-label">Заметка</span>
+        <span className="props-label">{t('props.note')}</span>
         <textarea
           className="props-input props-textarea"
           rows={2}
           value={note}
-          placeholder="Короткая заметка к вкладке…"
+          placeholder={t('props.notePlaceholder')}
           onChange={(event) => commitNote(event.target.value)}
         />
       </div>
 
       <div className="props-actions">
-        {note.trim() && (
-          <button type="button" className="props-action" onClick={onPromoteNote}>
-            <Icon name="note" size={11} /> В полную заметку
-          </button>
-        )}
         <button type="button" className="props-action" onClick={onClose}>
-          Свернуть
+          {t('props.collapse')}
         </button>
       </div>
     </div>

@@ -21,6 +21,7 @@ import { Markdown } from '@tiptap/markdown';
 import type { Editor } from '@tiptap/react';
 import { Icon } from './Icon';
 import { NODE_DRAG_TYPE, markdownForPayload, parseDragPayload } from '@/lib/markdown-insert';
+import { t, type TranslationKey } from '@/lib/i18n';
 
 export interface WysiwygEditorProps {
   /** Markdown source; the editor only ever writes markdown back. */
@@ -34,7 +35,7 @@ export interface WysiwygEditorProps {
 const GROUPS: ReadonlyArray<
   ReadonlyArray<{
     id: string;
-    label: string;
+    label: TranslationKey;
     icon: string;
     isActive: (editor: Editor) => boolean;
     run: (editor: Editor) => void;
@@ -43,21 +44,21 @@ const GROUPS: ReadonlyArray<
   [
     {
       id: 'h1',
-      label: 'Заголовок 1',
+      label: 'note.h1',
       icon: 'h1',
       isActive: (editor) => editor.isActive('heading', { level: 1 }),
       run: (editor) => editor.chain().focus().toggleHeading({ level: 1 }).run(),
     },
     {
       id: 'h2',
-      label: 'Заголовок 2',
+      label: 'note.h2',
       icon: 'h2',
       isActive: (editor) => editor.isActive('heading', { level: 2 }),
       run: (editor) => editor.chain().focus().toggleHeading({ level: 2 }).run(),
     },
     {
       id: 'h3',
-      label: 'Заголовок 3',
+      label: 'note.h3',
       icon: 'h3',
       isActive: (editor) => editor.isActive('heading', { level: 3 }),
       run: (editor) => editor.chain().focus().toggleHeading({ level: 3 }).run(),
@@ -66,28 +67,28 @@ const GROUPS: ReadonlyArray<
   [
     {
       id: 'bold',
-      label: 'Жирный',
+      label: 'note.bold',
       icon: 'bold',
       isActive: (editor) => editor.isActive('bold'),
       run: (editor) => editor.chain().focus().toggleBold().run(),
     },
     {
       id: 'italic',
-      label: 'Курсив',
+      label: 'note.italic',
       icon: 'italic',
       isActive: (editor) => editor.isActive('italic'),
       run: (editor) => editor.chain().focus().toggleItalic().run(),
     },
     {
       id: 'strike',
-      label: 'Зачёркнутый',
+      label: 'note.strike',
       icon: 'strike',
       isActive: (editor) => editor.isActive('strike'),
       run: (editor) => editor.chain().focus().toggleStrike().run(),
     },
     {
       id: 'code',
-      label: 'Код',
+      label: 'note.code',
       icon: 'code',
       isActive: (editor) => editor.isActive('code'),
       run: (editor) => editor.chain().focus().toggleCode().run(),
@@ -96,21 +97,21 @@ const GROUPS: ReadonlyArray<
   [
     {
       id: 'bullet',
-      label: 'Маркированный список',
+      label: 'note.bullet',
       icon: 'list',
       isActive: (editor) => editor.isActive('bulletList'),
       run: (editor) => editor.chain().focus().toggleBulletList().run(),
     },
     {
       id: 'ordered',
-      label: 'Нумерованный список',
+      label: 'note.ordered',
       icon: 'list-ordered',
       isActive: (editor) => editor.isActive('orderedList'),
       run: (editor) => editor.chain().focus().toggleOrderedList().run(),
     },
     {
       id: 'task',
-      label: 'Чеклист',
+      label: 'note.tasks',
       icon: 'checklist',
       isActive: (editor) => editor.isActive('taskList'),
       run: (editor) => editor.chain().focus().toggleTaskList().run(),
@@ -119,21 +120,21 @@ const GROUPS: ReadonlyArray<
   [
     {
       id: 'quote',
-      label: 'Цитата',
+      label: 'note.quote',
       icon: 'quote',
       isActive: (editor) => editor.isActive('blockquote'),
       run: (editor) => editor.chain().focus().toggleBlockquote().run(),
     },
     {
       id: 'codeblock',
-      label: 'Блок кода',
+      label: 'note.codeBlock',
       icon: 'code-block',
       isActive: (editor) => editor.isActive('codeBlock'),
       run: (editor) => editor.chain().focus().toggleCodeBlock().run(),
     },
     {
       id: 'rule',
-      label: 'Разделитель',
+      label: 'note.rule',
       icon: 'minus',
       isActive: () => false,
       run: (editor) => editor.chain().focus().setHorizontalRule().run(),
@@ -142,7 +143,7 @@ const GROUPS: ReadonlyArray<
   [
     {
       id: 'table',
-      label: 'Таблица',
+      label: 'note.table',
       icon: 'table',
       isActive: (editor) => editor.isActive('table'),
       run: (editor) =>
@@ -155,6 +156,8 @@ const GROUPS: ReadonlyArray<
 export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: WysiwygEditorProps) {
   const dragRef = useRef<HTMLDivElement>(null);
   const externalChange = useRef(false);
+  /** True while a tree row hovers the surface, so the drop target is visible. */
+  const [dropActive, setDropActive] = useState(false);
   /** Open link popover, seeded with the address already under the cursor. */
   const [linkDraft, setLinkDraft] = useState<string | null>(null);
 
@@ -188,9 +191,14 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
     },
     onUpdate: ({ editor: instance }) => {
       // The change came from typing, not from the parent pushing a new value.
+      // The flag is cleared in `finally`: an `onChange` that throws would
+      // otherwise leave it set and make the next external edit look local.
       externalChange.current = true;
-      onChange(instance.getMarkdown());
-      externalChange.current = false;
+      try {
+        onChange(instance.getMarkdown());
+      } finally {
+        externalChange.current = false;
+      }
     },
   });
 
@@ -215,8 +223,12 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
       if (!event.dataTransfer?.types.includes(NODE_DRAG_TYPE)) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'copy';
+      setDropActive(true);
     };
+    // Leaving the window can skip `dragleave`, so a drop or a dragend resets it.
+    const onDragLeave = () => setDropActive(false);
     const onDrop = (event: DragEvent) => {
+      setDropActive(false);
       const raw = event.dataTransfer?.getData(NODE_DRAG_TYPE);
       const payload = raw ? parseDragPayload(raw) : null;
       if (!payload || !editor) return;
@@ -226,10 +238,14 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
       editor.chain().focus().insertContent(snippet, { contentType: 'markdown' }).run();
     };
     element.addEventListener('dragover', onDragOver);
+    element.addEventListener('dragleave', onDragLeave);
     element.addEventListener('drop', onDrop);
+    element.addEventListener('dragend', onDragLeave);
     return () => {
       element.removeEventListener('dragover', onDragOver);
+      element.removeEventListener('dragleave', onDragLeave);
       element.removeEventListener('drop', onDrop);
+      element.removeEventListener('dragend', onDragLeave);
     };
   }, [editor]);
 
@@ -241,11 +257,13 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
     [editor],
   );
 
-  if (!editor) return <div className="wysiwyg" ref={dragRef} />;
+  const rootClass = `wysiwyg${dropActive ? ' is-drop-active' : ''}`;
+
+  if (!editor) return <div className={rootClass} ref={dragRef} />;
 
   return (
-    <div className="wysiwyg" ref={dragRef}>
-      <div className="wysiwyg__bar" role="toolbar" aria-label="Форматирование заметки">
+    <div className={rootClass} ref={dragRef} data-hint={t('note.dropHint')}>
+      <div className="wysiwyg__bar" role="toolbar" aria-label={t('note.formatAria')}>
         {GROUPS.map((group, index) => (
           <div className="wysiwyg__group" key={group.map((item) => item.id).join('-')}>
             {index > 0 && <span className="wysiwyg__sep" />}
@@ -254,8 +272,8 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
                 key={item.id}
                 type="button"
                 className={`wysiwyg__button${item.isActive(editor) ? ' is-on' : ''}`}
-                title={item.label}
-                aria-label={item.label}
+                title={t(item.label)}
+                aria-label={t(item.label)}
                 aria-pressed={item.isActive(editor)}
                 // Keep the selection: a mousedown that moves focus would act on
                 // an empty range instead of the text the user highlighted.
@@ -272,8 +290,8 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
           <button
             type="button"
             className={`wysiwyg__button${editor.isActive('link') ? ' is-on' : ''}`}
-            title="Ссылка"
-            aria-label="Ссылка"
+            title={t('note.link')}
+            aria-label={t('note.link')}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
               const current = editor.getAttributes('link').href;
@@ -307,14 +325,14 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
             }}
           />
           <button type="submit" className="props-action">
-            ОК
+            {t('common.ok')}
           </button>
           <button
             type="button"
             className="props-action"
             onClick={() => setLinkDraft(null)}
           >
-            Отмена
+            {t('common.cancel')}
           </button>
         </form>
       )}

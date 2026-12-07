@@ -10,6 +10,7 @@
 import { db, newOrder } from './db';
 import { broadcastChange } from './sync-channel';
 import { jiraSearch, type JiraIssue } from './jira-client';
+import { t } from './i18n';
 import type { NodeStatus, TreeNode } from './types';
 
 /** Maps a Jira status category onto the local status. */
@@ -47,7 +48,7 @@ export async function syncJiraFolder(
   const folder = await db.nodes.get(folderId);
   const config = folder?.jira;
   if (!folder || !config) {
-    return { ok: false, total: 0, created: 0, updated: 0, stale: 0, message: 'Папка не найдена.' };
+    return { ok: false, total: 0, created: 0, updated: 0, stale: 0, message: t('jira.folderMissing') };
   }
   const connection = await db.jiraConnections.get(config.connectionId);
   if (!connection) {
@@ -57,7 +58,7 @@ export async function syncJiraFolder(
       created: 0,
       updated: 0,
       stale: 0,
-      message: 'Подключение к Jira не найдено.',
+      message: t('jira.connectionMissing'),
     };
   }
 

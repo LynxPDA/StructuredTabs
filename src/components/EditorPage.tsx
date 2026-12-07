@@ -6,6 +6,7 @@ import { Icon } from './Icon';
 import { renameDoc, updateDocContent } from '@/lib/actions';
 import { useDoc, useSettings } from '@/lib/useData';
 import { db, saveSettings } from '@/lib/db';
+import { useLanguage, t } from '@/lib/i18n';
 import type { EditorMode, TreeNode } from '@/lib/types';
 
 export interface EditorPageProps {
@@ -35,6 +36,8 @@ export function EditorPage({ docId }: EditorPageProps) {
   const doc = useDoc(docId);
   const node = useDocNode(docId);
   const settings = useSettings();
+  // Subscribes this page to the language switch, like the panel does.
+  useLanguage();
   const [mode, setMode] = useState<EditorMode>(settings?.editorMode ?? 'wysiwyg');
   const [draft, setDraft] = useState('');
   const [savedAt, setSavedAt] = useState<number | null>(null);
@@ -146,17 +149,17 @@ export function EditorPage({ docId }: EditorPageProps) {
   const savedHint = useMemo(() => {
     if (!savedAt) return '';
     const seconds = Math.round((Date.now() - savedAt) / 1000);
-    if (seconds < 5) return 'Сохранено';
-    if (seconds < 60) return `${seconds} с назад`;
-    return `${Math.round(seconds / 60)} мин назад`;
+    if (seconds < 5) return t('note.saved');
+    if (seconds < 60) return t('note.savedSeconds', { count: seconds });
+    return t('note.savedMinutes', { count: Math.round(seconds / 60) });
   }, [savedAt]);
 
   if (!docId) {
-    return <div className="tree-empty">Ссылка на заметку не указана.</div>;
+    return <div className="tree-empty">{t('note.noId')}</div>;
   }
 
   if (!doc) {
-    return <div className="tree-empty">Заметка не найдена — возможно, она была удалена.</div>;
+    return <div className="tree-empty">{t('note.notFound')}</div>;
   }
 
   return (
@@ -171,7 +174,7 @@ export function EditorPage({ docId }: EditorPageProps) {
           onKeyDown={(event) => {
             if (event.key === 'Enter') event.currentTarget.blur();
           }}
-          aria-label="Название заметки"
+          aria-label={t('note.titleAria')}
         />
 
         <div className="seg">
@@ -180,7 +183,7 @@ export function EditorPage({ docId }: EditorPageProps) {
             className={`btn${mode === 'wysiwyg' ? ' is-active' : ''}`}
             onClick={() => pickMode('wysiwyg')}
           >
-            Визуальный
+            {t('note.modeVisual')}
           </button>
           <button
             type="button"
@@ -194,11 +197,13 @@ export function EditorPage({ docId }: EditorPageProps) {
             className={`btn${mode === 'split' ? ' is-active' : ''}`}
             onClick={() => pickMode('split')}
           >
-            Сплит
+            {t('note.modeSplit')}
           </button>
         </div>
 
-        <span className="saved-hint">{dirty.current ? 'Сохранение…' : savedHint}</span>
+        <span className="saved-hint">
+          {dirty.current ? t('note.saving') : savedHint}
+        </span>
       </header>
 
       <div className="editor-page__body">

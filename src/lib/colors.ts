@@ -3,9 +3,11 @@
  *
  * Eight fixed hues instead of a free colour picker: a small palette keeps the
  * tree readable, guarantees both themes stay legible, and gives the inherited
- * dot something stable to compare against. The key is stored on the node;
- * the CSS variable carries the value.
+ * stripe something stable to compare against. The key is stored on the node;
+ * the hex lives here, because the stripe is an element painted with
+ * `background`, not a pseudo-element reading a CSS variable.
  */
+import { t } from './i18n';
 import type { TreeNode } from './types';
 
 export const ACCENT_KEYS = [
@@ -21,18 +23,6 @@ export const ACCENT_KEYS = [
 
 export type AccentKey = (typeof ACCENT_KEYS)[number];
 
-export const ACCENT_LABELS: Record<AccentKey, string> = {
-  slate: 'Серый',
-  red: 'Красный',
-  orange: 'Оранжевый',
-  amber: 'Жёлтый',
-  green: 'Зелёный',
-  teal: 'Бирюзовый',
-  blue: 'Синий',
-  purple: 'Фиолетовый',
-};
-
-/** Light-theme values; the dark theme overrides them in `main.css`. */
 export const ACCENT_COLORS: Record<AccentKey, string> = {
   slate: '#6b7280',
   red: '#d1242f',
@@ -43,6 +33,11 @@ export const ACCENT_COLORS: Record<AccentKey, string> = {
   blue: '#2f6feb',
   purple: '#8250df',
 };
+
+/** Translated name of a hue, for tooltips and accessible labels. */
+export function accentLabel(key: AccentKey): string {
+  return t(`accent.${key}`);
+}
 
 export function isAccentKey(value: string | undefined): value is AccentKey {
   return value != null && (ACCENT_KEYS as readonly string[]).includes(value);
@@ -94,11 +89,16 @@ export function resolveAccents(nodes: TreeNode[]): Map<string, NodeAccent> {
   return result;
 }
 
-/** Colour a row should paint: its own hue, else the inherited one. */
-export function accentStyle(accent: NodeAccent | undefined): { color?: string; opacity?: number } {
+export interface AccentPaint {
+  color?: string;
+  opacity?: number;
+}
+
+/** Colour a row's stripe paints: its own hue, else the inherited one. */
+export function accentStyle(accent: NodeAccent | undefined): AccentPaint {
   if (!accent?.effective) return {};
   return {
-    color: `var(--accent-${accent.effective}, ${ACCENT_COLORS[accent.effective]})`,
+    color: ACCENT_COLORS[accent.effective],
     // An inherited hue is painted softer so a hand-picked row still stands out.
     opacity: accent.inherited ? 0.55 : 1,
   };

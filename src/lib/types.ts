@@ -4,12 +4,7 @@ export type TabLifecycleState = 'active' | 'discarded' | 'saved';
 
 export type NodeStatus = 'todo' | 'in_progress' | 'blocked' | 'done';
 
-export const STATUS_LABELS: Record<NodeStatus, string> = {
-  todo: 'To Do',
-  in_progress: 'In Progress',
-  blocked: 'Blocked',
-  done: 'Done',
-};
+export const STATUS_ORDER: ReadonlyArray<NodeStatus> = ['todo', 'in_progress', 'blocked', 'done'];
 
 export interface Workspace {
   id: string;
@@ -116,8 +111,15 @@ export interface MetaRecord {
   value: unknown;
 }
 
+/** Interface language: `auto` follows the browser's own UI language. */
+export type LanguageSetting = 'auto' | 'en' | 'ru';
+
 export interface Settings {
   activeWorkspaceId: string | null;
+  /** English and Russian are first-class; anything else falls back to English. */
+  language: LanguageSetting;
+  /** Ask before deleting a row; deleting a large branch can be immediate. */
+  confirmDelete: boolean;
   showInbox: boolean;
   autoBindOnRestore: boolean;
   inboxOpen: boolean;
@@ -143,6 +145,8 @@ export type EditorMode = 'wysiwyg' | 'markdown' | 'split';
 
 export const DEFAULT_SETTINGS: Settings = {
   activeWorkspaceId: null,
+  language: 'auto',
+  confirmDelete: true,
   showInbox: true,
   autoBindOnRestore: true,
   inboxOpen: true,

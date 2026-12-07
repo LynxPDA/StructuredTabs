@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie';
 import { generateKeyBetween } from 'fractional-indexing';
+import { t } from './i18n';
 import type { JiraConnection } from './jira-client';
 import {
   DEFAULT_SETTINGS,
@@ -159,7 +160,7 @@ export async function ensureInitialData(): Promise<void> {
     return;
   }
   // The sidebar and the background worker both boot on a fresh profile and would
-  // otherwise each pass the `count === 0` check and create a "Работа" of their
+  // otherwise each pass the `count === 0` check and create a "Work" of their
   // own. A transaction makes the check-and-create atomic across contexts.
   seeding = db.transaction('rw', db.workspaces, db.meta, async () => {
     const inside = await db.workspaces.count();
@@ -167,7 +168,7 @@ export async function ensureInitialData(): Promise<void> {
     const now = Date.now();
     const ws: Workspace = {
       id: uid(),
-      name: 'Работа',
+      name: t('workspace.defaultName'),
       icon: '',
       order: newOrder(null, null),
       createdAt: now,

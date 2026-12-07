@@ -10,10 +10,8 @@ import {
   createWorkspace,
   deleteNode,
   deleteWorkspace,
-  isFirefox,
   moveNodeAndSyncOrder,
   openNodeTab,
-  promoteInlineNoteToDoc,
   renameDoc,
   renameWorkspace,
   returnNodeToInbox,
@@ -25,7 +23,8 @@ import {
   subtreeIds,
   updateNode,
 } from '@/lib/actions';
-import { db, getSettings, orderAfterNode, saveSettings } from '@/lib/db';
+import { db, ensureInitialData, orderAfterNode, saveSettings } from '@/lib/db';
+import { detectLanguage, setLanguage, t, useLanguage, type Language } from '@/lib/i18n';
 import { buildFolderZip, safeName } from '@/lib/export-zip';
 import { applyImport, planImport, readDirectoryFiles } from '@/lib/import-folder';
 import {
@@ -63,6 +62,8 @@ function editorUrl(docId: string): string {
 }
 
 export function App() {
+  // Subscribes this tree to language switches; every child re-renders with it.
+  useLanguage();
   const settings = useSettings();
   const workspaces = useWorkspaces();
   const bindings = useBindings();
@@ -119,26 +120,27 @@ export function App() {
     }
   }, [activeWorkspace, settings]);
 
-  // The background script may not be the one that seeded the DB (fresh install
-  // from the sidebar). Make sure a workspace exists before rendering the tree.
+  // The background script may not be the first context to boot on a fresh
+  // profile; the shared seed keeps both from creating a workspace of their own.
   useEffect(() => {
-    void (async () => {
-      const count = await db.workspaces.count();
-      if (count === 0) {
-        const created = await createWorkspace('Работа', '');
-        await saveSettings({ activeWorkspaceId: created.id });
-      }
-      await getSettings();
-    })();
+    void ensureInitialData();
   }, []);
+
+  // `auto` follows the browser, an explicit choice wins, and both are applied
+  // to the live document so `lang` attributes and the spellchecker agree.
+  useEffect(() => {
+    const wanted: Language =
+      !settings || settings.language === 'auto' ? detectLanguage() : settings.language;
+    setLanguage(wanted);
+  }, [settings]);
 
   /* ------------------------------- helpers ------------------------------ */
 
   /** Notes open as a full page on the right, not in a sheet inside the panel. */
   const openDocPage = useCallback(async (docId: string, nodeId?: string): Promise<void> => {
     const url = editorUrl(docId);
-    // Callers that just promoted a note pass the id: the live query may not
-    // have re-rendered yet, and a stale `nodes` would open an unbound tab.
+    // Callers that just created a note pass the id: the live query may not have
+    // re-rendered yet, and a stale `nodes` would open an unbound tab.
     const node = nodes.find((n) => n.id === nodeId || n.docId === docId);
     if (!node) {
       await browser.tabs.create({ url });
@@ -184,19 +186,22 @@ export function App() {
   const handleDelete = useCallback(
     async (node: TreeNode) => {
       const hasChildren = nodes.some((n) => n.parentId === node.id);
-      const message = hasChildren
-        ? `Удалить «${node.title}» вместе со всем содержимым? Вкладки будут закрыты.`
-        : `Удалить «${node.title}» из структуры? Открытая вкладка будет закрыта.`;
-      const ok = await dialog.confirm({
-        title: 'Удалить из структуры',
-        message,
-        confirmLabel: 'Удалить',
-        danger: true,
-      });
-      if (!ok) return;
+      // A user who deletes often can switch the question off; the default keeps
+      // it, because deleting a folder closes browser tabs as well.
+      if (settings?.confirmDelete !== false) {
+        const ok = await dialog.confirm({
+          title: t('tree.confirmDeleteTitle'),
+          message: hasChildren
+            ? t('tree.confirmDeleteSubtree', { title: node.title })
+            : t('tree.confirmDeleteRow', { title: node.title }),
+          confirmLabel: t('common.delete'),
+          danger: true,
+        });
+        if (!ok) return;
+      }
       await deleteNode(node.id, true);
     },
-    [dialog, nodes],
+    [dialog, nodes, settings?.confirmDelete],
   );
 
   const handleCreateChild = useCallback(
@@ -207,7 +212,7 @@ export function App() {
         workspaceId,
         parentId: node.id,
         type: 'folder',
-        title: 'Новая папка',
+        title: t('node.defaultFolder'),
       });
       if (node.collapsed) await updateNode(node.id, { collapsed: false });
       selectOnly(created.id);
@@ -326,15 +331,12 @@ export function App() {
     await updateNode(node.id, patch);
   }, []);
 
-  const handlePromoteNote = useCallback(async (node: TreeNode) => {
-    const docId = await promoteInlineNoteToDoc(node.id);
-    if (docId) await openDocPage(docId, node.id);
-  }, []);
-
   const handlePickColor = useCallback(async (node: TreeNode, color: AccentKey | undefined) => {
     await setNodeColor(node.id, color);
   }, []);
 
+  // The inline note is a field of the row, not a note: it is edited in the card
+  // and never becomes a `.md` document by itself.
   const handleToggleLock = useCallback(
     async (node: TreeNode) => {
       await setLockUrl(node.id, !node.lockUrl);
@@ -345,7 +347,7 @@ export function App() {
   const handleReturnToLockedUrl = useCallback(
     async (node: TreeNode) => {
       const ok = await returnToLockedUrl(node.id);
-      if (!ok) notify('Не удалось вернуться на закреплённый адрес.');
+      if (!ok) notify(t('tree.returnFailed'));
     },
     [notify],
   );
@@ -364,9 +366,9 @@ export function App() {
       if (open === 0) return;
       if (open > 8) {
         const ok = await dialog.confirm({
-          title: 'Закрыть вкладки папки',
-          message: `Закрыть ${open} открытых вкладок из «${node.title}»?`,
-          confirmLabel: 'Закрыть',
+          title: t('tree.confirmCloseTitle'),
+          message: t('tree.confirmClose', { count: open, title: node.title }),
+          confirmLabel: t('tree.confirmCloseLabel'),
         });
         if (!ok) return;
       }
@@ -409,14 +411,20 @@ export function App() {
   const handleDeleteSelected = useCallback(async () => {
     if (!selectedNodes.length) return;
     const only = selectedNodes.length === 1 ? selectedNodes[0] : undefined;
-    const label = only ? `«${only.title}»` : `${selectedNodes.length} узлов`;
-    const ok = await dialog.confirm({
-      title: 'Удалить из структуры',
-      message: `Удалить ${label}? Вложенное содержимое тоже будет удалено, открытые вкладки закроются.`,
-      confirmLabel: 'Удалить',
-      danger: true,
-    });
-    if (!ok) return;
+    const label = only
+      ? `«${only.title}»`
+      : t('tree.confirmDeleteMany', { count: selectedNodes.length });
+    // One switch decides for the whole panel: asking here but not on a single
+    // row would be the more surprising of the two behaviours.
+    if (settings?.confirmDelete !== false) {
+      const ok = await dialog.confirm({
+        title: t('tree.confirmDeleteTitle'),
+        message: t('tree.confirmDeleteBatch', { label }),
+        confirmLabel: t('common.delete'),
+        danger: true,
+      });
+      if (!ok) return;
+    }
     // Deleting a parent already removes its children; skip rows inside a deleted subtree.
     const doomed = new Set(selectedNodes.map((node) => node.id));
     for (const node of selectedNodes) {
@@ -432,7 +440,7 @@ export function App() {
       if (!nested) await deleteNode(node.id, true);
     }
     selectOnly(null);
-  }, [dialog, nodes, selectedNodes, selectOnly]);
+  }, [dialog, nodes, selectedNodes, selectOnly, settings?.confirmDelete]);
 
   const handleSendSelectedToInbox = useCallback(async () => {
     for (const node of selectedNodes) await returnNodeToInbox(node.id);
@@ -443,10 +451,10 @@ export function App() {
 
   const handleCreateWorkspace = useCallback(async () => {
     const name = await dialog.prompt({
-      title: 'Новое пространство',
-      message: 'Название появится в переключателе слева сверху.',
-      value: 'Новое пространство',
-      confirmLabel: 'Создать',
+      title: t('workspace.createTitle'),
+      message: t('workspace.createMessage'),
+      value: t('workspace.createValue'),
+      confirmLabel: t('workspace.createConfirm'),
     });
     if (!name) return;
     await createWorkspace(name, '📁');
@@ -455,13 +463,13 @@ export function App() {
   const handleDeleteWorkspace = useCallback(
     async (ws: Workspace) => {
       if (workspaces.length === 1) {
-        notify('Нельзя удалить последнее пространство.');
+        notify(t('workspace.cannotDeleteLast'));
         return;
       }
       const ok = await dialog.confirm({
-        title: 'Удалить пространство',
-        message: `Удалить «${ws.name}» со всеми папками и заметками?`,
-        confirmLabel: 'Удалить',
+        title: t('workspace.deleteTitle'),
+        message: t('workspace.deleteMessage', { name: ws.name }),
+        confirmLabel: t('common.delete'),
         danger: true,
       });
       if (!ok) return;
@@ -514,7 +522,7 @@ export function App() {
       workspaceId,
       parentId: spot.parentId,
       type: 'folder',
-      title: 'Новая папка',
+      title: t('node.defaultFolder'),
       ...(spot.order ? { order: spot.order } : {}),
     });
     selectOnly(created.id);
@@ -527,7 +535,7 @@ export function App() {
       workspaceId,
       parentId: spot.parentId,
       type: 'doc',
-      title: 'Заметка.md',
+      title: t('node.defaultDoc'),
       ...(spot.order ? { order: spot.order } : {}),
     });
     if (created.docId) await openDocPage(created.docId);
@@ -571,41 +579,29 @@ export function App() {
     try {
       parsed = parseBackup(JSON.parse(await file.text()));
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Не удалось прочитать файл.');
+      notify(error instanceof Error ? error.message : t('workspace.readFailed'));
       return;
     }
     const ok = await dialog.confirm({
-      title: 'Восстановить из копии',
-      message: `Заменить все пространства данными из копии? Сейчас: ${workspaces.length} простр., ${nodes.length} узлов.`,
-      confirmLabel: 'Заменить',
+      title: t('workspace.restoreTitle'),
+      message: t('workspace.restoreMessage', {
+        workspaces: workspaces.length,
+        nodes: nodes.length,
+      }),
+      confirmLabel: t('workspace.restoreConfirm'),
       danger: true,
     });
     if (!ok) return;
     const result = await restoreBackup(parsed);
     selectOnly(null);
     notify(
-      `Восстановлено: ${result.workspaces} простр., ${result.nodes} узлов, ${result.docs} заметок.`,
+      t('workspace.restored', {
+        workspaces: result.workspaces,
+        nodes: result.nodes,
+        docs: result.docs,
+      }),
     );
   }, [dialog, nodes.length, notify, selectOnly, workspaces.length]);
-
-  /**
-   * Hands the user the `userChrome.css` that hides Firefox's tab strip.
-   *
-   * The file ships inside the extension, so it is fetched and saved rather than
-   * generated: the instructions at the top of it are the point.
-   */
-  const handleDownloadUserChrome = useCallback(async () => {
-    const url = browser.runtime.getURL('/extras/userChrome.css' as never);
-    const response = await fetch(url);
-    const text = await response.text();
-    const blob = new Blob([text], { type: 'text/css' });
-    const objectUrl = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = objectUrl;
-    link.download = 'userChrome.css';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
-  }, []);
 
   /**
    * Imports a folder of `.md` files as a new workspace.
@@ -631,16 +627,16 @@ export function App() {
       const files = await readDirectoryFiles(picked);
       const plan = planImport(files);
       if (plan.notes === 0) {
-        notify('В папке не нашлось файлов .md.');
+        notify(t('workspace.importEmpty'));
         return;
       }
-      const root = picked[0]?.webkitRelativePath.split('/')[0] ?? 'Импорт';
+      const root = picked[0]?.webkitRelativePath.split('/')[0] ?? t('workspace.importFallbackName');
       const result = await applyImport(plan, root);
       await saveSettings({ activeWorkspaceId: result.workspaceId });
       selectOnly(null);
-      notify(`Импортировано: ${result.docs} заметок, ${result.nodes} узлов.`);
+      notify(t('workspace.imported', { docs: result.docs, nodes: result.nodes }));
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Не удалось импортировать папку.');
+      notify(error instanceof Error ? error.message : t('workspace.importFailed'));
     }
   }, [notify, selectOnly]);
 
@@ -656,7 +652,7 @@ export function App() {
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (error) {
-      notify(error instanceof Error ? error.message : 'Не удалось собрать архив.');
+      notify(error instanceof Error ? error.message : t('workspace.zipFailed'));
     }
   }, [notify]);
 
@@ -669,7 +665,7 @@ export function App() {
   }, [nodes]);
 
   if (!settings || !activeWorkspace) {
-    return <div className="tree-empty">Загрузка StructuredTabs…</div>;
+    return <div className="tree-empty">{t('app.loading')}</div>;
   }
 
   return (
@@ -690,15 +686,13 @@ export function App() {
         onToggleShowFilter={() => void patchSettings({ showFilter: !settings.showFilter })}
         onAddFolder={() => void handleAddFolder()}
         onAddDoc={() => void handleAddDoc()}
-        onOpenSearch={() => undefined}
         onCollapseAll={() => void handleCollapseAll()}
         containers={containers}
         onSetWorkspaceContainer={(cookieStoreId) => {
           if (!activeWorkspace) return;
           void renameWorkspace(activeWorkspace.id, { cookieStoreId });
         }}
-        showUserChromeHint={isFirefox}
-        onDownloadUserChrome={() => void handleDownloadUserChrome()}
+        onSetLanguage={(language) => void patchSettings({ language })}
         onImportFolder={() => void handleImportFolder()}
         onOpenJira={() => setJiraDialog({ kind: 'connection' })}
         onExportBackup={() => void handleExportBackup()}
@@ -741,7 +735,6 @@ export function App() {
           onToggleExpand={handleToggleExpand}
           knownLabels={knownLabels}
           onPatchNode={(node, patch) => void handlePatchNode(node, patch)}
-          onPromoteNote={(node) => void handlePromoteNote(node)}
           onRefreshJira={(node) => void handleRefreshJira(node)}
           onConfigureJira={handleConfigureJira}
         />

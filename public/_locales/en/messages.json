@@ -1,0 +1,10 @@
+{
+  "ext_description": {
+    "message": "A Jira Structure-style tab tree with folders, pinned addresses and Markdown notes.",
+    "description": "Extension description shown in the browser's add-ons list."
+  },
+  "command_toggle_panel": {
+    "message": "Show / hide the StructuredTabs panel",
+    "description": "Label of the keyboard shortcut that opens the sidebar."
+  }
+}

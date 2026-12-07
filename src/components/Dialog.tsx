@@ -8,6 +8,7 @@
  * to render in the DOM.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { t } from '@/lib/i18n';
 
 export interface ConfirmRequest {
   kind: 'confirm';
@@ -140,7 +141,7 @@ export function Dialog({ request, onResolve }: DialogProps) {
             className="props-action"
             onClick={() => onResolve(request.kind === 'prompt' ? null : false)}
           >
-            Отмена
+            {t('common.cancel')}
           </button>
           <button
             type="button"
@@ -148,7 +149,7 @@ export function Dialog({ request, onResolve }: DialogProps) {
             disabled={confirmDisabled}
             onClick={() => onResolve(request.kind === 'prompt' ? draft.trim() : true)}
           >
-            {request.confirmLabel ?? 'Подтвердить'}
+            {request.confirmLabel ?? t('common.confirm')}
           </button>
         </div>
       </div>
@@ -168,7 +169,7 @@ export function Notice({ text, onDismiss }: { text: string | null; onDismiss: ()
   return (
     <div className="notice" role="status">
       <span className="notice__text">{text}</span>
-      <button type="button" className="notice__close" onClick={onDismiss} aria-label="Закрыть">
+      <button type="button" className="notice__close" onClick={onDismiss} aria-label={t('common.close')}>
         ×
       </button>
     </div>

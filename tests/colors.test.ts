@@ -88,7 +88,7 @@ describe('resolveAccents', () => {
 describe('accentStyle', () => {
   it('paints an own colour at full strength', () => {
     expect(accentStyle({ own: 'red', effective: 'red', inherited: false })).toEqual({
-      color: 'var(--accent-red, #d1242f)',
+      color: '#d1242f',
       opacity: 1,
     });
   });

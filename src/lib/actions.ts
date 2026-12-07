@@ -9,6 +9,7 @@ import {
   saveSettings,
   uid,
 } from './db';
+import { t, type TranslationKey } from './i18n';
 import type { DocRecord, NodeStatus, NodeType, TreeNode, Workspace } from './types';
 import { sessionsTabValues } from './browser-api';
 import { broadcastChange } from './sync-channel';
@@ -69,7 +70,7 @@ export async function deleteWorkspace(id: string): Promise<void> {
   });
   const remaining = await db.workspaces.orderBy('order').toArray();
   if (remaining.length === 0) {
-    await createWorkspace('Работа', '');
+    await createWorkspace(t('workspace.defaultName'), '');
   }
   const settings = await getSettings();
   if (settings.activeWorkspaceId === id) {
@@ -90,10 +91,10 @@ export interface CreateNodeInput {
   docContent?: string;
 }
 
-const DEFAULT_TITLES: Record<NodeType, string> = {
-  folder: 'Новая папка',
-  doc: 'Заметка.md',
-  tab: 'Новая вкладка',
+const DEFAULT_TITLE_KEYS: Record<NodeType, TranslationKey> = {
+  folder: 'node.defaultFolder',
+  doc: 'node.defaultDoc',
+  tab: 'node.defaultTab',
 };
 
 export async function createNode(input: CreateNodeInput): Promise<TreeNode> {
@@ -107,7 +108,7 @@ export async function createNode(input: CreateNodeInput): Promise<TreeNode> {
     parentId: input.parentId,
     type: input.type,
     order,
-    title: input.title ?? DEFAULT_TITLES[input.type],
+    title: input.title ?? t(DEFAULT_TITLE_KEYS[input.type]),
     collapsed: false,
     createdAt: now,
     updatedAt: now,
@@ -253,42 +254,6 @@ export async function renameDoc(docId: string, title: string): Promise<void> {
   for (const node of nodes) {
     await db.nodes.update(node.id, { title, updatedAt: Date.now() });
   }
-}
-
-/**
- * Turns a node's short inline note into a full markdown doc.
- *
- * The note is consumed rather than copied: keeping both would leave two places
- * to edit the same text. The node keeps its position and, when it already is a
- * doc, only gains the content.
- */
-export async function promoteInlineNoteToDoc(nodeId: string): Promise<string | null> {
-  const node = await db.nodes.get(nodeId);
-  const content = node?.inlineNote?.trim();
-  if (!node || !content) return null;
-
-  const docId = node.docId ?? crypto.randomUUID();
-  const existing = node.docId ? await db.docs.get(node.docId) : undefined;
-  await db.docs.put({
-    id: docId,
-    workspaceId: node.workspaceId,
-    title: node.title,
-    content: existing?.content ? `${existing.content}\n\n${content}` : content,
-    updatedAt: Date.now(),
-  });
-  const { total, done } = countTasksLocal(content);
-  await db.nodes.update(nodeId, {
-    type: 'doc',
-    docId,
-    url: undefined,
-    favIconUrl: undefined,
-    inlineNote: undefined,
-    tasksTotal: Math.max(node.tasksTotal ?? 0, total),
-    tasksDone: node.tasksDone ?? done,
-    updatedAt: Date.now(),
-  });
-  broadcastChange();
-  return docId;
 }
 
 /** ---------- Tab bindings ---------- */
@@ -543,20 +508,6 @@ export async function dropUnpinnedNode(node: TreeNode): Promise<void> {
   });
 }
 
-/** Sleeps a node: closes its browser tab but keeps the node. */
-export async function sleepNode(nodeId: string): Promise<void> {
-  const binding = await db.bindings.where('nodeId').equals(nodeId).first();
-  if (binding) {
-    try {
-      await browser.tabs.remove(binding.tabId);
-    } catch {
-      /* already closed */
-    }
-    await db.bindings.delete(binding.tabId);
-  }
-  await markTabSaved(nodeId);
-}
-
 /**
  * Ids of a subtree in depth-first order, the node itself included.
  *
@@ -579,14 +530,22 @@ export function subtreeIds(nodeId: string, nodes: TreeNode[]): string[] {
   return ids;
 }
 
-/** Closes every open tab in a node's subtree (folders included). */
+/**
+ * Closes every open tab in a node's subtree (folders included).
+ *
+ * Children close before parents: closing an unpinned row lifts its children up
+ * to the grandparent, so a parent-first walk would keep re-homing tabs that are
+ * about to be closed anyway — and, for a nested unpinned chain, would move a
+ * child out of a subtree the caller still holds ids for. `subtreeIds` is
+ * pre-order, so walking it backwards gives the post-order we need.
+ */
 export async function closeSubtree(nodeId: string, nodes?: TreeNode[]): Promise<number> {
   const root = await db.nodes.get(nodeId);
   if (!root) return 0;
   const all =
     nodes ?? (await db.nodes.where('workspaceId').equals(root.workspaceId).toArray());
   let closed = 0;
-  for (const id of subtreeIds(nodeId, all)) {
+  for (const id of subtreeIds(nodeId, all).toReversed()) {
     const bindings = await db.bindings.where('nodeId').equals(id).toArray();
     if (!bindings.length) continue;
     await closeNodeTab(id);
@@ -697,7 +656,7 @@ export async function adoptInboxTab(tabId: number, workspaceId: string, parentId
     workspaceId,
     parentId,
     type: 'tab',
-    title: tab.title || tab.url || 'Вкладка',
+    title: tab.title || tab.url || t('node.fallbackTab'),
     url: tab.url,
     favIconUrl: tab.favIconUrl,
   });

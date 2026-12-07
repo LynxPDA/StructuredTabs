@@ -9,6 +9,7 @@
  */
 import { db, saveSettings } from './db';
 import { broadcastChange } from './sync-channel';
+import { t } from './i18n';
 import type { DocRecord, TreeNode, Workspace } from './types';
 
 export const BACKUP_VERSION = 1;
@@ -48,13 +49,13 @@ function fail(message: string): never {
 
 /** Checks the envelope before any array is touched. */
 function assertEnvelope(raw: unknown): asserts raw is Record<string, unknown> {
-  if (!isRecord(raw)) fail('Файл не похож на резервную копию: ожидался объект.');
+  if (!isRecord(raw)) fail(t('backup.error.notObject'));
   if (raw.format !== 'structuredtabs-backup') {
-    fail('Неизвестный формат файла: это не резервная копия StructuredTabs.');
+    fail(t('backup.error.foreign'));
   }
   const version = typeof raw.version === 'number' ? raw.version : 0;
   if (version > BACKUP_VERSION) {
-    fail(`Копия сделана более новой версией расширения (${version} > ${BACKUP_VERSION}).`);
+    fail(t('backup.error.newer', { version, current: BACKUP_VERSION }));
   }
 }
 
@@ -66,16 +67,16 @@ function assertWorkspacesAndNodes(
   const wsIds = new Set<string>();
   for (const ws of workspaces) {
     if (!isRecord(ws) || typeof ws.id !== 'string') {
-      fail('Повреждённая копия: пространство без идентификатора.');
+      fail(t('backup.error.workspaceId'));
     }
     wsIds.add(ws.id);
   }
   for (const node of nodes) {
     if (!isRecord(node) || typeof node.id !== 'string') {
-      fail('Повреждённая копия: узел без идентификатора.');
+      fail(t('backup.error.nodeId'));
     }
     if (typeof node.workspaceId !== 'string' || !wsIds.has(node.workspaceId)) {
-      fail('Повреждённая копия: узел ссылается на несуществующее пространство.');
+      fail(t('backup.error.workspaceRef'));
     }
   }
 }
@@ -88,7 +89,7 @@ function assertParentLinks(nodes: unknown[]): void {
   for (const node of nodes) {
     const parentId = isRecord(node) ? node.parentId : null;
     if (parentId != null && (typeof parentId !== 'string' || !ids.has(parentId))) {
-      fail('Повреждённая копия: узел ссылается на несуществующего родителя.');
+      fail(t('backup.error.parentRef'));
     }
   }
 }
@@ -106,16 +107,16 @@ function assertNodeProps(nodes: unknown[]): void {
     for (const key of ['startDate', 'dueDate']) {
       const value = node[key];
       if (value !== undefined && typeof value !== 'string') {
-        fail(`Повреждённая копия: поле «${key}» должно быть строкой.`);
+        fail(t('backup.error.date', { field: key }));
       }
     }
     if (node.inlineNote !== undefined && typeof node.inlineNote !== 'string') {
-      fail('Повреждённая копия: заметка узла должна быть строкой.');
+      fail(t('backup.error.note'));
     }
     if (node.labels !== undefined) {
       const labels = node.labels;
       if (!Array.isArray(labels) || labels.some((label) => typeof label !== 'string')) {
-        fail('Повреждённая копия: лейблы должны быть списком строк.');
+        fail(t('backup.error.labels'));
       }
     }
   }
@@ -124,7 +125,7 @@ function assertNodeProps(nodes: unknown[]): void {
 function assertDocs(docs: unknown[]): void {
   for (const doc of docs) {
     if (!isRecord(doc) || typeof doc.id !== 'string' || typeof doc.content !== 'string') {
-      fail('Повреждённая копия: заметка без идентификатора или текста.');
+      fail(t('backup.error.doc'));
     }
   }
 }
@@ -140,7 +141,7 @@ export function parseBackup(raw: unknown): BackupFile {
   assertEnvelope(raw);
   const { workspaces, nodes, docs } = raw;
   if (!Array.isArray(workspaces) || !Array.isArray(nodes) || !Array.isArray(docs)) {
-    fail('Повреждённая копия: нет списка пространств, узлов или заметок.');
+    fail(t('backup.error.arrays'));
   }
   assertWorkspacesAndNodes(workspaces, nodes);
   assertParentLinks(nodes);

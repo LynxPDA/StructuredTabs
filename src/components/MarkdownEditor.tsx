@@ -8,6 +8,7 @@ import {
   markdownForPayload,
   parseDragPayload,
 } from '@/lib/markdown-insert';
+import { t } from '@/lib/i18n';
 
 export interface MarkdownEditorProps {
   value: string;
@@ -64,6 +65,7 @@ export function MarkdownEditor({ value, onChange, placeholder, autoFocus }: Mark
   return (
     <div
       className={`md-editor-wrap${dropActive ? ' is-drop-active' : ''}`}
+      data-hint={t('note.dropHint')}
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes(NODE_DRAG_TYPE)) return;
         // Preventing the default is what marks this element as a valid target.

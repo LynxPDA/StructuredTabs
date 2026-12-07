@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '@/lib/db';
 import { createNode, updateNode } from '@/lib/actions';
-import { matchesQuickFilter, QUICK_FILTER_LABELS } from '@/lib/useData';
+import { matchesQuickFilter, quickFilterLabel } from '@/lib/useData';
 import type { TreeNode } from '@/lib/types';
 
 const node = (over: Partial<TreeNode> & { id: string }): TreeNode => ({
@@ -53,7 +53,7 @@ describe('matchesQuickFilter', () => {
 
   it('labels every filter', () => {
     for (const filter of ['active', 'closed', 'docs', 'todo'] as const) {
-      expect(QUICK_FILTER_LABELS[filter]).toBeTruthy();
+      expect(quickFilterLabel(filter)).toBeTruthy();
     }
   });
 });

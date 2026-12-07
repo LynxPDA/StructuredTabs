@@ -9,6 +9,7 @@
 import { zipSync, type Zippable } from 'fflate';
 import { db } from './db';
 import { isInternalUrl } from './urls';
+import { t } from './i18n';
 import type { TreeNode } from './types';
 
 /** Characters Windows rejects in a file name, plus control codes. */
@@ -16,7 +17,7 @@ import type { TreeNode } from './types';
 const ILLEGAL = /[<>:"/\\|?*\u0000-\u001f]/g;
 
 /** Keeps a path segment usable on every platform without losing readability. */
-export function safeName(raw: string, fallback = 'Без названия'): string {
+export function safeName(raw: string, fallback = t('common.untitled')): string {
   const cleaned = raw.replace(ILLEGAL, ' ').replace(/\s+/g, ' ').trim();
   // Reserved names silently fail on Windows even with an extension.
   const reserved = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -84,7 +85,7 @@ export interface ZipExport {
 /** Builds an archive from one node and everything below it. */
 export async function buildFolderZip(nodeId: string): Promise<ZipExport> {
   const root = await db.nodes.get(nodeId);
-  if (!root) throw new Error('Узел не найден.');
+  if (!root) throw new Error(t('export.nodeMissing'));
 
   const all = await db.nodes.where('workspaceId').equals(root.workspaceId).toArray();
   const childrenOf = new Map<string | null, TreeNode[]>();
