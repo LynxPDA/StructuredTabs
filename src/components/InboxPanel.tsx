@@ -54,7 +54,7 @@ function InboxRow({ tab, isActive }: { tab: LiveTab; isActive: boolean }) {
           onError={() => setFailed(true)}
         />
       ) : (
-        <Icon name="external" size={11} className="row-favicon--missing" />
+        <Icon name="globe" size={11} className="row-favicon--missing" />
       )}
       <span className="inbox-row__title">{tab.title}</span>
     </button>

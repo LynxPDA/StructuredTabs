@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MarkdownEditor } from './MarkdownEditor';
 import { MarkdownView } from './MarkdownView';
+import { WysiwygEditor } from './WysiwygEditor';
 import { Icon } from './Icon';
 import { renameDoc, updateDocContent } from '@/lib/actions';
-import { useDoc } from '@/lib/useData';
-import { db } from '@/lib/db';
-import type { TreeNode } from '@/lib/types';
-
-type Mode = 'edit' | 'split' | 'preview';
+import { useDoc, useSettings } from '@/lib/useData';
+import { db, saveSettings } from '@/lib/db';
+import type { EditorMode, TreeNode } from '@/lib/types';
 
 export interface EditorPageProps {
   docId: string | null;
@@ -35,11 +34,14 @@ function useDocNode(docId: string | null): TreeNode | undefined {
 export function EditorPage({ docId }: EditorPageProps) {
   const doc = useDoc(docId);
   const node = useDocNode(docId);
-  const [mode, setMode] = useState<Mode>('split');
+  const settings = useSettings();
+  const [mode, setMode] = useState<EditorMode>(settings?.editorMode ?? 'wysiwyg');
   const [draft, setDraft] = useState('');
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [title, setTitle] = useState('');
   const loadedId = useRef<string | null>(null);
+  /** Latest text, readable from the unload handlers without re-subscribing. */
+  const draftRef = useRef('');
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const dirty = useRef(false);
 
@@ -48,6 +50,7 @@ export function EditorPage({ docId }: EditorPageProps) {
     if (loadedId.current === doc.id) return;
     loadedId.current = doc.id;
     setDraft(doc.content);
+    draftRef.current = doc.content;
     setTitle(doc.title);
   }, [doc]);
 
@@ -55,9 +58,19 @@ export function EditorPage({ docId }: EditorPageProps) {
     if (node && !title) setTitle(node.title);
   }, [node, title]);
 
-  useEffect(() => {
-    return () => clearTimeout(timer.current);
-  }, []);
+  /**
+   * Writes the pending draft immediately.
+   *
+   * The note tab is closed as soon as the user looks elsewhere, so a debounce
+   * still in flight would take the last keystrokes with it. Every path that can
+   * end the page's life calls this first.
+   */
+  const flush = useCallback(() => {
+    clearTimeout(timer.current);
+    if (!docId || !dirty.current) return;
+    dirty.current = false;
+    void updateDocContent(docId, draftRef.current).then(() => setSavedAt(Date.now()));
+  }, [docId]);
 
   const persist = useCallback((next: string) => {
     clearTimeout(timer.current);
@@ -72,11 +85,31 @@ export function EditorPage({ docId }: EditorPageProps) {
   const handleChange = useCallback(
     (next: string) => {
       setDraft(next);
+      draftRef.current = next;
       dirty.current = true;
       persist(next);
     },
     [persist],
   );
+
+  useEffect(() => {
+    // `pagehide` fires for a closed tab; `visibilitychange` is the reliable one
+    // in Firefox when a panel closes the tab behind the page's back.
+    const onHide = () => flush();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', onHide);
+    window.addEventListener('beforeunload', onHide);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('beforeunload', onHide);
+      document.removeEventListener('visibilitychange', onVisibility);
+      onHide();
+    };
+  }, [flush]);
+
 
   const commitTitle = useCallback(async () => {
     if (!docId || !doc) return;
@@ -94,6 +127,21 @@ export function EditorPage({ docId }: EditorPageProps) {
   useEffect(() => {
     if (doc) document.title = `${doc.title} — StructuredTabs`;
   }, [doc]);
+
+  // The first settings read arrives after mount; follow it unless the user has
+  // already picked a mode in this tab.
+  const modeTouched = useRef(false);
+  useEffect(() => {
+    if (modeTouched.current || !settings) return;
+    setMode(settings.editorMode);
+  }, [settings]);
+
+  const pickMode = useCallback((next: EditorMode) => {
+    modeTouched.current = true;
+    flush();
+    setMode(next);
+    void saveSettings({ editorMode: next });
+  }, [flush]);
 
   const savedHint = useMemo(() => {
     if (!savedAt) return '';
@@ -129,24 +177,24 @@ export function EditorPage({ docId }: EditorPageProps) {
         <div className="seg">
           <button
             type="button"
-            className={`btn${mode === 'edit' ? ' is-active' : ''}`}
-            onClick={() => setMode('edit')}
+            className={`btn${mode === 'wysiwyg' ? ' is-active' : ''}`}
+            onClick={() => pickMode('wysiwyg')}
           >
-            Редактор
+            Визуальный
+          </button>
+          <button
+            type="button"
+            className={`btn${mode === 'markdown' ? ' is-active' : ''}`}
+            onClick={() => pickMode('markdown')}
+          >
+            Markdown
           </button>
           <button
             type="button"
             className={`btn${mode === 'split' ? ' is-active' : ''}`}
-            onClick={() => setMode('split')}
+            onClick={() => pickMode('split')}
           >
             Сплит
-          </button>
-          <button
-            type="button"
-            className={`btn${mode === 'preview' ? ' is-active' : ''}`}
-            onClick={() => setMode('preview')}
-          >
-            Просмотр
           </button>
         </div>
 
@@ -154,14 +202,19 @@ export function EditorPage({ docId }: EditorPageProps) {
       </header>
 
       <div className="editor-page__body">
-        {(mode === 'edit' || mode === 'split') && (
+        {mode === 'wysiwyg' && (
+          <div className="editor-page__pane">
+            <WysiwygEditor value={draft} onChange={handleChange} autoFocus />
+          </div>
+        )}
+        {(mode === 'markdown' || mode === 'split') && (
           <div className="editor-page__pane">
             <div className="editor-page__surface">
               <MarkdownEditor value={draft} onChange={handleChange} autoFocus />
             </div>
           </div>
         )}
-        {(mode === 'preview' || mode === 'split') && (
+        {mode === 'split' && (
           <div className="editor-page__pane">
             <MarkdownView
               content={draft}

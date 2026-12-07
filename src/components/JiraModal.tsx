@@ -111,7 +111,7 @@ export function JiraModal(props: JiraModalProps) {
         onClick={(event) => event.stopPropagation()}
       >
         <div className="modal__title">
-          <Icon name="external" size={13} />{' '}
+          <Icon name="link" size={13} />{' '}
           {folder ? `Jira для папки «${folder.title}»` : 'Подключение к Jira'}
         </div>
 

@@ -643,6 +643,10 @@ button {
   font-size: 0.95em;
 }
 
+.md-preview th {
+  text-align: left;
+}
+
 .md-preview th,
 .md-preview td {
   border: 1px solid var(--border);
@@ -834,11 +838,21 @@ button {
   outline: none;
 }
 
+/* The preview is a flex item in a column, so `margin: auto` would cancel the
+   stretch and shrink the block to its widest line — which parked a short note
+   in the middle of a wide window. Keeping it left-aligned is the point. */
 .editor-page .md-preview {
   font-size: 14px;
-  max-width: 900px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
   padding: 24px 32px 60px;
+  text-align: left;
+}
+
+/* A readable measure on wide screens, but anchored to the left edge. */
+.editor-page .md-preview > * {
+  max-width: 900px;
 }
 
 .btn {
@@ -1436,4 +1450,291 @@ button {
   color: var(--danger);
   font-size: 10px;
   line-height: 15px;
+}
+
+/* ------------------------------------------------------------------ dialog */
+
+.modal--dialog {
+  max-width: 320px;
+  margin-top: 12vh;
+}
+
+.modal__text {
+  margin: 0 0 10px;
+  color: var(--fg-dim);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.props-action--danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.props-action--danger:hover:not(:disabled) {
+  background: var(--danger);
+  color: #fff;
+}
+
+.notice {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  z-index: 30;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  color: var(--fg-dim);
+}
+
+.notice__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.notice__close {
+  flex: 0 0 auto;
+  color: var(--fg-faint);
+  line-height: 1;
+}
+
+.notice__close:hover {
+  color: var(--fg);
+}
+
+/* ----------------------------------------------------------------- wysiwyg */
+
+.wysiwyg {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.wysiwyg__bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-alt);
+}
+
+.wysiwyg__group {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.wysiwyg__sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+.wysiwyg__button {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--fg-dim);
+}
+
+.wysiwyg__button:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.wysiwyg__button.is-on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Sits under the toolbar so a link can be typed instead of prompted. */
+.wysiwyg__link {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-alt);
+}
+
+.wysiwyg__link .props-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wysiwyg__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.wysiwyg__content {
+  min-height: 100%;
+}
+
+.wysiwyg__surface {
+  min-height: 100%;
+  max-width: 900px;
+  padding: 24px 32px 60px;
+  font-size: 14px;
+  line-height: 1.6;
+  outline: none;
+  text-align: left;
+}
+
+/* ProseMirror inserts an empty paragraph on load; it should not look empty. */
+.wysiwyg__surface p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: var(--fg-faint);
+}
+
+.wysiwyg__surface h1,
+.wysiwyg__surface h2,
+.wysiwyg__surface h3,
+.wysiwyg__surface h4 {
+  margin: 1em 0 0.4em;
+  line-height: 1.25;
+}
+
+.wysiwyg__surface h1 {
+  font-size: 1.5em;
+}
+.wysiwyg__surface h2 {
+  font-size: 1.25em;
+}
+.wysiwyg__surface h3 {
+  font-size: 1.1em;
+}
+
+.wysiwyg__surface p {
+  margin: 0.5em 0;
+}
+
+.wysiwyg__surface ul,
+.wysiwyg__surface ol {
+  padding-left: 1.4em;
+  margin: 0.4em 0;
+}
+
+.wysiwyg__surface li {
+  margin: 0.15em 0;
+}
+
+.wysiwyg__surface ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 0.2em;
+}
+
+.wysiwyg__surface ul[data-type='taskList'] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.wysiwyg__surface ul[data-type='taskList'] li > label {
+  flex: 0 0 auto;
+  margin-top: 0.2em;
+}
+
+.wysiwyg__surface ul[data-type='taskList'] li > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.wysiwyg__surface input[type='checkbox'] {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.wysiwyg__surface code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.92em;
+  background: var(--bg-alt);
+  padding: 0.1em 0.35em;
+  border-radius: 3px;
+}
+
+.wysiwyg__surface pre {
+  background: var(--bg-alt);
+  padding: 8px 10px;
+  border-radius: 5px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+}
+
+.wysiwyg__surface pre code {
+  background: none;
+  padding: 0;
+}
+
+.wysiwyg__surface blockquote {
+  margin: 0.5em 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+  color: var(--fg-dim);
+}
+
+.wysiwyg__surface table {
+  border-collapse: collapse;
+  margin: 0.6em 0;
+  width: auto;
+}
+
+.wysiwyg__surface th,
+.wysiwyg__surface td {
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+  min-width: 60px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.wysiwyg__surface th {
+  background: var(--bg-alt);
+  font-weight: 600;
+}
+
+.wysiwyg__surface a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.wysiwyg__surface a:hover {
+  text-decoration: underline;
+}
+
+.wysiwyg__surface hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1em 0;
+}
+
+.wysiwyg__surface img {
+  max-width: 100%;
+}
+
+/* ProseMirror needs a visible focus ring only for keyboard users. */
+.wysiwyg__surface:focus-visible {
+  outline: none;
 }
