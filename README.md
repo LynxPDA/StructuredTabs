@@ -90,13 +90,14 @@ npm run check            # types + tests + both builds
 ```bash
 npm run build:chrome
 npm run screens            # → docs/screens/*.png
-npm run e2e                # real Chrome: tabs, Inbox, notes, selection, props, Jira
+npm run e2e                # real Chrome: all seven e2e suites below
 npm run e2e:tabs           # new-tab placement modes
 npm run e2e:inbox          # node back to the Inbox
 npm run e2e:notes          # note page, checkbox writes to IndexedDB
 npm run e2e:select         # multi-select, batch bar, filter chips
 npm run e2e:props          # properties card writes status, dates, labels, note
 npm run e2e:jira           # Jira dialog against a local stub server
+npm run e2e:lifecycle      # pinned vs unpinned closing, reopening a grey row
 ```
 
 `screens` loads the built extension into headless Chrome, seeds a demo tree
@@ -109,8 +110,10 @@ lands, `e2e:inbox` returns a node to the Inbox and checks the tab comes back,
 `e2e:notes` opens a note page and toggles a checkbox against IndexedDB,
 `e2e:select` exercises multi-select, the batch bar and the filter chips,
 `e2e:props` drives the properties card and asserts each field reaches
-IndexedDB, and `e2e:jira` runs a local HTTP server that imitates
-`/rest/api/2/myself` and `/search`.
+IndexedDB, `e2e:jira` runs a local HTTP server that imitates
+`/rest/api/2/myself` and `/search`, and `e2e:lifecycle` follows a pinned row
+through closing, greying out and reopening, then does the same for an unpinned
+one that must disappear.
 
 Screenshots live in `docs/screens/`:
 
@@ -173,10 +176,25 @@ Design decisions worth knowing before changing things:
 
 ## Roadmap
 
-The four stages planned in `todo.md` are implemented: URL locking with folder
-wake-up, inherited accent colours, expandable tab property cards with
-dates/labels/notes, and Jira Server / Data Center JQL folders. The file keeps the
-task list for reference.
+Two iterations of `todo.md` are implemented. The first added URL locking with
+folder wake-up, inherited accent colours, expandable tab property cards with
+dates/labels/notes, and Jira Server / Data Center JQL folders. The second
+reworked what happens to a tab when it closes and made notes pleasant to write:
+
+- **A pinned row is a bookmark.** Closing the tab leaves the row in the tree,
+  greyed out and reopenable with a click. Closing an unpinned row drops it and
+  lifts its children, so the tree only shows what is really there.
+- **Deleting from the structure closes the tab.** Bindings go first, which is
+  what keeps the removal from racing `tabs.onRemoved`.
+- **Confirmations live in the panel.** Firefox remembers "never ask again" for a
+  native dialog forever, so one tick used to break every deletion. Escape,
+  Enter and a red button for dangerous actions came along with the fix.
+- **Notes open in a visual editor.** TipTap runs entirely offline and serialises
+  back to plain markdown, so the database still stores `.md`. The editor is its
+  own entrypoint: the panel stays at 90 kB.
+- **The filter row is hidden until asked for**, and the note preview is
+  left-aligned instead of floating in the middle of the window.
+
 
 Jira folders mirror a JQL query into the tree. A sync matches issues by key, so
 refreshing updates rows instead of duplicating them, and local edits win: a
