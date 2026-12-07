@@ -29,8 +29,7 @@ export interface TreePanelProps {
   selectedIds: ReadonlySet<string>;
   /** Size of the selection, shown in the batch bar. */
   selectedCount: number;
-  onSleepSelected: () => void;
-  onWakeSelected: () => void;
+  onCloseSelected: () => void;
   onDeleteSelected: () => void;
   onSendSelectedToInbox: () => void;
   onClearSelection: () => void;
@@ -39,14 +38,14 @@ export interface TreePanelProps {
   onToggleCollapse: (node: TreeNode) => void;
   onToggleStatus: (node: TreeNode, status: string | undefined) => void;
   onRename: (node: TreeNode, title: string) => void;
-  onSleep: (node: TreeNode) => void;
+  onClose: (node: TreeNode) => void;
   onDelete: (node: TreeNode) => void;
   onSendToInbox: (node: TreeNode) => void;
   onCreateChild: (node: TreeNode) => void;
   onExportFolder: (node: TreeNode) => void;
   onToggleLock: (node: TreeNode) => void;
   onReturnToLockedUrl: (node: TreeNode) => void;
-  onWakeSubtree: (node: TreeNode) => void;
+  onCloseSubtree: (node: TreeNode) => void;
   /** Node ids whose live tab sits on a different address than the pinned one. */
   driftedLockIds: ReadonlySet<string>;
   onPickColor: (node: TreeNode, color: AccentKey | undefined) => void;
@@ -118,8 +117,7 @@ export function TreePanel(props: TreePanelProps) {
     activeTabNodeId,
     selectedIds,
     selectedCount,
-    onSleepSelected,
-    onWakeSelected,
+    onCloseSelected,
     onDeleteSelected,
     onSendSelectedToInbox,
     onClearSelection,
@@ -128,14 +126,14 @@ export function TreePanel(props: TreePanelProps) {
     onToggleCollapse,
     onToggleStatus,
     onRename,
-    onSleep,
+    onClose,
     onDelete,
     onSendToInbox,
     onCreateChild,
     onExportFolder,
     onToggleLock,
     onReturnToLockedUrl,
-    onWakeSubtree,
+    onCloseSubtree,
     driftedLockIds,
     onPickColor,
     expandedId,
@@ -303,14 +301,14 @@ export function TreePanel(props: TreePanelProps) {
         }}
         onToggleStatus={onToggleStatus}
         onRename={onRename}
-        onSleep={onSleep}
+        onClose={onClose}
         onDelete={onDelete}
         onSendToInbox={onSendToInbox}
         onCreateChild={onCreateChild}
         onExportFolder={onExportFolder}
         onToggleLock={onToggleLock}
         onReturnToLockedUrl={onReturnToLockedUrl}
-        onWakeSubtree={onWakeSubtree}
+        onCloseSubtree={onCloseSubtree}
         lockDrifted={driftedLockIds.has(node.id)}
         accent={accents.get(node.id)}
         onPickColor={onPickColor}
@@ -336,11 +334,8 @@ export function TreePanel(props: TreePanelProps) {
       {selectedCount > 1 && (
         <div className="batch-bar" role="toolbar" aria-label="Действия с выделением">
           <span className="batch-bar__count">Выбрано: {selectedCount}</span>
-          <button type="button" className="batch-bar__action" onClick={onSleepSelected}>
-            <Icon name="moon" size={12} /> Усыпить
-          </button>
-          <button type="button" className="batch-bar__action" onClick={onWakeSelected}>
-            <Icon name="wake" size={12} /> Разбудить
+          <button type="button" className="batch-bar__action" onClick={onCloseSelected}>
+            <Icon name="close" size={12} /> Закрыть
           </button>
           <button type="button" className="batch-bar__action" onClick={onSendSelectedToInbox}>
             <Icon name="inbox" size={12} /> В нераспределённые

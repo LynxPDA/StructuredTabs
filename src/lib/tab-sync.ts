@@ -8,7 +8,8 @@ import {
   saveSettings,
   uid,
 } from './db';
-import { bindTab, isFirefox } from './actions';
+import { bindTab, dropUnpinnedNode, isFirefox } from './actions';
+import { isEditorUrl } from './urls';
 import { sessionsTabValues, sidePanel, sidebarAction, toolbarAction } from './browser-api';
 import type { NewTabPlacement, TreeNode } from './types';
 import { broadcastChange } from './sync-channel';
@@ -202,7 +203,16 @@ export function createTabSync(): Promise<void> {
     const binding = await db.bindings.get(tabId);
     if (!binding) return;
     await db.bindings.delete(tabId);
-    await db.nodes.update(binding.nodeId, { tabState: 'saved', updatedAt: Date.now() });
+    const node = await db.nodes.get(binding.nodeId);
+    if (!node) return;
+    // Closing a pinned tab leaves its row, so the bookmark can be reopened from
+    // the address it remembers. An unpinned row only stood for a live tab, and
+    // keeping it would fill the tree with grey rows nobody asked to keep.
+    if (node.lockUrl) {
+      await db.nodes.update(node.id, { tabState: 'saved', updatedAt: Date.now() });
+    } else {
+      await dropUnpinnedNode(node);
+    }
     broadcastChange();
   });
 
@@ -266,6 +276,7 @@ export function createTabSync(): Promise<void> {
     const binding = await db.bindings.get(tabId);
     const nodeId = binding?.nodeId ?? (await nodeIdForTab(tabId));
     if (nodeId) await db.nodes.update(nodeId, { lastAccessedAt: Date.now() });
+    void closeStaleNoteTabs(tabId);
   });
 
   /* ---------------- Tab moved ---------------- */
@@ -294,6 +305,32 @@ export function createTabSync(): Promise<void> {
   });
 
   return syncPromise;
+}
+
+/**
+ * Closes note pages the user has left.
+ *
+ * A note page is a reading surface next to the page it is about, not a
+ * destination of its own: once another tab is focused, keeping it open only
+ * clutters the strip. Only the note tab is closed — the `.md` row in the tree is
+ * untouched, and a click reopens the note.
+ */
+async function closeStaleNoteTabs(activeTabId: number): Promise<void> {
+  const all = (await browser.tabs.query({})) as BrowserTabLike[];
+  const active = all.find((tab) => tab.id === activeTabId);
+  if (!active || isEditorUrl(active.url)) return;
+  for (const tab of all) {
+    if (tab.id == null || tab.id === activeTabId) continue;
+    if (tab.windowId !== active.windowId) continue;
+    if (!isEditorUrl(tab.url)) continue;
+    await db.bindings.delete(tab.id);
+    try {
+      await browser.tabs.remove(tab.id);
+    } catch {
+      /* already closed */
+    }
+  }
+  broadcastChange();
 }
 
 /**

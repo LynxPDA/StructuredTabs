@@ -91,11 +91,11 @@ export function buildTree(nodes: TreeNode[]): TreeModel {
   };
 }
 
-export type QuickFilter = 'active' | 'sleeping' | 'docs' | 'todo' | 'in_progress' | 'blocked' | 'done';
+export type QuickFilter = 'active' | 'closed' | 'docs' | 'todo' | 'in_progress' | 'blocked' | 'done';
 
 export const QUICK_FILTER_LABELS: Record<QuickFilter, string> = {
-  active: 'Активные',
-  sleeping: 'Спящие',
+  active: 'Открытые',
+  closed: 'Закрытые',
   docs: 'Заметки',
   todo: 'To Do',
   in_progress: 'In Progress',
@@ -108,7 +108,7 @@ export function matchesQuickFilter(node: TreeNode, filter: QuickFilter): boolean
   switch (filter) {
     case 'active':
       return node.type === 'tab' && node.tabState === 'active';
-    case 'sleeping':
+    case 'closed':
       return node.type === 'tab' && node.tabState !== 'active';
     case 'docs':
       return node.type === 'doc';

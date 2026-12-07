@@ -33,15 +33,15 @@ export interface TreeRowProps {
   onOpen: (node: TreeNode, modifiers?: { additive?: boolean; range?: boolean }) => void;
   onToggleStatus: (node: TreeNode, status: string | undefined) => void;
   onRename: (node: TreeNode, title: string) => void;
-  onSleep: (node: TreeNode) => void;
+  onClose: (node: TreeNode) => void;
   onDelete: (node: TreeNode) => void;
   onSendToInbox: (node: TreeNode) => void;
   onCreateChild: (node: TreeNode) => void;
   onExportFolder: (node: TreeNode) => void;
   onToggleLock: (node: TreeNode) => void;
   onReturnToLockedUrl: (node: TreeNode) => void;
-  /** Wakes every sleeping tab in the subtree; folders only. */
-  onWakeSubtree: (node: TreeNode) => void;
+  /** Closes every open tab in the subtree; folders only. */
+  onCloseSubtree: (node: TreeNode) => void;
   /** True when the live tab sits on a different address than the pinned one. */
   lockDrifted: boolean;
   /** Resolved accent: own hue or the one inherited from an ancestor. */
@@ -73,7 +73,7 @@ function Favicon({ node, isActive }: { node: TreeNode; isActive: boolean }) {
       />
     );
   }
-  return <Icon name="external" size={12} className="row-favicon row-favicon--missing" />;
+  return <Icon name="globe" size={12} className="row-favicon row-favicon--missing" />;
 }
 
 export function TreeRow(props: TreeRowProps) {
@@ -89,14 +89,14 @@ export function TreeRow(props: TreeRowProps) {
     onOpen,
     onToggleStatus,
     onRename,
-    onSleep,
+    onClose,
     onDelete,
     onSendToInbox,
     onCreateChild,
     onExportFolder,
     onToggleLock,
     onReturnToLockedUrl,
-    onWakeSubtree,
+    onCloseSubtree,
     lockDrifted,
     accent,
     onPickColor,
@@ -188,7 +188,7 @@ export function TreeRow(props: TreeRowProps) {
     isSelected ? 'is-selected' : '',
     isActiveTab ? 'is-active-tab' : '',
     dragging ? 'is-dragging' : '',
-    sleeping ? 'is-sleeping' : '',
+    sleeping ? 'is-closed' : '',
     isDropTarget && drop.position === 'inside' ? 'drop-inside' : '',
     isDropTarget && drop.position === 'before' ? 'drop-before' : '',
     isDropTarget && drop.position === 'after' ? 'drop-after' : '',
@@ -368,28 +368,17 @@ export function TreeRow(props: TreeRowProps) {
       <span className="row-actions">
         {(hovered || isSelected) && (
           <>
-            <button
-              type="button"
-              className="row-action"
-              title="Добавить вложенный элемент"
-              onClick={(event) => {
-                event.stopPropagation();
-                onCreateChild(node);
-              }}
-            >
-              <Icon name="plus" size={12} />
-            </button>
-            {node.type === 'tab' && (
+            {node.type === 'folder' && (
               <button
                 type="button"
                 className="row-action"
-                title={sleeping ? 'Открыть вкладку' : 'Усыпить (закрыть, сохранив в структуре)'}
+                title="Добавить вложенный элемент"
                 onClick={(event) => {
                   event.stopPropagation();
-                  onSleep(node);
+                  onCreateChild(node);
                 }}
               >
-                <Icon name={sleeping ? 'sun' : 'moon'} size={12} />
+                <Icon name="plus" size={12} />
               </button>
             )}
             {node.type === 'tab' && (
@@ -409,13 +398,13 @@ export function TreeRow(props: TreeRowProps) {
               <button
                 type="button"
                 className="row-action"
-                title="Открыть все спящие вкладки папки"
+                title="Закрыть все открытые вкладки папки"
                 onClick={(event) => {
                   event.stopPropagation();
-                  onWakeSubtree(node);
+                  onCloseSubtree(node);
                 }}
               >
-                <Icon name="wake" size={12} />
+                <Icon name="close" size={12} />
               </button>
             )}
             <button
@@ -429,17 +418,19 @@ export function TreeRow(props: TreeRowProps) {
             >
               <Icon name="inbox" size={12} />
             </button>
-            <button
-              type="button"
-              className="row-action"
-              title="Цвет акцента"
-              onClick={(event) => {
-                event.stopPropagation();
-                setPaletteOpen((open) => !open);
-              }}
-            >
-              <Icon name="palette" size={12} />
-            </button>
+            {node.type !== 'tab' && (
+              <button
+                type="button"
+                className="row-action"
+                title="Цвет акцента"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setPaletteOpen((open) => !open);
+                }}
+              >
+                <Icon name="palette" size={12} />
+              </button>
+            )}
             {node.type === 'folder' && (
               <button
                 type="button"
@@ -451,7 +442,7 @@ export function TreeRow(props: TreeRowProps) {
                   else onConfigureJira(node);
                 }}
               >
-                <Icon name={node.jira ? 'refresh' : 'external'} size={12} />
+                <Icon name={node.jira ? 'refresh' : 'link'} size={12} />
               </button>
             )}
             {node.type !== 'tab' && (
@@ -464,7 +455,20 @@ export function TreeRow(props: TreeRowProps) {
                   onExportFolder(node);
                 }}
               >
-                <Icon name="external" size={12} />
+                <Icon name="download" size={12} />
+              </button>
+            )}
+            {node.type === 'tab' && !sleeping && (
+              <button
+                type="button"
+                className="row-action"
+                title="Закрыть вкладку"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onClose(node);
+                }}
+              >
+                <Icon name="close" size={12} />
               </button>
             )}
             <button

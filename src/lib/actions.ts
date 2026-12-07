@@ -175,19 +175,6 @@ export async function deleteNode(id: string, cascade: boolean): Promise<void> {
   }
 
   const bindings = await db.bindings.where('nodeId').anyOf(collected.map((n) => n.id)).toArray();
-  if (cascade) {
-    // Cascading delete removes the work from the structure entirely, so the
-    // bound browser tabs must go too.
-    for (const binding of bindings) {
-      try {
-        await browser.tabs.remove(binding.tabId);
-      } catch {
-        /* tab already closed */
-      }
-    }
-  }
-  // Non-cascading delete drops only the node; a bound tab stays open in the
-  // browser and reappears in the Inbox once its binding is gone.
 
   await db.transaction('rw', db.nodes, db.docs, db.bindings, async () => {
     await db.nodes.bulkDelete(collected.map((n) => n.id));
@@ -195,6 +182,15 @@ export async function deleteNode(id: string, cascade: boolean): Promise<void> {
     if (docs.length) await db.docs.bulkDelete(docs);
     if (bindings.length) await db.bindings.bulkDelete(bindings.map((b) => b.tabId));
   });
+  // Rows go first: the `tabs.onRemoved` listener looks up a binding, and it must
+  // not find one and start rewriting a node this call is already deleting.
+  for (const binding of bindings) {
+    try {
+      await browser.tabs.remove(binding.tabId);
+    } catch {
+      /* tab already closed */
+    }
+  }
   broadcastChange();
 }
 
@@ -451,39 +447,100 @@ function withContainer<T extends object>(payload: T, cookieStoreId?: string): T 
 export async function openNodeTab(nodeId: string, options?: { active?: boolean }): Promise<number | null> {
   const node = await db.nodes.get(nodeId);
   if (!node || node.type !== 'tab' || !node.url) return null;
+  const active = options?.active ?? true;
 
   const binding = await db.bindings.where('nodeId').equals(nodeId).first();
   if (binding) {
-    try {
-      const tab = await browser.tabs.update(binding.tabId, { active: options?.active ?? true });
-      if (!tab || tab.windowId == null) return null;
-      await browser.windows.update(tab.windowId, { focused: true });
+    // Ask the browser whether the tab still exists instead of trusting the row.
+    // A service worker that slept through `onRemoved` leaves a binding behind,
+    // and `tabs.update` would then just throw, leaving the row grey and dead.
+    const alive = await browser.tabs.get(binding.tabId).catch(() => null);
+    if (alive) {
+      await browser.tabs.update(binding.tabId, { active });
+      // Focusing the window is best effort: a sidebar panel does it on its own,
+      // and some window managers refuse the call while the tab is already active.
+      if (alive.windowId != null) {
+        await browser.windows.update(alive.windowId, { focused: true }).catch(() => undefined);
+      }
       return binding.tabId;
-    } catch {
-      await db.bindings.delete(binding.tabId);
     }
+    await db.bindings.delete(binding.tabId);
   }
 
   const current = await browser.tabs.query({ active: true, currentWindow: true });
+  const windowId = current[0]?.windowId;
   const workspace = await db.workspaces.get(node.workspaceId);
   // A node remembers the container it was captured from; the workspace default
   // applies to nodes that never had one (imported, or created in Chromium).
   const cookieStoreId = node.cookieStoreId ?? workspace?.cookieStoreId;
-  const tab = await browser.tabs.create(
-    withContainer(
-      {
-        url: node.url,
-        active: options?.active ?? true,
-        windowId: current[0]?.windowId,
-      },
-      cookieStoreId,
-    ),
-  );
-  if (tab.id != null) {
+  // `windowId: undefined` fails schema validation in Firefox, so the key is
+  // only present when the browser actually reported a window.
+  const base = { url: node.url, active, ...(windowId != null ? { windowId } : {}) };
+
+  let tab = await browser.tabs
+    .create(withContainer(base, cookieStoreId))
+    .catch(() => null);
+  if (!tab && cookieStoreId) {
+    // A container can be deleted while a node still points at it.
+    await db.nodes.update(nodeId, { cookieStoreId: undefined, updatedAt: Date.now() });
+    tab = await browser.tabs.create(base).catch(() => null);
+  }
+  if (tab?.id != null) {
     await bindTab(tab.id, nodeId, tab as BrowserTab);
     return tab.id;
   }
   return null;
+}
+
+/**
+ * Closes a node's browser tab, keeping or dropping the row.
+ *
+ * A pinned node is a bookmark: closing its tab leaves the row in place so it
+ * can be reopened from the address it remembers. An unpinned node was only ever
+ * a live tab, so the row goes with it — otherwise every closed tab would pile
+ * up in the tree as a dead grey line.
+ */
+export async function closeNodeTab(nodeId: string): Promise<void> {
+  const node = await db.nodes.get(nodeId);
+  if (!node || node.type !== 'tab') return;
+
+  const bindings = await db.bindings.where('nodeId').equals(nodeId).toArray();
+  if (!bindings.length) return;
+  // Unbind first: `tabs.onRemoved` must not see a row it would turn into a
+  // sleeping bookmark while this call is removing it.
+  await db.bindings.bulkDelete(bindings.map((binding) => binding.tabId));
+  for (const binding of bindings) {
+    try {
+      await browser.tabs.remove(binding.tabId);
+    } catch {
+      /* already closed */
+    }
+  }
+
+  if (node.lockUrl) {
+    await markTabSaved(nodeId);
+  } else {
+    await dropUnpinnedNode(node);
+  }
+  broadcastChange();
+}
+
+/**
+ * Removes a node whose tab closed while it had no pin.
+ *
+ * Children are lifted rather than deleted: a pinned tab or a note nested under
+ * a temporary tab is user work, and losing it because a parent tab closed would
+ * be silent data loss.
+ */
+export async function dropUnpinnedNode(node: TreeNode): Promise<void> {
+  const all = await db.nodes.where('workspaceId').equals(node.workspaceId).toArray();
+  for (const child of all.filter((row) => row.parentId === node.id)) {
+    await db.nodes.update(child.id, { parentId: node.parentId, updatedAt: Date.now() });
+  }
+  await db.transaction('rw', db.nodes, db.docs, async () => {
+    await db.nodes.delete(node.id);
+    if (node.docId) await db.docs.delete(node.docId);
+  });
 }
 
 /** Sleeps a node: closes its browser tab but keeps the node. */
@@ -522,38 +579,20 @@ export function subtreeIds(nodeId: string, nodes: TreeNode[]): string[] {
   return ids;
 }
 
-/** Sleeps all open tabs in a node's subtree (folders included). */
-export async function sleepSubtree(nodeId: string, nodes?: TreeNode[]): Promise<void> {
-  const root = await db.nodes.get(nodeId);
-  if (!root) return;
-  const all =
-    nodes ?? (await db.nodes.where('workspaceId').equals(root.workspaceId).toArray());
-  for (const id of subtreeIds(nodeId, all)) await sleepNode(id);
-  broadcastChange();
-}
-
-/**
- * Opens every sleeping tab in a subtree and reports how many were opened.
- *
- * Tabs are opened in the background (`active: false`) so waking a folder does
- * not yank the user away from the page they are reading; the caller decides
- * whether to focus the first one.
- */
-export async function wakeSubtree(nodeId: string): Promise<number> {
+/** Closes every open tab in a node's subtree (folders included). */
+export async function closeSubtree(nodeId: string, nodes?: TreeNode[]): Promise<number> {
   const root = await db.nodes.get(nodeId);
   if (!root) return 0;
-  const all = await db.nodes.where('workspaceId').equals(root.workspaceId).toArray();
-  const byId = new Map(all.map((node) => [node.id, node]));
-  const sleeping = subtreeIds(nodeId, all)
-    .map((id) => byId.get(id))
-    .filter((node): node is TreeNode => node?.type === 'tab' && node.tabState === 'saved');
-
-  let opened = 0;
-  for (const node of sleeping) {
-    if ((await openNodeTab(node.id, { active: false })) != null) opened += 1;
+  const all =
+    nodes ?? (await db.nodes.where('workspaceId').equals(root.workspaceId).toArray());
+  let closed = 0;
+  for (const id of subtreeIds(nodeId, all)) {
+    const bindings = await db.bindings.where('nodeId').equals(id).toArray();
+    if (!bindings.length) continue;
+    await closeNodeTab(id);
+    closed += 1;
   }
-  if (opened > 0) broadcastChange();
-  return opened;
+  return closed;
 }
 
 /**
@@ -662,6 +701,11 @@ export async function adoptInboxTab(tabId: number, workspaceId: string, parentId
     url: tab.url,
     favIconUrl: tab.favIconUrl,
   });
+  // Filing a tab by hand means "keep this": pinning it makes the row survive
+  // the tab closing, which is exactly what the user just asked for by dragging
+  // it out of the Inbox.
+  await db.nodes.update(node.id, { lockUrl: true, updatedAt: Date.now() });
+  node.lockUrl = true;
   await bindTab(tabId, node.id, tab);
   return node;
 }

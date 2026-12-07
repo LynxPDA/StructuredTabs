@@ -130,9 +130,16 @@ export interface Settings {
   newTabPlacement: NewTabPlacement;
   /** Keep the browser's own tab strip order in sync with tree drags. */
   syncTabOrder: boolean;
+  /** The search row and the filter chips are hidden until asked for. */
+  showFilter: boolean;
+  /** How a note opens on the right: visual editor first, or raw markdown. */
+  editorMode: EditorMode;
 }
 
 export type NewTabPlacement = 'child' | 'sibling' | 'inbox';
+
+/** Editor surface for a note page. */
+export type EditorMode = 'wysiwyg' | 'markdown' | 'split';
 
 export const DEFAULT_SETTINGS: Settings = {
   activeWorkspaceId: null,
@@ -141,6 +148,8 @@ export const DEFAULT_SETTINGS: Settings = {
   inboxOpen: true,
   newTabPlacement: 'child',
   syncTabOrder: true,
+  showFilter: false,
+  editorMode: 'wysiwyg',
 };
 
 export interface TabSnapshot {
