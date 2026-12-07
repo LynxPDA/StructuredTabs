@@ -12,6 +12,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon';
+import { ACCENT_COLORS, ACCENT_KEYS, accentLabel, isAccentKey } from '@/lib/colors';
 import { formatIsoDate, maskIsoDate, parseIsoDate, todayIso } from '@/lib/dates';
 import { t } from '@/lib/i18n';
 import { STATUS_ORDER, type TreeNode } from '@/lib/types';
@@ -66,7 +67,7 @@ function DateField(props: {
         invalid ? ' is-invalid' : ''
       }`}
       value={draft}
-      placeholder="ДД.ММ.ГГГГ"
+      placeholder={t('props.datePlaceholder')}
       title={invalid ? label : overdue ? t('props.overdue') : label}
       aria-label={label}
       aria-invalid={invalid || undefined}
@@ -228,6 +229,41 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
             ))}
           </div>
         )}
+      </div>
+
+      {/*
+        The palette lives here as well as on the row stripe: the card is where a
+        row is described, and reaching for a 3px stripe to colour a task is a
+        pixel hunt. Only the node's own hue is shown as selected — a row with no
+        colour of its own shows none, rather than pretending the inherited one
+        belongs to it.
+      */}
+      <div className="props-row">
+        <span className="props-label">{t('props.accent')}</span>
+        <div className="props-swatches">
+          {ACCENT_KEYS.map((key) => (
+            <button
+              key={key}
+              type="button"
+              className={`props-swatch${node.color === key ? ' is-on' : ''}`}
+              style={{ background: ACCENT_COLORS[key] }}
+              title={accentLabel(key)}
+              aria-label={accentLabel(key)}
+              aria-pressed={node.color === key}
+              onClick={() => onPatch({ color: node.color === key ? undefined : key })}
+            />
+          ))}
+          <button
+            type="button"
+            className={`props-swatch props-swatch--clear${isAccentKey(node.color) ? '' : ' is-on'}`}
+            title={t('tree.paletteClear')}
+            aria-label={t('tree.paletteClear')}
+            aria-pressed={!isAccentKey(node.color)}
+            onClick={() => onPatch({ color: undefined })}
+          >
+            <Icon name="close" size={9} />
+          </button>
+        </div>
       </div>
 
       <div className="props-row props-row--note">

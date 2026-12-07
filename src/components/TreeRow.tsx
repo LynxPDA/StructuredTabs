@@ -33,10 +33,9 @@ export interface TreeRowProps {
   onRename: (node: TreeNode, title: string) => void;
   onClose: (node: TreeNode) => void;
   onDelete: (node: TreeNode) => void;
-  /** Folders and notes only: the Inbox takes a whole branch back out of the tree. */
-  onSendToInbox: (node: TreeNode) => void;
-  onCreateChild: (node: TreeNode) => void;
   onExportFolder: (node: TreeNode) => void;
+  /** Folders: opens every sleeping tab of the branch, like the close pair. */
+  onOpenSubtree: (node: TreeNode) => void;
   onToggleLock: (node: TreeNode) => void;
   onReturnToLockedUrl: (node: TreeNode) => void;
   /** Closes every open tab in the subtree; folders only. */
@@ -53,6 +52,8 @@ export interface TreeRowProps {
   onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
   onRefreshJira: (node: TreeNode) => void;
   onConfigureJira: (node: TreeNode) => void;
+  /** Arrow-key movement; the panel owns the flattened order it walks. */
+  onNavigate: (node: TreeNode, action: 'prev' | 'next' | 'expand' | 'collapse') => void;
 }
 
 function Favicon({ node, isActive }: { node: TreeNode; isActive: boolean }) {
@@ -88,9 +89,8 @@ export function TreeRow(props: TreeRowProps) {
     onRename,
     onClose,
     onDelete,
-    onSendToInbox,
-    onCreateChild,
     onExportFolder,
+    onOpenSubtree,
     onToggleLock,
     onReturnToLockedUrl,
     onCloseSubtree,
@@ -103,6 +103,7 @@ export function TreeRow(props: TreeRowProps) {
     onPatchNode,
     onRefreshJira,
     onConfigureJira,
+    onNavigate,
   } = props;
 
   const rowRef = useRef<HTMLDivElement>(null);
@@ -197,6 +198,10 @@ export function TreeRow(props: TreeRowProps) {
     };
   }, [paletteOpen]);
 
+  // Three states, not two: `saved` is a bookmark with no tab, `discarded` is a
+  // tab the browser unloaded to save memory but still shows in the strip.
+  const saved = node.type === 'tab' && node.tabState === 'saved';
+  const discarded = node.type === 'tab' && node.tabState === 'discarded';
   const closed = node.type === 'tab' && node.tabState !== 'active';
   const accentPaint = accentStyle(accent);
   const note = node.inlineNote ?? '';
@@ -208,7 +213,8 @@ export function TreeRow(props: TreeRowProps) {
     isSelected ? 'is-selected' : '',
     isActiveTab ? 'is-active-tab' : '',
     dragging ? 'is-dragging' : '',
-    closed ? 'is-closed' : '',
+    saved ? 'is-saved' : '',
+    discarded ? 'is-discarded' : '',
     isDropTarget && drop.position === 'inside' ? 'drop-inside' : '',
     isDropTarget && drop.position === 'before' ? 'drop-before' : '',
     isDropTarget && drop.position === 'after' ? 'drop-after' : '',
@@ -247,7 +253,30 @@ export function TreeRow(props: TreeRowProps) {
             setEditing(true);
           }
           if (event.key === 'Delete') onDelete(node);
+          // The arrow keys follow the ARIA tree pattern: up/down walk the visible
+          // rows, left/right collapse, expand or step to the parent.
+          if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            onNavigate(node, 'prev');
+          }
+          if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            onNavigate(node, 'next');
+          }
+          if (event.key === 'ArrowRight') {
+            event.preventDefault();
+            onNavigate(node, 'expand');
+          }
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            onNavigate(node, 'collapse');
+          }
+          if (event.key === ' ') {
+            event.preventDefault();
+            onToggleExpand(node);
+          }
         }}
+        data-node-id={node.id}
         role="treeitem"
         aria-selected={isSelected}
         aria-expanded={hasChildren ? !isCollapsed : undefined}
@@ -412,37 +441,70 @@ export function TreeRow(props: TreeRowProps) {
           </div>
         )}
 
+        {/*
+          Permanent indicators stay in the flow and never move. The action
+          buttons live in an absolutely positioned overlay above them: as flex
+          children they used to squeeze `.row-title`, so waving the pointer down
+          the tree made every title with a date or a note collapse to an ellipsis.
+        */}
+        {note.trim() && (
+          <span className="row-pill" title={note.trim()}>
+            {node.type === 'doc' ? '' : '\u{1F4AC}'} {note.trim()}
+          </span>
+        )}
+        {node.dueDate && (
+          <span
+            className={`row-pill row-pill--due${
+              node.dueDate < todayIso() && node.status !== 'done' ? ' is-overdue' : ''
+            }`}
+            title={t('tree.due', { date: formatIsoDate(node.dueDate) })}
+          >
+            {formatIsoDayMonth(node.dueDate)}
+          </span>
+        )}
+        {node.labels?.length ? (
+          <span className="row-pill" title={node.labels.join(', ')}>
+            {node.labels[0]}
+            {node.labels.length > 1 ? ` +${node.labels.length - 1}` : ''}
+          </span>
+        ) : null}
+        {node.status && (
+          <span
+            className={`status-pill status-pill--${node.status}`}
+            title={t(`status.${node.status}`)}
+          />
+        )}
+
         <span className="row-actions">
+          {/*
+            The properties toggle is deliberately always visible: it is the only
+            way into the card, and hiding it behind a hover made the card look
+            unavailable on a touchpad-driven desktop.
+          */}
+          <button
+            type="button"
+            className={`row-action${expanded ? ' is-active' : ''}`}
+            title={expanded ? t('tree.propsCollapse') : t('tree.props')}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleExpand(node);
+            }}
+          >
+            <Icon name="sliders" size={12} />
+          </button>
           {(hovered || isSelected) && (
             <>
               {node.type === 'folder' && (
                 <button
                   type="button"
                   className="row-action"
-                  title={t('tree.addChild')}
+                  title={t('tree.openSubtree')}
                   onClick={(event) => {
                     event.stopPropagation();
-                    onCreateChild(node);
+                    onOpenSubtree(node);
                   }}
                 >
-                  <Icon name="plus" size={12} />
-                </button>
-              )}
-              {/*
-                Tab rows have no Inbox button: dragging the row out is the same
-                gesture, and the batch bar keeps the action for a selection.
-              */}
-              {node.type !== 'tab' && (
-                <button
-                  type="button"
-                  className="row-action"
-                  title={t('tree.sendToInbox')}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onSendToInbox(node);
-                  }}
-                >
-                  <Icon name="inbox" size={12} />
+                  <Icon name="folder-open" size={12} />
                 </button>
               )}
               {node.type === 'folder' && (
@@ -472,7 +534,7 @@ export function TreeRow(props: TreeRowProps) {
                   <Icon name="download" size={12} />
                 </button>
               )}
-              {node.type === 'tab' && !closed && (
+              {node.type === 'tab' && !saved && (
                 <button
                   type="button"
                   className="row-action"
@@ -514,41 +576,6 @@ export function TreeRow(props: TreeRowProps) {
                 <Icon name="trash" size={12} />
               </button>
             </>
-          )}
-          {note.trim() && (
-            <span className="row-pill" title={note.trim()}>
-              {node.type === 'doc' ? '' : '\u{1F4AC}'} {note.trim()}
-            </span>
-          )}
-          {node.dueDate && (
-            <span
-              className={`row-pill row-pill--due${
-                node.dueDate < todayIso() && node.status !== 'done' ? ' is-overdue' : ''
-              }`}
-              title={t('tree.due', { date: formatIsoDate(node.dueDate) })}
-            >
-              {formatIsoDayMonth(node.dueDate)}
-            </span>
-          )}
-          {node.labels?.length ? (
-            <span className="row-pill" title={node.labels.join(', ')}>
-              {node.labels[0]}
-              {node.labels.length > 1 ? ` +${node.labels.length - 1}` : ''}
-            </span>
-          ) : null}
-          <button
-            type="button"
-            className={`row-action${expanded ? ' is-active' : ''}`}
-            title={expanded ? t('tree.propsCollapse') : t('tree.props')}
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggleExpand(node);
-            }}
-          >
-            <Icon name="sliders" size={12} />
-          </button>
-          {node.status && (
-            <span className={`status-pill status-pill--${node.status}`} title={node.status} />
           )}
         </span>
       </div>

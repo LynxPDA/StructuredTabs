@@ -41,8 +41,6 @@ export interface TreePanelProps {
   onRename: (node: TreeNode, title: string) => void;
   onClose: (node: TreeNode) => void;
   onDelete: (node: TreeNode) => void;
-  onSendToInbox: (node: TreeNode) => void;
-  onCreateChild: (node: TreeNode) => void;
   onExportFolder: (node: TreeNode) => void;
   onToggleLock: (node: TreeNode) => void;
   onReturnToLockedUrl: (node: TreeNode) => void;
@@ -56,6 +54,8 @@ export interface TreePanelProps {
   onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
   onRefreshJira: (node: TreeNode) => void;
   onConfigureJira: (node: TreeNode) => void;
+  /** Wakes every sleeping tab of a branch; folders only. */
+  onOpenSubtree: (node: TreeNode) => void;
   onMoveNode: (input: {
     nodeId: string;
     parentId: string | null;
@@ -63,6 +63,11 @@ export interface TreePanelProps {
     afterId?: string | null;
   }) => void;
   onAdoptTab: (tabId: number, parentId: string | null) => void;
+  /** Quick-start buttons of the empty state. */
+  onAddFolder: () => void;
+  onAddDoc: () => void;
+  /** Pins the active browser tab; `null` when it is already part of the tree. */
+  onPinActiveTab: (() => void) | null;
 }
 
 export interface SubtreeTotals {
@@ -128,8 +133,7 @@ export function TreePanel(props: TreePanelProps) {
     onRename,
     onClose,
     onDelete,
-    onSendToInbox,
-    onCreateChild,
+    onOpenSubtree,
     onExportFolder,
     onToggleLock,
     onReturnToLockedUrl,
@@ -144,6 +148,9 @@ export function TreePanel(props: TreePanelProps) {
     onConfigureJira,
     onMoveNode,
     onAdoptTab,
+    onAddFolder,
+    onAddDoc,
+    onPinActiveTab,
   } = props;
 
   const [drop, setDrop] = useState<DropState>({ targetId: null, position: 'inside', rootDrop: false });
@@ -268,6 +275,10 @@ export function TreePanel(props: TreePanelProps) {
   /* ------------------------- rendering ------------------------- */
   const rows: React.ReactNode[] = [];
   const rowRefs = new Set<string>();
+  // Render order of the visible rows, used by the arrow keys to find a
+  // neighbour. It is filled while the rows are built, so it always matches what
+  // the user can actually see — filtered and collapsed rows are not in it.
+  const visibleOrder: string[] = [];
 
   const renderNode = (node: TreeNode, depth: number) => {
     if (rowRefs.has(node.id)) return;
@@ -282,6 +293,7 @@ export function TreePanel(props: TreePanelProps) {
       return;
     }
 
+    visibleOrder.push(node.id);
     rows.push(
       <TreeRow
         key={node.id}
@@ -302,8 +314,7 @@ export function TreePanel(props: TreePanelProps) {
         onRename={onRename}
         onClose={onClose}
         onDelete={onDelete}
-        onSendToInbox={onSendToInbox}
-        onCreateChild={onCreateChild}
+        onOpenSubtree={onOpenSubtree}
         onExportFolder={onExportFolder}
         onToggleLock={onToggleLock}
         onReturnToLockedUrl={onReturnToLockedUrl}
@@ -317,6 +328,7 @@ export function TreePanel(props: TreePanelProps) {
         onPatchNode={onPatchNode}
         onRefreshJira={onRefreshJira}
         onConfigureJira={onConfigureJira}
+        onNavigate={handleNavigate}
       />,
     );
 
@@ -326,6 +338,55 @@ export function TreePanel(props: TreePanelProps) {
   };
 
   for (const root of tree.roots) renderNode(root, 0);
+
+  /**
+   * Moves the keyboard focus between rows.
+   *
+   * Rows carry a `data-node-id` attribute instead of refs: the tree is re-created
+   * from scratch on every render, so a ref map would have to be rebuilt in the
+   * same pass and could hold a detached element by the time a key arrives.
+   */
+  const focusRow = (id: string) => {
+    const element = rootRef.current?.querySelector<HTMLElement>(`[data-node-id="${id}"]`);
+    element?.focus();
+  };
+
+  const handleNavigate = useCallback(
+    (node: TreeNode, action: 'prev' | 'next' | 'expand' | 'collapse') => {
+      const index = visibleOrder.indexOf(node.id);
+      if (index === -1) return;
+      if (action === 'prev') {
+        const previous = index > 0 ? visibleOrder[index - 1] : undefined;
+        if (previous) focusRow(previous);
+        return;
+      }
+      if (action === 'next') {
+        const next = visibleOrder[index + 1];
+        if (next) focusRow(next);
+        return;
+      }
+      // Left/right follow the tree pattern: a folder folds first, and only then
+      // does the focus move to the parent; the reverse order when expanding.
+      const isFolder = node.type !== 'doc';
+      if (action === 'collapse') {
+        if (isFolder && !node.collapsed) {
+          onToggleCollapse(node);
+          return;
+        }
+        if (node.parentId) focusRow(node.parentId);
+        return;
+      }
+      if (isFolder && node.collapsed) {
+        onToggleCollapse(node);
+        return;
+      }
+      const next = visibleOrder[index + 1];
+      if (next) focusRow(next);
+    },
+    // `visibleOrder` is rebuilt on every render, so the callback has to follow it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [nodes, onToggleCollapse],
+  );
 
   return (
     <DndStateContext.Provider value={drop}>
@@ -358,7 +419,28 @@ export function TreePanel(props: TreePanelProps) {
       <div className="app__tree" role="tree" aria-label={t('tree.aria')}>
         {rows.length === 0 ? (
           <div className="tree-empty">
-            {query ? t('tree.nothingFound') : t('tree.empty')}
+            {query || filters.size > 0 ? (
+              t('tree.nothingFound')
+            ) : (
+              <>
+                <p className="tree-empty__text">{t('tree.empty')}</p>
+                {/* A fresh workspace is the one moment where the next step is
+                    not obvious, so the three likely ones are offered. */}
+                <div className="tree-empty__actions">
+                  {onPinActiveTab && (
+                    <button type="button" className="tree-empty__action" onClick={onPinActiveTab}>
+                      <Icon name="pin" size={12} /> {t('toolbar.pinActiveTab')}
+                    </button>
+                  )}
+                  <button type="button" className="tree-empty__action" onClick={onAddFolder}>
+                    <Icon name="folder-plus" size={12} /> {t('tree.emptyFolder')}
+                  </button>
+                  <button type="button" className="tree-empty__action" onClick={onAddDoc}>
+                    <Icon name="doc-plus" size={12} /> {t('tree.emptyNote')}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         ) : (
           rows

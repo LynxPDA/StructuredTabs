@@ -535,6 +535,32 @@ export async function closeSubtree(nodeId: string, nodes?: TreeNode[]): Promise<
 }
 
 /**
+ * Opens every sleeping tab of a subtree.
+ *
+ * The natural pair of `closeSubtree`, and the reason a folder of pinned URLs is
+ * worth keeping at all: one click restores the working set of a project. Open
+ * tabs are left alone, so running it twice does not double anything.
+ */
+export async function openSubtree(nodeId: string, nodes?: TreeNode[]): Promise<number> {
+  const root = await db.nodes.get(nodeId);
+  if (!root) return 0;
+  const all = nodes ?? (await db.nodes.where('workspaceId').equals(root.workspaceId).toArray());
+  let opened = 0;
+  // Pre-order, parents first: a child tab opens next to the tab it belongs to.
+  for (const id of subtreeIds(nodeId, all)) {
+    const node = all.find((row) => row.id === id);
+    if (!node || node.type !== 'tab' || !node.url) continue;
+    const binding = await db.bindings.where('nodeId').equals(id).first();
+    if (binding) continue;
+    // Only the first tab takes focus; the rest load in the background.
+    const tabId = await openNodeTab(id, { active: opened === 0 });
+    if (tabId != null) opened += 1;
+  }
+  broadcastChange();
+  return opened;
+}
+
+/**
  * Pins a tab node to its current address, or releases it.
  *
  * Pinning captures the address the tab is on right now, so "make this a

@@ -12,6 +12,7 @@ import {
   deleteWorkspace,
   moveNode,
   openNodeTab,
+  openSubtree,
   renameDoc,
   renameWorkspace,
   returnNodeToInbox,
@@ -204,22 +205,6 @@ export function App() {
     [dialog, nodes, settings?.confirmDelete],
   );
 
-  const handleCreateChild = useCallback(
-    async (node: TreeNode) => {
-      if (!workspaceId) return;
-      if (node.type !== 'folder') return;
-      const created = await createNode({
-        workspaceId,
-        parentId: node.id,
-        type: 'folder',
-        title: t('node.defaultFolder'),
-      });
-      if (node.collapsed) await updateNode(node.id, { collapsed: false });
-      selectOnly(created.id);
-    },
-    [workspaceId],
-  );
-
   const handleToggleCollapse = useCallback(async (node: TreeNode) => {
     await updateNode(node.id, { collapsed: !node.collapsed });
   }, []);
@@ -372,6 +357,34 @@ export function App() {
         if (!ok) return;
       }
       await closeSubtree(node.id, nodes);
+    },
+    [bindings, dialog, nodes],
+  );
+
+  /**
+   * Reopens every sleeping tab of a folder.
+   *
+   * The same threshold as closing: a branch of twenty tabs is a surprise worth
+   * one question, a branch of three is not.
+   */
+  const handleOpenSubtree = useCallback(
+    async (node: TreeNode) => {
+      const ids = new Set(subtreeIds(node.id, nodes));
+      const open = bindings.filter((binding) => ids.has(binding.nodeId)).length;
+      const sleeping = nodes.filter(
+        (row) => ids.has(row.id) && row.type === 'tab' && row.url,
+      ).length;
+      const toOpen = Math.max(sleeping - open, 0);
+      if (toOpen === 0) return;
+      if (toOpen > 8) {
+        const ok = await dialog.confirm({
+          title: t('tree.confirmOpenTitle'),
+          message: t('tree.confirmOpen', { count: toOpen, title: node.title }),
+          confirmLabel: t('tree.confirmOpenLabel'),
+        });
+        if (!ok) return;
+      }
+      await openSubtree(node.id, nodes);
     },
     [bindings, dialog, nodes],
   );
@@ -540,6 +553,26 @@ export function App() {
     if (created.docId) await openDocPage(created.docId);
     selectOnly(created.id);
   }, [creationSpot, openDocPage, selectOnly, workspaceId]);
+
+  /**
+   * Pins the tab the user is looking at, at the spot a new row would take.
+   *
+   * Scrolling a long tree down to the Inbox and dragging the active tab back up
+   * is the most tedious gesture the panel has; this is the same intent in one
+   * click. A tab already inside the structure has nothing to pin, so the button
+   * is hidden in that state rather than opening a duplicate row.
+   */
+  const pinActiveTab = useMemo(() => {
+    if (activeTabId == null || boundTabIds.has(activeTabId)) return null;
+    if (workspaceId == null) return null;
+    return () => {
+      void (async () => {
+        const spot = await creationSpot();
+        const node = await adoptInboxTab(activeTabId, workspaceId, spot.parentId);
+        selectOnly(node.id);
+      })();
+    };
+  }, [activeTabId, boundTabIds, creationSpot, selectOnly, workspaceId]);
 
   /**
    * Downloads the whole database as JSON. A blob URL keeps the file inside the
@@ -720,10 +753,12 @@ export function App() {
           onRename={(node, title) => void handleRename(node, title)}
           onClose={(node) => void closeNodeTab(node.id)}
           onDelete={(node) => void handleDelete(node)}
-          onSendToInbox={(node) => void handleSendToInbox(node.id)}
-          onCreateChild={(node) => void handleCreateChild(node)}
+          onOpenSubtree={(node) => void handleOpenSubtree(node)}
           onMoveNode={handleMoveNode}
           onAdoptTab={(tabId, parentId) => void handleAdoptTab(tabId, parentId)}
+          onAddFolder={() => void handleAddFolder()}
+          onAddDoc={() => void handleAddDoc()}
+          onPinActiveTab={pinActiveTab}
           onExportFolder={(node) => void handleExportFolder(node)}
           onToggleLock={(node) => void handleToggleLock(node)}
           onReturnToLockedUrl={(node) => void handleReturnToLockedUrl(node)}

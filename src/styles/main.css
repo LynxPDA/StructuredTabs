@@ -280,12 +280,22 @@ button {
   background: var(--bg-active);
 }
 
+.tree-row.is-active-tab {
+  background: var(--accent-soft);
+}
+
 .tree-row.is-active-tab .row-title {
   font-weight: 600;
 }
 
-.tree-row.is-closed .row-title {
+/* A sleeping bookmark is a row without a tab; an unloaded tab is still open in
+   the strip, so only the bookmark loses its readable contrast. */
+.tree-row.is-saved .row-title {
   color: var(--fg-dim);
+}
+
+.tree-row.is-discarded .row-favicon {
+  opacity: 0.7;
 }
 
 .tree-row.is-dragging {
@@ -331,9 +341,13 @@ button {
   background: var(--bg-alt);
 }
 
+/* An empty slot keeps its 14px width so icons line up, but it is not a control:
+   `visibility` also removes the hover fill, which a `background: none` rule lost
+   to `.row-caret:hover` and which read as a broken checkbox. */
 .row-caret--empty {
   cursor: default;
-  background: none;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .row-type-icon {
@@ -388,11 +402,30 @@ button {
   background: var(--bg-alt);
 }
 
+/* Actions float above the right edge instead of taking part in the flex line:
+   as a normal child they pushed the title, so hovering a row with a date and a
+   note shrank its own title to an ellipsis. The gradient fades the secondary
+   pills out underneath rather than cutting them with a hard edge. */
 .row-actions {
-  flex: 0 0 auto;
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
   display: flex;
   align-items: center;
   gap: 1px;
+  padding-left: 18px;
+  background: linear-gradient(90deg, transparent, var(--bg-hover) 18px);
+  border-radius: 4px;
+  z-index: 2;
+}
+
+.tree-row.is-selected .row-actions {
+  background: linear-gradient(90deg, transparent, var(--bg-active) 18px);
+}
+
+.tree-row.is-active-tab .row-actions {
+  background: linear-gradient(90deg, transparent, var(--accent-soft) 18px);
 }
 
 .row-action {
@@ -444,6 +477,79 @@ button {
   font-size: 12px;
   line-height: 1.5;
   text-align: center;
+}
+
+.tree-empty__text {
+  margin: 0 0 10px;
+}
+
+.tree-empty__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: stretch;
+}
+
+.tree-empty__action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.tree-empty__action:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Colour swatches of the properties card: the same eight hues as the row
+   stripe, so both entry points speak the same language. */
+.props-swatches {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.props-swatch {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.props-swatch:hover {
+  transform: scale(1.15);
+}
+
+.props-swatch.is-on {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px currentColor;
+  color: var(--fg);
+}
+
+.props-swatch--clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-alt);
+  color: var(--fg-faint);
+  border-color: var(--border);
+}
+
+.props-swatch--clear.is-on {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 
 .tree-root-drop {
