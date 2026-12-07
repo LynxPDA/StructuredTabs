@@ -1,8 +1,10 @@
 # StructuredTabs
 
+Код и документация: <https://github.com/LynxPDA/StructuredTabs>. Лицензия — Apache-2.0.
+
 Jira Structure-style tab manager for Firefox (primary) and Chromium browsers.
-Folders, sleeping tabs and Markdown notes live in the native browser sidebar,
-next to the page you are working on.
+Folders, floated bookmarks and Markdown notes live in the native browser
+sidebar, next to the page you are working on.
 
 ![layout](docs/layout.txt)
 
@@ -11,10 +13,11 @@ next to the page you are working on.
 - **Structure tree in the sidebar.** Folders nest to any depth and hold tabs and
   Markdown notes side by side. Drag rows to reorder or re-parent them; dropping
   in the middle third of a row nests, the outer thirds reorder.
-- **Sleeping tabs.** Closing a tab that belongs to the structure does not delete
-  it: the node stays in place as a sleeping entry (URL, title and favicon kept).
-  Closing the last browser window works the same way. Explicit delete is a
-  separate action.
+- **Two kinds of tab rows.** A pinned row (`lockUrl`) is a bookmark: closing its
+  browser tab leaves the row in the tree, greyed out and reopenable with a
+  click. An unpinned row is just a live tab, so closing it drops the row and
+  lifts its children. One lock glyph on the row shows and toggles the state.
+  Deleting from the structure always closes the browser tab.
 - **Markdown notes.** Any folder can hold `.md` files. A note opens as its own
   page on the right, next to the site you are reading: Edit / Split / Preview,
   clickable `- [ ]` checkboxes, autosave, live sync with the tree. Clicking the
@@ -41,10 +44,10 @@ next to the page you are working on.
   workspace. A restore replaces the current data, so it validates the file first
   and asks for confirmation.
 - **Firefox containers.** A tab remembers the container it was opened in and
-  returns there after a sleep; a workspace can set a default container for tabs
-  that never had one. The section is hidden on Chromium, which has no containers.
+  returns there when it is reopened; a workspace can set a default container for
+  tabs that never had one. The section is hidden on Chromium, which has no containers.
 - **Multi-select.** Ctrl/Cmd-click toggles a row, Shift-click takes a run, and a
-  batch bar sleeps, files or deletes the whole selection.
+  batch bar closes, reopens, files or deletes the whole selection.
 
 ## Layout
 
@@ -56,8 +59,8 @@ next to the page you are working on.
 │ ├─────────────────────────┤ │                                  │
 │ │ ▾ 📁 Epic         2      │ │  the site you are reading        │
 │ │   📄 Plan.md     1/3    │ │                                  │
-│ │   ● GitHub PR  (awake)  │ │                                  │
-│ │   ○ Spec       (asleep) │ │                                  │
+│ │   🔒 GitHub PR           │ │                                  │
+│ │   ○ Spec      (closed)  │ │                                  │
 │ ├─────────────────────────┤ │                                  │
 │ │ 📥 Не распределены (3)  │ │                                  │
 │ └─────────────────────────┘ │                                  │
@@ -120,7 +123,7 @@ Screenshots live in `docs/screens/`:
 | File            | Shows                                             |
 | --------------- | ------------------------------------------------- |
 | `01-empty.png`  | first run, empty workspace                        |
-| `02-tree.png`   | folders, sleeping tabs, `2/4` task badges         |
+| `02-tree.png`   | folders, a pinned tab, `2/4` task badges          |
 | `03-editor.png` | note opened as a page on the right, split mode    |
 | `04-menu.png`   | workspace menu with the new tab-placement options |
 
@@ -135,7 +138,7 @@ src/
   lib/
     types.ts             Workspace / TreeNode / DocRecord / Settings
     db.ts                Dexie schema, fractional ordering, settings
-    actions.ts           tree mutations + tab lifecycle (open/sleep/adopt)
+    actions.ts           tree mutations + tab lifecycle (open/close/adopt)
     tab-sync.ts          browser ↔ tree reconciliation, restart recovery
     browser-api.ts       typed access to Firefox/Chromium-only APIs
     useData.ts           live Dexie queries
@@ -157,8 +160,8 @@ Design decisions worth knowing before changing things:
 3. **Tab identity is not `tabId`.** After a restart every tab gets a new id.
    Firefox restores the mapping from `sessions.setTabValue`; Chromium falls back
    to matching open tabs by normalised URL. Unmatched active nodes become
-   sleeping nodes — nothing is dropped.
-4. **`tabState` is the source of truth for sleeping.** `saved` means "no browser
+   closed rows — nothing is dropped.
+4. **`tabState` is the source of truth for what is open.** `saved` means "no browser
    tab"; `active`/`discarded` mean a live tab is bound. `bindings` is the bridge
    table and can always be rebuilt from a reconcile pass.
 5. **Notes are separate rows.** `docs.content` holds the markdown text so the
