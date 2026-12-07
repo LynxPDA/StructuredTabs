@@ -115,8 +115,7 @@ try {
             name: 'E2E',
             icon: '🧪',
             order: 'a0',
-            activePeekDocId: null,
-            createdAt: now,
+                  createdAt: now,
             updatedAt: now,
           });
           return t;

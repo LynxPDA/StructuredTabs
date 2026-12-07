@@ -124,6 +124,15 @@ try {
   await seed(panel);
   await panel.reload({ waitUntil: 'networkidle2' });
   await panel.waitForSelector('.tree-row');
+  // Opacity is animated, and a headless page does not always advance the
+  // animation clock, so a mid-transition read is not evidence of anything.
+  // Transitions are disabled here and every visibility check measures the
+  // settled value the user ends up seeing.
+  await panel.evaluate(() => {
+    const style = document.createElement('style');
+    style.textContent = '*, *::before, *::after { transition: none !important; }';
+    document.head.appendChild(style);
+  });
   await new Promise((r) => setTimeout(r, 700));
 
   // A seeded tab is a saved row; opening it creates the browser tab.
@@ -150,8 +159,6 @@ try {
   check('the lock glyph pins the row', pinned);
   await new Promise((r) => setTimeout(r, 500));
   check('the pin is stored', (await readNode(panel, 'n-mdn'))?.lockUrl === true);
-  // `opacity` is animated, so measure after the transition has settled.
-  await new Promise((r) => setTimeout(r, 350));
   const pinnedGlyph = await panel.evaluate(() => {
     const row = [...document.querySelectorAll('.tree-row')].find((r) =>
       r.textContent.includes('MDN'),

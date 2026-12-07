@@ -106,11 +106,13 @@ try {
     open: Boolean(document.querySelector('.props-drawer')),
     segments: document.querySelectorAll('.props-segment').length,
     dates: document.querySelectorAll('.props-input--date').length,
-    colors: document.querySelectorAll('.props-color').length,
+    // The palette moved out of the card: the row's accent stripe is the control.
+    colors: document.querySelectorAll('.props-drawer .props-color').length,
+    stripe: Boolean(document.querySelector('.tree-row.has-accent .row-accent')),
   }));
   check('the card shows status segments', drawer.segments === 4, `segments=${drawer.segments}`);
   check('the card shows two date fields', drawer.dates === 2);
-  check('the card shows the palette', drawer.colors === 8, `colors=${drawer.colors}`);
+  check('the card no longer duplicates the palette', drawer.colors === 0, `colors=${drawer.colors}`);
   // A card wider than the panel would be unusable in the sidebar.
   const fits = await panel.evaluate(() => {
     const card = document.querySelector('.props-drawer')?.getBoundingClientRect();
@@ -127,15 +129,20 @@ try {
   await new Promise((r) => setTimeout(r, 400));
   check('a status segment is saved', (await nodeOf('План спринта'))?.status === 'in_progress');
 
-  // Dates: React tracks its own value, so the native setter is used.
-  await panel.evaluate(() => {
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-    const inputs = document.querySelectorAll('.props-input--date');
-    setter.call(inputs[0], '2026-01-05');
-    inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
-    setter.call(inputs[1], '2026-01-19');
-    inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  // Dates are typed day-first and committed on Enter or blur. Real typing is
+  // used here: a synthetic `blur` does not reach React, which delegates
+  // `onBlur` through `focusout`, so the commit would never run.
+  for (const [index, text] of [
+    [0, '05.01.2026'],
+    [1, '19.01.2026'],
+  ]) {
+    await panel.evaluate((i) => {
+      document.querySelectorAll('.props-input--date')[i]?.focus();
+    }, index);
+    await panel.keyboard.type(text, { delay: 12 });
+    await panel.keyboard.press('Enter');
+    await new Promise((r) => setTimeout(r, 250));
+  }
   await new Promise((r) => setTimeout(r, 500));
   const dated = await nodeOf('План спринта');
   check('the start date is saved', dated?.startDate === '2026-01-05', dated?.startDate);
@@ -171,7 +178,7 @@ try {
     );
     return [...(row?.querySelectorAll('.row-pill') ?? [])].map((p) => p.textContent);
   });
-  check('the row shows a due pill', pills.some((p) => p.includes('01-19')), pills.join(' | '));
+  check('the row shows a day-first due pill', pills.some((p) => p.includes('19.01')), pills.join(' | '));
   check('the row shows a label pill', pills.some((p) => p.includes('release')), pills.join(' | '));
 
   // Searching by a label must find the row. The search row is behind the

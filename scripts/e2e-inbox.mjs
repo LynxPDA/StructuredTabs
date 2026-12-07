@@ -129,27 +129,48 @@ try {
   const rowsBefore = await panel.$$eval('.tree-row', (r) => r.length);
   check('seeded node is in the tree', rowsBefore >= 1, `rows=${rowsBefore}`);
 
-  // --- press the "back to Inbox" action on the row ---
-  // Row actions only render while the row is hovered or selected, so select the
-  // row first: `hover` is unreliable against a scrolling container in headless.
-  const clicked = await panel.evaluate(() => {
+  // --- the row has no Inbox button; dragging the row out is the way back ---
+  const rowActions = await panel.evaluate(() => {
     const row = document.querySelector('.tree-row');
-    if (!row) return 'no row';
+    if (!row) return { missing: true };
     row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    return 'selected';
+    return { titles: [...row.querySelectorAll('.row-action')].map((b) => b.getAttribute('title')) };
   });
-  await new Promise((r) => setTimeout(r, 400));
-  const pressed = await panel.evaluate(() => {
-    const buttons = [...document.querySelectorAll('.tree-row .row-action')];
-    const target = buttons.find(
-      (b) => b.getAttribute('title') === 'Вернуть в Нераспределённые',
-    );
-    if (!target) return { found: false, titles: buttons.map((b) => b.getAttribute('title')) };
-    target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    return { found: true };
+  check(
+    'a tab row has no duplicate Inbox action',
+    !(rowActions.titles ?? []).some((title) => (title ?? '').includes('Нераспределённые')),
+    JSON.stringify(rowActions.titles),
+  );
+
+  // A synthetic `DragEvent` never reaches Pragmatic DnD: the library tracks the
+  // pointer and its own drag state, so the gesture is replayed with the real
+  // mouse instead. Anything shorter than a few pixels reads as a click.
+  const drag = await panel.evaluate(() => {
+    const row = document.querySelector('.tree-row');
+    const inbox = document.querySelector('.inbox');
+    if (!row || !inbox) return null;
+    const from = row.getBoundingClientRect();
+    const to = inbox.getBoundingClientRect();
+    return {
+      from: { x: from.x + from.width / 2, y: from.y + from.height / 2 },
+      to: { x: to.x + to.width / 2, y: to.y + 12 },
+    };
   });
-  check('found the "back to Inbox" action', pressed.found === true, JSON.stringify(pressed));
+  if (drag) {
+    await panel.mouse.move(drag.from.x, drag.from.y);
+    await panel.mouse.down();
+    for (let step = 1; step <= 12; step += 1) {
+      await panel.mouse.move(
+        drag.from.x + ((drag.to.x - drag.from.x) * step) / 12,
+        drag.from.y + ((drag.to.y - drag.from.y) * step) / 12,
+      );
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    await panel.mouse.up();
+  }
+  check('dragged the row onto the Inbox', Boolean(drag));
 
   for (let i = 0; i < 50; i += 1) {
     const gone = await panel.evaluate(async () => {

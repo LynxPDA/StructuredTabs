@@ -40,7 +40,6 @@ export async function seed(page) {
       name: 'Работа',
       icon: '💼',
       order: 'a0',
-      activePeekDocId: null,
       createdAt: now,
       updatedAt: now,
     };

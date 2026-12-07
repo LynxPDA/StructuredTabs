@@ -121,8 +121,14 @@ try {
   const filtered = await panel.evaluate(() =>
     [...document.querySelectorAll('.tree-row')].map((r) => r.textContent.trim().slice(0, 24)),
   );
-  check('the closed chip narrows the tree', filtered.length > 0 && filtered.length < 10,
-    `rows=${filtered.length}`);
+  // Three closed tabs in the fixture, each under a folder: the folders that
+  // lead to them stay visible, so the assertion is about a real narrowing, not
+  // an exact count. The toolbar change left the totals at ten seeded rows.
+  check(
+    'the closed chip narrows the tree',
+    filtered.length > 0 && filtered.length < initialRows,
+    `rows=${filtered.length} of ${initialRows}`,
+  );
   check(
     'the closed chip keeps only closed tabs',
     filtered.some((text) => text.includes('MDN')) &&
