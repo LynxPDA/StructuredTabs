@@ -11,6 +11,7 @@
   --fg-faint: #98a1ab;
   --border: #d8dde3;
   --accent: #2f6feb;
+  --accent-fg: #fff;
   --accent-soft: rgba(47, 111, 235, 0.12);
   --danger: #d1242f;
   --ok: #1a7f37;
@@ -42,6 +43,7 @@
     --fg-faint: #6f7885;
     --border: #343a43;
     --accent: #74a9ff;
+    --accent-fg: #10141a;
     --accent-soft: rgba(116, 169, 255, 0.16);
     --danger: #f85149;
     --ok: #3fb950;
@@ -1806,7 +1808,7 @@ button {
 
 .calendar__day.is-selected {
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-fg);
 }
 
 .calendar__day.is-active:not(.is-selected) {
@@ -2103,18 +2105,17 @@ button {
 }
 
 /*
- * The pickers hang below the toolbar.
+ * The pickers are portalled to `document.body` and placed by script.
  *
- * A popover inside a scroll container is clipped by it, and the bar has to
- * scroll at narrow widths. `position: absolute` against the bar would therefore
- * be cut off at the bar's bottom edge, so these are anchored to `.wysiwyg`
- * (which is not a scroll box) and pinned just under the bar instead.
+ * They used to be `position: absolute` with `right: 8px`, which anchored them to
+ * `.wysiwyg` — a box spanning the whole page — instead of to the button. The
+ * insert grid therefore opened 389px to the right of the button that summoned
+ * it and read as a different control. Coordinates now come from the button's own
+ * rectangle (`useAnchoredPosition`), so CSS only keeps the panel out of flow.
  */
 .table-pop {
-  position: absolute;
-  top: 34px;
-  right: 8px;
-  z-index: 40;
+  position: fixed;
+  z-index: 60;
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -2124,13 +2125,12 @@ button {
 
 .table-pop__grid {
   display: grid;
-  grid-template-columns: repeat(6, 20px);
   gap: 2px;
 }
 
 .table-pop__cell {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 3px;
@@ -2144,11 +2144,55 @@ button {
   background: var(--accent-soft);
 }
 
-.table-pop__size {
-  margin-top: 4px;
-  text-align: center;
+/* Size fields under the grid: the grid is the quick path, these are the way out. */
+.table-pop__fields {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.table-pop__field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   font-size: 10.5px;
   color: var(--fg-dim);
+}
+
+.table-pop__field input {
+  width: 34px;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 11px;
+  text-align: center;
+}
+
+.table-pop__field input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.table-pop__insert {
+  flex: 1 1 auto;
+  padding: 3px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.table-pop__insert:hover {
+  filter: brightness(1.08);
 }
 
 .table-pop--menu {
@@ -2341,13 +2385,60 @@ button {
   width: auto;
 }
 
+/*
+ * A paragraph inside a cell must not add its own margin.
+ *
+ * `.wysiwyg__surface p` carries `margin: 0.5em 0`, which is right for prose and
+ * doubled the height of every cell: an empty cell measured 60x45 (22px of text
+ * plus 16px of margins) instead of 31. The cell has padding already; the
+ * paragraph inside it has no reason to have spacing of its own.
+ */
+.wysiwyg__surface th p,
+.wysiwyg__surface td p {
+  margin: 0;
+}
+
 .wysiwyg__surface th,
 .wysiwyg__surface td {
   border: 1px solid var(--border);
   padding: 4px 8px;
-  min-width: 60px;
+  min-width: 80px;
   text-align: left;
   vertical-align: top;
+}
+
+/*
+ * Selected cells and resize handles need styles of their own.
+ *
+ * `@tiptap/extension-table` marks every cell of a selection with `.selectedCell`
+ * and adds a `.column-resize-handle` while a column is dragged, but ships no CSS
+ * for either. Without these rules a two-cell selection looked exactly like a
+ * one-cell cursor — which is why "selecting cells does not work" was the report:
+ * the selection existed and could not be seen.
+ */
+.wysiwyg__surface .selectedCell {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.wysiwyg__surface .column-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  margin-left: -2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+/* A table wider than the note scrolls in its own box instead of widening it. */
+.wysiwyg__surface .tableWrapper {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.wysiwyg__surface.resize-cursor {
+  cursor: col-resize;
 }
 
 .wysiwyg__surface th {

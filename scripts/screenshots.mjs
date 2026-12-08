@@ -125,7 +125,7 @@ try {
     });
     await new Promise((r) => setTimeout(r, 300));
     await editorPage.evaluate(() => {
-      const cell = document.querySelectorAll('.table-pop__cell')[3 * 6 + 2];
+      const cell = document.querySelectorAll('.table-pop__cell')[3 * 8 + 2];
       cell?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     });
     await new Promise((r) => setTimeout(r, 200));

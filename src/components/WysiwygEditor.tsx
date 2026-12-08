@@ -11,7 +11,7 @@
  * that would need a network connection or violate the MV3 content policy.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
@@ -38,7 +38,6 @@ const GROUPS: ReadonlyArray<
     id: string;
     label: TranslationKey;
     icon: string;
-    isActive: (editor: Editor) => boolean;
     run: (editor: Editor) => void;
   }>
 > = [
@@ -47,21 +46,18 @@ const GROUPS: ReadonlyArray<
       id: 'h1',
       label: 'note.h1',
       icon: 'h1',
-      isActive: (editor) => editor.isActive('heading', { level: 1 }),
       run: (editor) => editor.chain().focus().toggleHeading({ level: 1 }).run(),
     },
     {
       id: 'h2',
       label: 'note.h2',
       icon: 'h2',
-      isActive: (editor) => editor.isActive('heading', { level: 2 }),
       run: (editor) => editor.chain().focus().toggleHeading({ level: 2 }).run(),
     },
     {
       id: 'h3',
       label: 'note.h3',
       icon: 'h3',
-      isActive: (editor) => editor.isActive('heading', { level: 3 }),
       run: (editor) => editor.chain().focus().toggleHeading({ level: 3 }).run(),
     },
   ],
@@ -70,28 +66,24 @@ const GROUPS: ReadonlyArray<
       id: 'bold',
       label: 'note.bold',
       icon: 'bold',
-      isActive: (editor) => editor.isActive('bold'),
       run: (editor) => editor.chain().focus().toggleBold().run(),
     },
     {
       id: 'italic',
       label: 'note.italic',
       icon: 'italic',
-      isActive: (editor) => editor.isActive('italic'),
       run: (editor) => editor.chain().focus().toggleItalic().run(),
     },
     {
       id: 'strike',
       label: 'note.strike',
       icon: 'strike',
-      isActive: (editor) => editor.isActive('strike'),
       run: (editor) => editor.chain().focus().toggleStrike().run(),
     },
     {
       id: 'code',
       label: 'note.code',
       icon: 'code',
-      isActive: (editor) => editor.isActive('code'),
       run: (editor) => editor.chain().focus().toggleCode().run(),
     },
   ],
@@ -100,21 +92,18 @@ const GROUPS: ReadonlyArray<
       id: 'bullet',
       label: 'note.bullet',
       icon: 'list',
-      isActive: (editor) => editor.isActive('bulletList'),
       run: (editor) => editor.chain().focus().toggleBulletList().run(),
     },
     {
       id: 'ordered',
       label: 'note.ordered',
       icon: 'list-ordered',
-      isActive: (editor) => editor.isActive('orderedList'),
       run: (editor) => editor.chain().focus().toggleOrderedList().run(),
     },
     {
       id: 'task',
       label: 'note.tasks',
       icon: 'checklist',
-      isActive: (editor) => editor.isActive('taskList'),
       run: (editor) => editor.chain().focus().toggleTaskList().run(),
     },
   ],
@@ -123,21 +112,18 @@ const GROUPS: ReadonlyArray<
       id: 'quote',
       label: 'note.quote',
       icon: 'quote',
-      isActive: (editor) => editor.isActive('blockquote'),
       run: (editor) => editor.chain().focus().toggleBlockquote().run(),
     },
     {
       id: 'codeblock',
       label: 'note.codeBlock',
       icon: 'code-block',
-      isActive: (editor) => editor.isActive('codeBlock'),
       run: (editor) => editor.chain().focus().toggleCodeBlock().run(),
     },
     {
       id: 'rule',
       label: 'note.rule',
       icon: 'minus',
-      isActive: () => false,
       run: (editor) => editor.chain().focus().setHorizontalRule().run(),
     },
   ],
@@ -147,6 +133,41 @@ const GROUPS: ReadonlyArray<
     // where the cursor is.
   ],
 ];
+
+/** What the subscribed selection says about one toolbar button. */
+type ToolbarState = {
+  marks: string;
+  headings: string;
+  blocks: string;
+  inTable: boolean;
+} | null;
+
+const MARK_IDS = new Set(['bold', 'italic', 'strike', 'code']);
+const BLOCK_IDS: Record<string, string> = {
+  bullet: 'bulletList',
+  ordered: 'orderedList',
+  task: 'taskList',
+  quote: 'blockquote',
+  codeblock: 'codeBlock',
+};
+
+/**
+ * Reads a button's active state from the subscribed snapshot.
+ *
+ * `item.isActive(editor)` would have been simpler and was what the bar used, but
+ * it asks the live editor inside render, so React never learned that the answer
+ * changed. These ids are matched against the same fields the selector watches.
+ */
+function isButtonOn(item: { id: string }, state: ToolbarState): boolean {
+  if (!state) return false;
+  if (state.headings.split(',').includes(item.id.replace('h', ''))) {
+    return item.id.startsWith('h');
+  }
+  if (MARK_IDS.has(item.id)) return state.marks.split(',').includes(item.id);
+  const block = BLOCK_IDS[item.id];
+  if (block) return state.blocks.split(',').includes(block);
+  return false;
+}
 
 export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: WysiwygEditorProps) {
   const dragRef = useRef<HTMLDivElement>(null);
@@ -158,7 +179,16 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
   /** Open table size picker, before a table exists. */
   const [tablePicker, setTablePicker] = useState(false);
   /** Open table menu, while the cursor is inside a table. */
-  const [tableMenu, setTableMenu] = useState(false);
+  const [tableMenu, setTableMenu] = useState<{ anchor: HTMLElement | null } | null>(null);
+  /**
+   * The button each table popover hangs from.
+   *
+   * The popovers used to be positioned by CSS (`right: 8px`), which anchored them
+   * to the editor instead of the button: the insert grid opened 389px to the right
+   * of the button that opened it. They are portalled to the body and placed from
+   * this rectangle, so the menu follows the button through horizontal scrolling.
+   */
+  const tableButtonRef = useRef<HTMLButtonElement>(null);
 
   const extensions = useMemo(
     () => [
@@ -250,6 +280,36 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
     };
   }, [editor]);
 
+
+  /**
+   * The toolbar's view of the selection.
+   *
+   * Tiptap v3's `useEditor` does not re-render the component on every transaction
+   * (only when `shouldRerenderOnTransaction` is set, which it is not), so the
+   * buttons kept the state they last rendered with. Clicking from inside a table
+   * into a plain paragraph left the table button still titled "Table controls"
+   * and still opening the command menu — the only way to order a second table was
+   * to type a character, because typing produced the re-render that a caret move
+   * did not. `useEditorState` subscribes to exactly the facts the bar shows, so a
+   * caret move repaints the bar and nothing else.
+   */
+  const toolbarState = useEditorState({
+    editor,
+    selector: ({ editor: instance }) => {
+      if (!instance) return null;
+      return {
+        marks: (['bold', 'italic', 'strike', 'code', 'link'] as const)
+          .filter((mark) => instance.isActive(mark))
+          .join(','),
+        headings: [1, 2, 3].filter((level) => instance.isActive('heading', { level })).join(','),
+        blocks: (['bulletList', 'orderedList', 'taskList', 'blockquote', 'codeBlock'] as const)
+          .filter((block) => instance.isActive(block))
+          .join(','),
+        inTable: instance.isActive('table'),
+      };
+    },
+  });
+
   const run = useCallback(
     (action: (instance: Editor) => void) => {
       if (!editor) return;
@@ -272,10 +332,10 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
               <button
                 key={item.id}
                 type="button"
-                className={`wysiwyg__button${item.isActive(editor) ? ' is-on' : ''}`}
+                className={`wysiwyg__button${isButtonOn(item, toolbarState) ? ' is-on' : ''}`}
                 title={t(item.label)}
                 aria-label={t(item.label)}
-                aria-pressed={item.isActive(editor)}
+                aria-pressed={isButtonOn(item, toolbarState)}
                 // Keep the selection: a mousedown that moves focus would act on
                 // an empty range instead of the text the user highlighted.
                 onMouseDown={(event) => event.preventDefault()}
@@ -295,20 +355,23 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
           */}
           <button
             type="button"
+            ref={tableButtonRef}
             className={`wysiwyg__button${
-              editor.isActive('table') || tablePicker || tableMenu ? ' is-on' : ''
+              toolbarState?.inTable || tablePicker || tableMenu ? ' is-on' : ''
             }`}
-            title={editor.isActive('table') ? t('note.tableMenu') : t('note.tableInsert')}
-            aria-label={editor.isActive('table') ? t('note.tableMenu') : t('note.tableInsert')}
-            aria-expanded={tablePicker || tableMenu}
+            title={toolbarState?.inTable ? t('note.tableMenu') : t('note.tableInsert')}
+            aria-label={toolbarState?.inTable ? t('note.tableMenu') : t('note.tableInsert')}
+            aria-expanded={tablePicker || tableMenu !== null}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
-              if (editor.isActive('table')) {
-                setTableMenu((current) => !current);
+              if (toolbarState?.inTable) {
+                setTableMenu((current) =>
+                  current ? null : { anchor: tableButtonRef.current },
+                );
                 setTablePicker(false);
               } else {
                 setTablePicker((current) => !current);
-                setTableMenu(false);
+                setTableMenu(null);
               }
             }}
           >
@@ -316,6 +379,7 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
           </button>
           {tablePicker && (
             <TablePicker
+              anchor={tableButtonRef.current}
               onPick={(rows, cols) => {
                 editor.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run();
               }}
@@ -323,7 +387,11 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
             />
           )}
           {tableMenu && (
-            <TableMenu editor={editor} onClose={() => setTableMenu(false)} />
+            <TableMenu
+              editor={editor}
+              anchor={tableMenu.anchor}
+              onClose={() => setTableMenu(null)}
+            />
           )}
           <button
             type="button"
@@ -375,7 +443,24 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
         </form>
       )}
       <div className="wysiwyg__scroll">
-        <EditorContent editor={editor} className="wysiwyg__content" />
+        {/*
+          Right click inside a table opens the same menu as the toolbar button.
+          Pressing the insert button a second time was the only way in, which is
+          not something a user discovers; the context menu is where they look.
+        */}
+        <div
+          className="wysiwyg__content"
+          onContextMenu={(event) => {
+            if (!editor.isActive('table')) return;
+            event.preventDefault();
+            setTablePicker(false);
+            // Anchor to the point under the pointer, so the menu opens there
+            // rather than jumping to a toolbar button far away.
+            setTableMenu({ anchor: event.target as HTMLElement });
+          }}
+        >
+          <EditorContent editor={editor} />
+        </div>
       </div>
     </div>
   );

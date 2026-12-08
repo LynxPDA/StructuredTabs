@@ -229,46 +229,71 @@ try {
 
   const picker = await page.evaluate(() => {
     const pop = document.querySelector('.table-pop');
+    const button = [...document.querySelectorAll('.wysiwyg__button')].find((b) =>
+      (b.getAttribute('title') ?? '').startsWith('Вставить'),
+    );
     const box = pop.getBoundingClientRect();
+    const btn = button.getBoundingClientRect();
     return {
       cells: pop.querySelectorAll('.table-pop__cell').length,
-      width: Math.round(box.width),
-      right: Math.round(box.right),
-      viewWidth: window.innerWidth,
-      inside: box.left >= 0 && box.right <= window.innerWidth,
+      // The popover used to be positioned by CSS against the whole editor and
+      // opened 389px to the right of this button, which read as another control.
+      offsetFromButton: Math.round(box.left - btn.left),
+      belowButton: Math.round(box.top - btn.bottom),
+      inside: box.left >= 0 && box.right <= window.innerWidth && box.bottom <= window.innerHeight,
+      fields: [...pop.querySelectorAll('.table-pop__field input')].length,
     };
   });
-  check('the picker offers a 6x6 grid', picker.cells === 36, picker.cells);
+  check('the picker offers an 8x8 grid', picker.cells === 64, picker.cells);
+  /*
+   * Aligned with the button, or pulled left when the panel would overflow — the
+   * picker is ~163px wide and the button sits at x=315 in a 380px panel. The bug
+   * this guards against was a 389px gap where there was room, so the bound is the
+   * picker's own width, not zero.
+   */
+  check(
+    'the picker hangs from the button that opened it',
+    Math.abs(picker.offsetFromButton) <= 200 && picker.inside,
+    `${picker.offsetFromButton} / inside=${picker.inside}`,
+  );
+  check('the picker sits below the toolbar', picker.belowButton > 0 && picker.belowButton < 12, picker.belowButton);
   check('the picker fits the panel', picker.inside, JSON.stringify(picker));
+  check('the picker also offers size fields', picker.fields === 2, picker.fields);
 
-  // Hover three across and four down; the label must say so before the click.
+  // Hover three across and four down; the fields must say so before the click.
   const target = await page.evaluate(() => {
-    const cell = document.querySelectorAll('.table-pop__cell')[3 * 6 + 2];
+    const cell = document.querySelectorAll('.table-pop__cell')[3 * 8 + 2];
     const box = cell.getBoundingClientRect();
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   });
   await page.mouse.move(target.x, target.y);
   await new Promise((r) => setTimeout(r, 200));
   const promise = await page.evaluate(() => ({
-    label: document.querySelector('.table-pop__size')?.textContent ?? '',
+    fields: [...document.querySelectorAll('.table-pop__field input')].map((i) => i.value),
     lit: document.querySelectorAll('.table-pop__cell.is-on').length,
   }));
-  check('hovering shows the size that will be inserted', promise.label === '4 на 3', promise.label);
+  check(
+    'hovering fills the size fields',
+    promise.fields[0] === '4' && promise.fields[1] === '3',
+    promise.fields.join('x'),
+  );
   check('the highlighted cells match that size', promise.lit === 12, promise.lit);
 
   await page.mouse.click(target.x, target.y);
   await new Promise((r) => setTimeout(r, 400));
-  const table = await page.evaluate(() => {
-    const element = document.querySelector('.wysiwyg__surface table');
-    if (!element) return null;
-    const cell = element.querySelector('th, td').getBoundingClientRect();
-    return {
-      rows: element.querySelectorAll('tr').length,
-      cols: element.querySelectorAll('tr th, tr td').length / element.querySelectorAll('tr').length,
-      headerCells: element.querySelectorAll('th').length,
-      cellHeight: Math.round(cell.height),
-    };
-  });
+  const readTable = () =>
+    page.evaluate(() => {
+      const element = document.querySelector('.wysiwyg__surface table');
+      if (!element) return null;
+      const cell = element.querySelector('th, td').getBoundingClientRect();
+      return {
+        rows: element.querySelectorAll('tr').length,
+        cols: element.querySelector('tr').children.length,
+        headerCells: element.querySelectorAll('th').length,
+        cellHeight: Math.round(cell.height),
+      };
+    });
+  const table = await readTable();
   check('the picked size is the inserted size', table?.rows === 4 && table?.cols === 3, JSON.stringify(table));
   check('the header row is there', (table?.headerCells ?? 0) === 3, table?.headerCells);
   /*
@@ -282,13 +307,41 @@ try {
   await page.waitForSelector('.table-pop--menu');
   const menu = await page.evaluate(() => {
     const pop = document.querySelector('.table-pop--menu');
+    const button = [...document.querySelectorAll('.wysiwyg__button')].find((b) =>
+      (b.getAttribute('title') ?? '').startsWith('Действия'),
+    );
     const box = pop.getBoundingClientRect();
+    const btn = button.getBoundingClientRect();
     return {
       items: pop.querySelectorAll('.table-pop__item').length,
-      inside: box.left >= 0 && box.right <= window.innerWidth,
+      labels: [...pop.querySelectorAll('.table-pop__item')].map((i) => i.textContent.trim()),
+      offsetFromButton: Math.round(box.left - btn.left),
+      inside: box.left >= 0 && box.right <= window.innerWidth && box.bottom <= window.innerHeight,
     };
   });
-  check('the menu lists every row and column command', menu.items === 9, menu.items);
+  /*
+   * Eight, not nine: merging cells was removed. GFM tables cannot store a merged
+   * cell — `mergeCells` produced colspan="2", the serialiser wrote `| AAA<br>BBB |`
+   * and the merge was gone on reload. A command that silently loses its own effect
+   * is worse than no command.
+   */
+  check('the menu lists the row and column commands', menu.items === 8, menu.items);
+  check(
+    'merging cells is not offered',
+    !menu.labels.some((label) => label.includes('Объединить')),
+    menu.labels.join(' | '),
+  );
+  /*
+   * Zero when there is room, shifted left when the button sits near the right
+   * edge — a 178px menu cannot start at x=315 in a 380px panel. The old bug was a
+   * fixed 389px gap in a 900px page, where there was room and the menu still
+   * opened far away, so the bound is the menu's own width.
+   */
+  check(
+    'the menu hangs from its button',
+    Math.abs(menu.offsetFromButton) <= 180 && menu.inside,
+    `${menu.offsetFromButton} / inside=${menu.inside}`,
+  );
   check('the menu fits the panel', menu.inside);
 
   const rowsBefore = await page.evaluate(
@@ -305,6 +358,48 @@ try {
     () => document.querySelectorAll('.wysiwyg__surface table tr').length,
   );
   check('adding a row adds exactly one', rowsAfter === rowsBefore + 1, `${rowsBefore} → ${rowsAfter}`);
+
+  // A right click inside the table reaches the same menu.
+  const cellPoint = await page.evaluate(() => {
+    const cell = document.querySelector('.wysiwyg__surface th, .wysiwyg__surface td');
+    const box = cell.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  });
+  await page.mouse.click(cellPoint.x, cellPoint.y, { button: 'right' });
+  await new Promise((r) => setTimeout(r, 300));
+  check(
+    'a right click inside a table opens the menu',
+    await page.evaluate(() => document.querySelectorAll('.table-pop--menu .table-pop__item').length === 8),
+  );
+  await page.keyboard.press('Escape');
+  await new Promise((r) => setTimeout(r, 200));
+
+  /*
+   * Cells are selected to be acted on, and the selection was invisible: Tiptap
+   * adds `.selectedCell` and ships no rule for it. Measured rather than eyeballed,
+   * because an uncoloured selection looks exactly like a caret.
+   */
+  const selectionPoint = await page.evaluate(() => {
+    const cells = [...document.querySelectorAll('.wysiwyg__surface th, .wysiwyg__surface td')];
+    const a = cells[0].getBoundingClientRect();
+    const b = cells[1].getBoundingClientRect();
+    return { ax: a.x + 4, ay: a.y + a.height / 2, bx: b.x + b.width - 4, by: b.y + b.height / 2 };
+  });
+  await page.mouse.move(selectionPoint.ax, selectionPoint.ay);
+  await page.mouse.down();
+  await page.mouse.move(selectionPoint.bx, selectionPoint.by, { steps: 20 });
+  await page.mouse.up();
+  await new Promise((r) => setTimeout(r, 300));
+  const selected = await page.evaluate(() => {
+    const cells = document.querySelectorAll('.selectedCell');
+    const first = cells[0];
+    return {
+      count: cells.length,
+      painted: first ? getComputedStyle(first).backgroundColor !== 'rgba(0, 0, 0, 0)' : false,
+    };
+  });
+  check('dragging across cells selects them', selected.count >= 2, selected.count);
+  check('a selected cell is visibly marked', selected.painted);
 
   const colsBefore = await page.evaluate(
     () => document.querySelector('.wysiwyg__surface table tr').children.length,
@@ -326,6 +421,83 @@ try {
     colsAfter === colsBefore + 1,
     `${colsBefore} → ${colsAfter}`,
   );
+
+  /*
+   * The fields go past the grid: 8x8 must not be a ceiling.
+   *
+   * The cursor has to leave the table first. The same button is the insert picker
+   * outside a table and the command menu inside one, so clicking it after the
+   * column test opens the menu, not the picker — which is the behaviour that made
+   * the menu look unreachable in the first place.
+   */
+  await page.evaluate(() => {
+    const paragraph = document.querySelector('.wysiwyg__surface p');
+    const box = paragraph.getBoundingClientRect();
+    paragraph.dispatchEvent(
+      new MouseEvent('mousedown', {
+        bubbles: true,
+        clientX: box.x + 2,
+        clientY: box.y + box.height / 2,
+      }),
+    );
+  });
+  await page.mouse.click(
+    ...(await page.evaluate(() => {
+      const paragraph = document.querySelector('.wysiwyg__surface p');
+      const box = paragraph.getBoundingClientRect();
+      return [box.x + 2, box.y + box.height / 2];
+    })),
+  );
+  await new Promise((r) => setTimeout(r, 200));
+  await page.evaluate(() => {
+    const button = [...document.querySelectorAll('.wysiwyg__button')].find((b) =>
+      (b.getAttribute('title') ?? '').startsWith('Вставить'),
+    );
+    button?.click();
+  });
+  await page.waitForSelector('.table-pop__grid');
+  const typeField = async (index, value) => {
+    await page.evaluate(
+      (i, v) => {
+        const input = document.querySelectorAll('.table-pop__field input')[i];
+        const setter = Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          'value',
+        ).set;
+        setter.call(input, v);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      },
+      index,
+      value,
+    );
+    await new Promise((r) => setTimeout(r, 120));
+  };
+  const tablesBefore = await page.evaluate(
+    () => document.querySelectorAll('.wysiwyg__surface table').length,
+  );
+  await typeField(0, '12');
+  await typeField(1, '9');
+  await page.evaluate(() => document.querySelector('.table-pop__insert').click());
+  await new Promise((r) => setTimeout(r, 500));
+  /*
+   * The new table lands at the caret, which is at the top of the note, so it is
+   * not the last table in the document. Find it by its shape instead.
+   */
+  const big = await page.evaluate((before) => {
+    const tables = [...document.querySelectorAll('.wysiwyg__surface table')];
+    const inserted = tables.find(
+      (t) => t.querySelectorAll('tr').length === 12 && t.querySelector('tr').children.length === 9,
+    );
+    return {
+      count: tables.length,
+      grew: tables.length === before + 1,
+      shape: inserted
+        ? { rows: inserted.querySelectorAll('tr').length, cols: inserted.querySelector('tr').children.length }
+        : null,
+    };
+  }, tablesBefore);
+  check('the fields insert exactly one more table', big.grew, `${tablesBefore} → ${big.count}`);
+  check('the fields go past the grid', big.shape?.rows === 12 && big.shape?.cols === 9, JSON.stringify(big.shape));
 
   // The table must survive the round trip to markdown, which is what is stored.
   const markdown = await page.evaluate(async () => {
