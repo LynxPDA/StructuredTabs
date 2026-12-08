@@ -487,51 +487,6 @@ export function TreeRow(props: TreeRowProps) {
         {/* The status dot lives next to the accent stripe, not here. */}
 
         <span className="row-actions">
-          {/*
-            The lock sits first in the action group, not after the title. As a
-            flex child of the row it stood in the leftover space next to the
-            text, so on a wide row it drifted into the middle of nothing and on a
-            narrow one it was pushed against the badges. Here it is a fixed
-            neighbour of the buttons, and the answer to "is this row kept?" is
-            always in the same place.
-          */}
-          {node.type === 'tab' && (
-            <button
-              type="button"
-              className={`row-lock${node.lockUrl ? ' is-locked' : ''}${lockDrifted ? ' is-drifted' : ''}`}
-              title={
-                lockDrifted
-                  ? t('tree.lock.drifted')
-                  : node.lockUrl
-                    ? t('tree.lock.locked')
-                    : t('tree.lock.unlocked')
-              }
-              aria-pressed={node.lockUrl === true}
-              aria-label={t('tree.lock.unlocked')}
-              onClick={(event) => {
-                event.stopPropagation();
-                onToggleLock(node);
-              }}
-            >
-              <Icon name={node.lockUrl ? 'lock' : 'unlock'} size={10} />
-            </button>
-          )}
-          {/*
-            The properties toggle is deliberately always visible: it is the only
-            way into the card, and hiding it behind a hover made the card look
-            unavailable on a touchpad-driven desktop.
-          */}
-          <button
-            type="button"
-            className={`row-action${expanded ? ' is-active' : ''}`}
-            title={expanded ? t('tree.propsCollapse') : t('tree.props')}
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggleExpand(node);
-            }}
-          >
-            <Icon name="sliders" size={12} />
-          </button>
           {(hovered || isSelected) && (
             <>
               {node.type === 'folder' && (
@@ -616,6 +571,51 @@ export function TreeRow(props: TreeRowProps) {
                 <Icon name="trash" size={12} />
               </button>
             </>
+          )}
+          {/*
+            The last two children are fixed, and that is the whole point.
+            `.row-actions` is anchored to the right edge, so anything appended at
+            the end keeps its position while the hover buttons to its left push
+            outwards. Anywhere earlier in the group the pair slid left — 38px
+            between idle and hover — and the lock ended up sitting on top of the
+            close button. Rightmost is the one slot that never moves.
+          */}
+          {/*
+            The properties toggle is deliberately always visible: it is the only
+            way into the card, and hiding it behind a hover made the card look
+            unavailable on a touchpad-driven desktop.
+          */}
+          <button
+            type="button"
+            className={`row-action${expanded ? ' is-active' : ''}`}
+            title={expanded ? t('tree.propsCollapse') : t('tree.props')}
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggleExpand(node);
+            }}
+          >
+            <Icon name="sliders" size={12} />
+          </button>
+          {node.type === 'tab' && (
+            <button
+              type="button"
+              className={`row-lock${node.lockUrl ? ' is-locked' : ''}${lockDrifted ? ' is-drifted' : ''}`}
+              title={
+                lockDrifted
+                  ? t('tree.lock.drifted')
+                  : node.lockUrl
+                    ? t('tree.lock.locked')
+                    : t('tree.lock.unlocked')
+              }
+              aria-pressed={node.lockUrl === true}
+              aria-label={t('tree.lock.unlocked')}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleLock(node);
+              }}
+            >
+              <Icon name={node.lockUrl ? 'lock' : 'unlock'} size={10} />
+            </button>
           )}
         </span>
       </div>

@@ -342,7 +342,7 @@ button {
   /* Room for the hover actions overlay. It is absolutely positioned, so it takes
      no space in the flex line; without this reservation the title ran underneath
      it and stopped mid-word instead of ending in an ellipsis. */
-  padding-right: 96px;
+  padding-right: 118px;
   position: relative;
   cursor: default;
   user-select: none;
@@ -1360,6 +1360,14 @@ button {
  * always on screen and always in the same place.
  */
 .row-lock {
+  /*
+   * The last child of `.row-actions`, which is what keeps it still.
+   *
+   * The group is right-anchored, so only its tail is fixed: everything before
+   * that gets pushed left when a hover adds buttons. Positions measured at 38px
+   * of drift, enough for the lock to land on the close button. Being last means
+   * the row's state marker is the one thing that never moves.
+   */
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;

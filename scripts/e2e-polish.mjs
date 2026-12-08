@@ -147,31 +147,57 @@ try {
   check('the pin button is adjacent to the gear, not lost in the icon row', (pin.gapToGear ?? 99) <= 10, pin.gapToGear);
   check('the pin button is not permanently disabled', pin.disabled === false, pin);
 
-  /* ---------------- the lock lives in the action group ---------------- */
-  // It used to be a flex child of the row, so it sat in the leftover space next
-  // to the title and its position changed with the width of the text. Inside the
-  // action group it has one place on every row.
-  const lock = await page.evaluate(() => {
+  /* ---------------- the lock holds its position ---------------- */
+  // It used to be a flex child of the row, so its place depended on the title's
+  // width; inside the group it drifted 38px whenever a hover added buttons. Both
+  // were measured, and both are why it is the group's last child now.
+  const lockGeo = await page.evaluate(() => {
     const rows = [...document.querySelectorAll('.tree-row')].filter((r) => r.querySelector('.row-lock'));
     if (rows.length < 2) return { enough: false };
-    const geometry = rows.map((row) => {
-      const box = row.querySelector('.row-lock').getBoundingClientRect();
-      return Math.round(box.right);
-    });
-    const first = rows[0].querySelector('.row-lock');
-    const props = rows[0].querySelector('.row-actions .row-action');
+    const lefts = rows.map((row) => Math.round(row.querySelector('.row-lock').getBoundingClientRect().left));
+    const strip = rows[0].querySelector('.row-actions');
     return {
       enough: true,
-      inActions: rows.every((row) => row.querySelector('.row-actions .row-lock') !== null),
-      alignedRight: new Set(geometry).size === 1,
-      leftOfProps: props ? first.getBoundingClientRect().right <= props.getBoundingClientRect().left : false,
-      visibleWithoutHover: getComputedStyle(first).opacity === '1',
+      sameLeft: new Set(lefts).size === 1,
+      insideGroup: rows.every((row) => row.querySelector('.row-actions .row-lock') !== null),
+      isLast: [...strip.children].at(-1).classList.contains('row-lock'),
+      visible: getComputedStyle(rows[0].querySelector('.row-lock')).opacity === '1',
     };
   });
-  check('the lock is part of the row action group', lock.inActions);
-  check('the lock sits at the same place on every row', lock.alignedRight);
-  check('the lock sits left of the properties toggle', lock.leftOfProps);
-  check('the lock is visible without hovering', lock.visibleWithoutHover);
+  check('the lock is in the action group', lockGeo.insideGroup);
+  check('the lock is the group\'s last child', lockGeo.isLast);
+  check('the lock holds one position on every row', lockGeo.sameLeft);
+  check('the lock is visible without hovering', lockGeo.visible);
+
+  // The regression that made all of this necessary: hovering a row must not
+  // move the lock or let any other button land on top of it.
+  const target = await page.evaluateHandle(
+    () => [...document.querySelectorAll('.tree-row')].find((r) => r.querySelector('.row-lock')),
+  );
+  const targetBox = await target.boundingBox();
+  const lockIdleLeft = await page.evaluate(
+    () => Math.round(document.querySelector('.row-lock')?.getBoundingClientRect().left ?? -1),
+  );
+  await page.mouse.move(targetBox.x + 120, targetBox.y + targetBox.height / 2);
+  await new Promise((r) => setTimeout(r, 600));
+  const hovered = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('.tree-row')].find((r) => r.querySelector('.row-lock'));
+    const lock = row.querySelector('.row-lock');
+    const box = lock.getBoundingClientRect();
+    const over = [...row.querySelectorAll('.row-actions > *')].some((child) => {
+      if (child === lock || getComputedStyle(child).display === 'none') return false;
+      const other = child.getBoundingClientRect();
+      return other.right > box.left && other.left < box.right;
+    });
+    return { left: Math.round(box.left), overlapped: over };
+  });
+  await page.mouse.move(10, 400);
+  await new Promise((r) => setTimeout(r, 300));
+  check('hovering a row does not move the lock', hovered.left === lockIdleLeft, {
+    idle: lockIdleLeft,
+    hovered: hovered.left,
+  });
+  check('no other button lands on the lock', !hovered.overlapped);
 
   /* ---------------- active row is distinguishable ---------------- */
   const activeVsHover = await page.evaluate(() => {
