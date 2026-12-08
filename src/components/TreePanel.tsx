@@ -44,10 +44,8 @@ export interface TreePanelProps {
   onDelete: (node: TreeNode) => void;
   onExportFolder: (node: TreeNode) => void;
   onToggleLock: (node: TreeNode) => void;
-  onReturnToLockedUrl: (node: TreeNode) => void;
   onCloseSubtree: (node: TreeNode) => void;
   /** Node ids whose live tab sits on a different address than the pinned one. */
-  driftedLockIds: ReadonlySet<string>;
   onPickColor: (node: TreeNode, color: AccentKey | undefined) => void;
   expandedId: string | null;
   onToggleExpand: (node: TreeNode) => void;
@@ -141,9 +139,7 @@ export function TreePanel(props: TreePanelProps) {
     onOpenSubtree,
     onExportFolder,
     onToggleLock,
-    onReturnToLockedUrl,
     onCloseSubtree,
-    driftedLockIds,
     onPickColor,
     expandedId,
     onToggleExpand,
@@ -388,9 +384,7 @@ export function TreePanel(props: TreePanelProps) {
         onOpenSubtree={onOpenSubtree}
         onExportFolder={onExportFolder}
         onToggleLock={onToggleLock}
-        onReturnToLockedUrl={onReturnToLockedUrl}
         onCloseSubtree={onCloseSubtree}
-        lockDrifted={driftedLockIds.has(node.id)}
         accent={accents.get(node.id)}
         onPickColor={onPickColor}
         expanded={expandedId === node.id}

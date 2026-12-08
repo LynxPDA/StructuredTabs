@@ -1428,31 +1428,6 @@ button {
   background: var(--bg-active);
 }
 
-/* The live tab left the pinned address; clicking sends it back. */
-.row-lock.is-drifted {
-  color: var(--status-blocked);
-}
-
-.row-drift {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0 4px;
-  border: none;
-  border-radius: 8px;
-  background: rgba(209, 36, 47, 0.12);
-  color: var(--status-blocked, #d1242f);
-  font: inherit;
-  font-size: 10.5px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.row-drift:hover {
-  background: rgba(209, 36, 47, 0.2);
-}
-
 /* Accent stripe. It is a real button, not a pseudo-element: clicking it opens
    the palette, so the colour is changed where it is displayed instead of from a
    separate button in the row actions. An uncoloured row keeps the element in

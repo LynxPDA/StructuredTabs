@@ -49,7 +49,7 @@ async function liveTabNode(title: string, url: string): Promise<TreeNode> {
 }
 
 describe('lockUrl', () => {
-  it('keeps the pinned address when the tab navigates', async () => {
+  it('lets the address follow the tab while the pin keeps the row', async () => {
     await sync.createTabSync();
     const node = await liveTabNode('Docs', 'https://docs.example/start');
     await actions.setLockUrl(node.id, true);
@@ -64,17 +64,15 @@ describe('lockUrl', () => {
     await new Promise((resolve) => setTimeout(resolve, 40));
 
     const stored = await db.nodes.get(node.id);
-    expect(stored?.url).toBe('https://docs.example/start');
     /*
-     * The title, unlike the address, follows the tab. It used to be frozen with
-     * the pin, and the cost was visible from real use: a tab filed while it showed
-     * an error page kept the error as its name after the page finally loaded.
+     * Both follow the tab now. The pin used to freeze the address too, which made
+     * a Mattermost tab pinned on one channel keep claiming it, and put a red
+     * "back" next to a link the user had no reason to press. What the pin still
+     * means is that the row outlives its tab, and keeps the last address for that.
      */
+    expect(stored?.url).toBe('https://elsewhere.example/');
     expect(stored?.title).toBe('Elsewhere');
-    // The binding still knows where the live tab actually is; that mismatch is
-    // what surfaces the "return" affordance in the sidebar.
-    const after = await db.bindings.where('nodeId').equals(node.id).first();
-    expect(after?.lastKnownUrl).toBe('https://elsewhere.example/');
+    expect(stored?.lockUrl).toBe(true);
   });
 
   it('lets an unpinned tab follow its navigation', async () => {
@@ -106,25 +104,53 @@ describe('lockUrl', () => {
     expect(stored?.url).toBe('https://docs.example/chapter-2');
   });
 
-  it('sends a drifted tab back to the pinned address', async () => {
+  it('follows the tab to a new address instead of holding it still', async () => {
+    await sync.createTabSync();
     const node = await liveTabNode('Docs', 'https://docs.example/start');
     await actions.setLockUrl(node.id, true);
     const binding = await db.bindings.where('nodeId').equals(node.id).first();
-    fake.tabs.get(binding!.tabId)!.url = 'https://elsewhere.example/';
 
-    expect(await actions.returnToLockedUrl(node.id)).toBe(true);
-    expect(fake.tabs.get(binding!.tabId)?.url).toBe('https://docs.example/start');
+    await fake.onUpdated.emit(
+      binding!.tabId,
+      { url: 'https://docs.example/chapter-2' },
+      { ...fake.tabs.get(binding!.tabId)!, url: 'https://docs.example/chapter-2' },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    /*
+     * The address is the tab's, not the pin's. Holding it still is what made a
+     * Mattermost tab pinned on one channel keep claiming that channel while the
+     * user worked in others, and it offered a "back" link that would have thrown
+     * them out of wherever they were.
+     */
+    expect((await db.nodes.get(node.id))?.url).toBe('https://docs.example/chapter-2');
+    expect((await db.nodes.get(node.id))?.lockUrl).toBe(true);
   });
 
-  it('reopens the pinned address after the tab was closed', async () => {
+  it('remembers the last address when the tab closes', async () => {
+    await sync.createTabSync();
     const node = await liveTabNode('Docs', 'https://docs.example/start');
     await actions.setLockUrl(node.id, true);
     const binding = await db.bindings.where('nodeId').equals(node.id).first();
-    await fake.onRemoved.emit(binding!.tabId);
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    await db.nodes.update(node.id, { url: 'https://mutated.example/' });
 
-    expect(await actions.returnToLockedUrl(node.id)).toBe(true);
+    // The user is on another page of the same site when they close the tab.
+    await fake.onUpdated.emit(
+      binding!.tabId,
+      { url: 'https://docs.example/chapter-9' },
+      { ...fake.tabs.get(binding!.tabId)!, url: 'https://docs.example/chapter-9' },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    await fake.onRemoved.emit(binding!.tabId);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    /*
+     * This is the half of a pin that has to survive: the tab is gone, so the row
+     * has to remember where it left off on its own. Reopening it goes back to the
+     * chapter the user was reading, not to the address they pinned days ago.
+     */
+    const stored = await db.nodes.get(node.id);
+    expect(stored?.tabState).toBe('saved');
+    expect(stored?.url).toBe('https://docs.example/chapter-9');
   });
 
   it('ignores locking on a folder', async () => {

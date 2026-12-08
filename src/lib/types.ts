@@ -94,6 +94,10 @@ export interface TreeNode {
    * the page it points at instead of a generic globe.
    */
   lastKnownFavIconUrl?: string;
+  /**
+   * Keeps the row when its browser tab closes; the row then reopens the last
+   * address the tab was on. It does not freeze `url` — that follows the tab.
+   */
   lockUrl?: boolean;
   tabState?: TabLifecycleState;
   /** Firefox container (`cookieStoreId`), e.g. "firefox-container-1". */

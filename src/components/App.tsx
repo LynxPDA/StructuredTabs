@@ -17,7 +17,6 @@ import {
   renameDoc,
   renameWorkspace,
   returnNodeToInbox,
-  returnToLockedUrl,
   setLockUrl,
   closeNodeTab,
   closeSubtree,
@@ -339,23 +338,6 @@ export function App() {
 
   const handleAdoptTab = adoptTab;
 
-  /**
-   * Nodes whose live tab has navigated away from the pinned address.
-   *
-   * Only live tabs can drift: a sleeping pinned node has no browser tab, and its
-   * stored URL is the pinned one by definition. `lastKnownUrl` on the binding is
-   * the address the browser reports, while `node.url` keeps the pinned value.
-   */
-  const driftedLockIds = useMemo(() => {
-    const drift = new Set<string>();
-    for (const binding of bindings) {
-      const node = nodes.find((n) => n.id === binding.nodeId);
-      if (!node?.lockUrl || !node.url || node.tabState === 'saved') continue;
-      if (binding.lastKnownUrl && binding.lastKnownUrl !== node.url) drift.add(node.id);
-    }
-    return drift;
-  }, [bindings, nodes]);
-
   const jiraConnections = useJiraConnections();
 
   /** Jira dialog state: a folder config, a bare connection, or closed. */
@@ -417,14 +399,6 @@ export function App() {
       await setLockUrl(node.id, !node.lockUrl);
     },
     [],
-  );
-
-  const handleReturnToLockedUrl = useCallback(
-    async (node: TreeNode) => {
-      const ok = await returnToLockedUrl(node.id);
-      if (!ok) notify(t('tree.returnFailed'));
-    },
-    [notify],
   );
 
   /**
@@ -932,9 +906,7 @@ export function App() {
           onPinActiveTab={pinActiveTab}
           onExportFolder={(node) => void handleExportFolder(node)}
           onToggleLock={(node) => void handleToggleLock(node)}
-          onReturnToLockedUrl={(node) => void handleReturnToLockedUrl(node)}
           onCloseSubtree={(node) => void handleCloseSubtree(node)}
-          driftedLockIds={driftedLockIds}
           onPickColor={(node, color) => void handlePickColor(node, color)}
           expandedId={expandedId}
           onToggleExpand={handleToggleExpand}

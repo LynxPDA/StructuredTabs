@@ -331,7 +331,9 @@ function nodeFieldsForTab(node: TreeNode, info: BrowserTab | null): Partial<Tree
     ...(info && 'cookieStoreId' in info && typeof info.cookieStoreId === 'string'
       ? { cookieStoreId: info.cookieStoreId }
       : {}),
-    url: node.lockUrl ? node.url : (info?.url ?? node.url),
+    // The address is the tab's, pinned or not: a pin keeps the row alive, not the
+    // page it was pointing at when the user pressed the lock.
+    url: info?.url ?? node.url,
     favIconUrl: info?.favIconUrl ?? node.favIconUrl,
     ...(info?.favIconUrl ? { lastKnownFavIconUrl: info.favIconUrl } : {}),
     lastAccessedAt: Date.now(),
@@ -579,11 +581,14 @@ export async function openSubtree(nodeId: string, nodes?: TreeNode[]): Promise<n
 }
 
 /**
- * Pins a tab node to its current address, or releases it.
+ * Pins a tab row, or releases it.
  *
- * Pinning captures the address the tab is on right now, so "make this a
- * bookmark" works while the page is open. Releasing keeps the address the node
- * already has; the next navigation is free to overwrite it again.
+ * A pin is about the row outliving its tab: closing the browser tab leaves a grey
+ * row that reopens where the tab had got to. It deliberately does **not** hold the
+ * address still — that made a Mattermost tab pinned on one channel keep claiming
+ * that channel, and put a "back" link next to a page the user had no reason to
+ * leave. The address follows the tab, and the close copies the last one onto the
+ * row so the bookmark still knows where it was.
  */
 export async function setLockUrl(nodeId: string, locked: boolean): Promise<void> {
   const node = await db.nodes.get(nodeId);
@@ -603,28 +608,6 @@ export async function setLockUrl(nodeId: string, locked: boolean): Promise<void>
     updatedAt: Date.now(),
   });
   broadcastChange();
-}
-
-/**
- * Sends a pinned tab back to its stored address.
- *
- * A pinned node keeps the original URL when the live tab wanders off, so the
- * user needs a one-click way home. Navigating the existing tab instead of
- * opening a new one keeps the binding intact.
- */
-export async function returnToLockedUrl(nodeId: string): Promise<boolean> {
-  const node = await db.nodes.get(nodeId);
-  if (!node?.url || !node.lockUrl) return false;
-  const binding = await db.bindings.where('nodeId').equals(nodeId).first();
-  // A sleeping or closed pinned tab has no live tab to navigate.
-  if (!binding) return (await openNodeTab(nodeId)) != null;
-  try {
-    await browser.tabs.update(binding.tabId, { url: node.url, active: true });
-    return true;
-  } catch {
-    // The tab is gone; opening it fresh is the honest fallback.
-    return (await openNodeTab(nodeId)) != null;
-  }
 }
 
 /** ---------- Inbox ---------- */

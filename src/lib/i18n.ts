@@ -133,11 +133,8 @@ const en = {
   'tree.emptyFolder': 'New folder',
   'tree.emptyNote': 'New note',
   'tree.rootDrop': 'Drop here to move to the top level',
-  'tree.lock.drifted': 'The tab left the pinned address — click to unpin',
   'tree.lock.locked': 'The address is pinned — click to unpin',
   'tree.lock.unlocked': 'Pin the address (bookmark mode)',
-  'tree.returnTo': 'Go back to {url}',
-  'tree.returnLabel': 'back',
   'tree.jiraStale': 'The issue is no longer in the query',
   'tree.closeSubtree': 'Close every open tab of this folder',
   'tree.openSubtree': 'Open every sleeping tab of this folder',
@@ -170,7 +167,6 @@ const en = {
   'tree.confirmOpenTitle': 'Open the folder’s tabs',
   'tree.confirmOpen': 'Open {count} tabs from “{title}”?',
   'tree.confirmOpenLabel': 'Open',
-  'tree.returnFailed': 'Could not go back to the pinned address.',
 
   'app.loading': 'Loading StructuredTabs…',
 
@@ -401,11 +397,8 @@ const ru: Record<TranslationKey, string> = {
   'tree.emptyFolder': 'Новая папка',
   'tree.emptyNote': 'Новая заметка',
   'tree.rootDrop': 'Перетащите сюда, чтобы переместить на верхний уровень',
-  'tree.lock.drifted': 'Вкладка ушла с закреплённого адреса — нажмите, чтобы открепить',
   'tree.lock.locked': 'Адрес закреплён — нажмите, чтобы открепить',
   'tree.lock.unlocked': 'Закрепить адрес (режим закладки)',
-  'tree.returnTo': 'Вернуться на {url}',
-  'tree.returnLabel': 'вернуть',
   'tree.jiraStale': 'Задача больше не попадает в запрос',
   'tree.closeSubtree': 'Закрыть все открытые вкладки папки',
   'tree.openSubtree': 'Открыть все закрытые вкладки папки',
@@ -439,7 +432,6 @@ const ru: Record<TranslationKey, string> = {
   'tree.confirmOpenTitle': 'Открыть вкладки папки',
   'tree.confirmOpen': 'Открыть {count} вкладок из «{title}»?',
   'tree.confirmOpenLabel': 'Открыть',
-  'tree.returnFailed': 'Не удалось вернуться на закреплённый адрес.',
 
   'app.loading': 'Загрузка StructuredTabs…',
 

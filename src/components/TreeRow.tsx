@@ -50,11 +50,9 @@ export interface TreeRowProps {
   /** Folders: opens every sleeping tab of the branch, like the close pair. */
   onOpenSubtree: (node: TreeNode) => void;
   onToggleLock: (node: TreeNode) => void;
-  onReturnToLockedUrl: (node: TreeNode) => void;
   /** Closes every open tab in the subtree; folders only. */
   onCloseSubtree: (node: TreeNode) => void;
   /** True when the live tab sits on a different address than the pinned one. */
-  lockDrifted: boolean;
   /** Resolved accent: own hue or the one inherited from an ancestor. */
   accent?: NodeAccent;
   onPickColor: (node: TreeNode, color: AccentKey | undefined) => void;
@@ -134,10 +132,8 @@ export function TreeRow(props: TreeRowProps) {
     onExportFolder,
     onOpenSubtree,
     onToggleLock,
-    onReturnToLockedUrl,
     onCloseSubtree,
     onToggleStatus,
-    lockDrifted,
     accent,
     onPickColor,
     expanded,
@@ -514,20 +510,6 @@ export function TreeRow(props: TreeRowProps) {
           </span>
         )}
 
-        {node.type === 'tab' && lockDrifted && (
-          <button
-            type="button"
-            className="row-drift"
-            title={t('tree.returnTo', { url: node.url ?? '' })}
-            onClick={(event) => {
-              event.stopPropagation();
-              onReturnToLockedUrl(node);
-            }}
-          >
-            {t('tree.returnLabel')}
-          </button>
-        )}
-
         {node.jira?.lastError && (
           <span className="row-jira-error" title={node.jira.lastError}>
             Jira
@@ -728,14 +710,8 @@ export function TreeRow(props: TreeRowProps) {
           {node.type === 'tab' && (
             <button
               type="button"
-              className={`row-lock${node.lockUrl ? ' is-locked' : ''}${lockDrifted ? ' is-drifted' : ''}`}
-              title={
-                lockDrifted
-                  ? t('tree.lock.drifted')
-                  : node.lockUrl
-                    ? t('tree.lock.locked')
-                    : t('tree.lock.unlocked')
-              }
+              className={`row-lock${node.lockUrl ? ' is-locked' : ''}`}
+              title={node.lockUrl ? t('tree.lock.locked') : t('tree.lock.unlocked')}
               aria-pressed={node.lockUrl === true}
               aria-label={t('tree.lock.unlocked')}
               onClick={(event) => {

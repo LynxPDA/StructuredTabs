@@ -277,8 +277,18 @@ export function createTabSync(): Promise<void> {
     }
 
     const patch: Partial<TreeNode> = { updatedAt: Date.now() };
+    /*
+     * The address follows the tab, pinned or not.
+     *
+     * A pin used to hold the stored URL still, so a Mattermost tab pinned on one
+     * channel kept claiming that channel while the user talked in five others, and
+     * the panel offered a red "back" that would have thrown them out of wherever
+     * they were. A pin is about the row surviving the tab closing — the address is
+     * the tab's. What the pin keeps is the *last* address: `handleTabRemoved` copies
+     * it onto the row so a sleeping bookmark reopens where the user left it.
+     */
     if (info.url != null && info.url !== binding.lastKnownUrl) {
-      patch.url = node.lockUrl ? node.url : info.url;
+      patch.url = info.url;
     }
     /*
      * The icon is read from the tab, not from `changeInfo`.
@@ -403,7 +413,21 @@ async function handleTabRemoved(
   }
 
   if (hasUserMetadata(node)) {
-    await db.nodes.update(node.id, { tabState: 'saved', updatedAt: Date.now() });
+    /*
+     * The row becomes a bookmark of wherever the tab had got to.
+     *
+     * This is the half of a pin that has to survive: the live tab is gone, so the
+     * node has to remember the last address on its own. `lastKnownUrl` is what the
+     * browser last reported, and it is the more current of the two — the node's own
+     * `url` is written on the same events, but a close can race the final update.
+     */
+    await db.nodes.update(node.id, {
+      tabState: 'saved',
+      ...(binding.lastKnownUrl && binding.lastKnownUrl !== node.url
+        ? { url: binding.lastKnownUrl }
+        : {}),
+      updatedAt: Date.now(),
+    });
   } else {
     await dropUnpinnedNode(node);
   }

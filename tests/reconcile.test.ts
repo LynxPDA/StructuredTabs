@@ -148,8 +148,12 @@ describe('reconcileBindings', () => {
 
     const binding = await db.bindings.where('nodeId').equals(node.id).first();
     expect(binding?.tabId).toBe(restored.id);
-    // The bookmark still points at the address the user pinned.
-    expect((await db.nodes.get(node.id))?.url).toBe('https://tracker.example/ISSUE-1');
+    /*
+     * The row is reattached by the address it was last seen on, so that address is
+     * where it now points. A pin keeps the row from dying with its tab; it is not a
+     * snapshot of the page the user pressed the lock on.
+     */
+    expect((await db.nodes.get(node.id))?.url).toBe('https://tracker.example/ISSUE-1/comments');
   });
 
   it('wakes a sleeping bookmark when the user opens its address again', async () => {

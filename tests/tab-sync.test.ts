@@ -137,7 +137,7 @@ describe('tab lifecycle', () => {
     await waitFor(async () => (await db.nodes.get(node.id)) === undefined);
   });
 
-  it('updates url and title on navigation unless the url is locked', async () => {
+  it('updates url and title on navigation even when the url is locked', async () => {
     const node = await actions.createNode({
       workspaceId,
       parentId: null,
@@ -168,7 +168,14 @@ describe('tab lifecycle', () => {
       { ...tab, url: 'https://elsewhere.example/' },
     );
     await new Promise((resolve) => setTimeout(resolve, 30));
-    expect((await db.nodes.get(node.id))?.url).toBe('https://start.example/next');
+    /*
+     * The pin no longer freezes the address. A Mattermost tab pinned on one
+     * channel kept claiming that channel while the user talked in others, and the
+     * panel offered a "back" link that would have thrown them out of the page.
+     * The pin keeps the row alive and remembers the last address for that.
+     */
+    expect((await db.nodes.get(node.id))?.url).toBe('https://elsewhere.example/');
+    expect((await db.nodes.get(node.id))?.lockUrl).toBe(true);
   });
 });
 
