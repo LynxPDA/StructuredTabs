@@ -124,6 +124,40 @@ try {
     console.log('settings menu trigger not found');
   }
 
+  // States that came out of the first real run: a popover at the right edge, a
+  // long title squeezed by the hover actions, and an expanded card.
+  const gear = await page.$('.toolbar__menu-anchor--end button');
+  if (gear) {
+    await gear.click();
+    await new Promise((r) => setTimeout(r, 500));
+    await shot('05-settings');
+    await page.keyboard.press('Escape');
+    await new Promise((r) => setTimeout(r, 200));
+  }
+
+  // Hover a row with a long title so the action overlay and the ellipsis show.
+  const longRow = await page.$$('.tree-row');
+  for (const row of longRow) {
+    const wide = await row.evaluate((el) => {
+      const t = el.querySelector('.row-title');
+      return t ? t.scrollWidth > t.clientWidth : false;
+    });
+    if (wide) {
+      await row.hover();
+      await new Promise((r) => setTimeout(r, 400));
+      break;
+    }
+  }
+  await shot('06-row-actions');
+
+  // The properties card, glued to its row.
+  await page.evaluate(() => {
+    const row = [...document.querySelectorAll('.tree-row')].find((r) => r.querySelector('.row-lock'));
+    row?.querySelector('.row-actions .row-action')?.click();
+  });
+  await new Promise((r) => setTimeout(r, 600));
+  await shot('07-props');
+
   const metrics = await page.evaluate(() => ({
     rows: document.querySelectorAll('.tree-row').length,
     bodyHeight: document.body.scrollHeight,

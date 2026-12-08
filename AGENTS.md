@@ -86,7 +86,7 @@ scripts/           генерация иконок, скриншоты, e2e-пр
 Обе проверки обязательны: Chrome ловит логику, Firefox — сайдбар, контейнеры и MV3 event page, которых в Chromium нет.
 
 ```bash
-npm run e2e            # Chrome через Puppeteer, 7 наборов
+npm run e2e            # Chrome через Puppeteer, 8 наборов
 npm run e2e:firefox    # реальный Firefox через geckodriver, без новых зависимостей
 ```
 
@@ -181,6 +181,12 @@ npm run e2e:firefox    # реальный Firefox через geckodriver, без
 - Синхронизации порядка вкладок браузера в проекте нет и не будет: панель — источник истины для дерева, полоса браузера — для вкладок, и перенос строки не переставляет вкладки. Не возвращать `syncBrowserTabOrder` «для порядка»; `binding.windowId` остаётся справочным полем, а `lastKnownIndex` хранится только для разрешения дубликатов URL при `reconcileBindings()` после рестарта Chromium.
 - Объявление `const` обязано идти **выше** замыкания, которое его читает, даже если вызов происходит позже: `handleNavigate` в `TreePanel.tsx` стоял после `renderNode`, и первый же рендер дерева с строкой падал в TDZ — `ReferenceError: Cannot access '_e' before initialization` — обнуляя весь `#root`. Симптом в E2E: панель рендерится, после клика «Новая заметка» `document.getElementById('root').innerHTML.length === 0`.
 - В `scripts/e2e-firefox.mjs` панель открывается **вкладкой**, а не читается из `SidebarController.browser`: сайдбар хостит `webext-panels.xhtml` с remote `browser`, у которого `contentDocument` в chrome-контексте равен `null`. При этом `SidebarController.isOpen` и `currentID` (внутренний id вида `structuredtabs_local-sidebar-action`) проверяются отдельно — они доказывают, что нативный сайдбар реально открывается.
+- Поповер, привязанный к кнопке у правого края через `left`, уезжает за пределы сайдбара и обрезается. У меню настроек обязательны `right: 0` и `max-width: calc(100vw - 10px)`; проверка в `scripts/e2e-polish.mjs` сравнивает `getBoundingClientRect().right` с `window.innerWidth`.
+- `title` у кнопки, открывающей поповер, рисует нативную подсказку **поверх** меню: браузер не знает про z-index страницы. Тултип снимается в открытом состоянии (`title={open ? undefined : …}`), `aria-label` остаётся постоянным.
+- Абсолютно позированный оверлей действий не занимает места во flex-строке: `.row-title` растягивался на 247 px и уходил под кнопки, поэтому многоточия не было (`scrollWidth === clientWidth` при обрезанном тексте). Место резервируется `padding-right` у `.tree-row`, а не `flex-basis` у заголовка.
+- `gap: 0` при `border-radius` у соседних строк даёт белые клинья между ними: подсвеченные строки встречаются угловыми радиусами. Нужен `gap: 2px` и `flex: 0 0 auto` у обёртки, иначе колонка-флекс растянет короткие строки на свободную высоту.
+- Флекс-колонка `.app__tree` с центрированным пустым состоянием выбрасывала секцию «Нераспределённые» к нижнему краю на 500 px пустоты. Пустое состояние обязано быть `flex: 1 1 auto` и отдавать остаток высоты рамке-зоне перетаскивания, а не центрировать текст.
+- `favIconUrl` обновляется своим событием `tabs.onUpdated`, а не вместе со сменой URL: иконка приходит после загрузки страницы, и привязка к `info.url` оставляла строку с глобусом навсегда. Запасная копия хранится в `TreeNode.lastKnownFavIconUrl`: URL иконки — живой хэндл и перестаёт грузиться после рестарта сессии.
 - Не смешивать экспорт пространства (`structuredtabs-workspace.json` в ZIP, при импорте всегда создаёт **новое** пространство рядом с существующими) и полный бэкап базы (`structuredtabs-backup.json` в ZIP/JSON, заменяет всю базу после записи страховочного авто-снимка).
 - Firefox E2E на Ubuntu со snap-пакетом Firefox требует `/snap/bin/geckodriver --allow-system-access`, бинарник `/snap/firefox/current/usr/lib/firefox/firefox` и временную копию расширения внутри `~/snap/firefox/common/...` (файлы в `/tmp` изолированы snap-песочницей); навигация на `moz-extension://` запрещена из content-контекста WebDriver и открывается через `moz/context: 'chrome'` + `WebExtensionPolicy`.
 - Каскадное удаление закрывает вкладки браузера; возврат в Inbox — нет. Это разные действия, не смешивать.

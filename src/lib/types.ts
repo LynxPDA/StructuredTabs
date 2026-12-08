@@ -16,6 +16,23 @@ export interface PinActiveTab {
   pin: () => void;
 }
 
+/**
+ * Whether there is anything to pin right now.
+ *
+ * Extracted from the panel because the button's disabled state is the whole
+ * point of keeping it on screen, and because it is the one part of the action
+ * that can be checked without a browser: a live tab that is not yet filed, inside
+ * a workspace that exists.
+ */
+export function canPinActiveTab(
+  activeTabId: number | null,
+  boundTabIds: ReadonlySet<number>,
+  workspaceId: string | null,
+): boolean {
+  if (activeTabId == null || workspaceId == null) return false;
+  return !boundTabIds.has(activeTabId);
+}
+
 export const STATUS_ORDER: ReadonlyArray<NodeStatus> = ['todo', 'in_progress', 'blocked', 'done'];
 
 export interface Workspace {

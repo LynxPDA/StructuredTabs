@@ -69,6 +69,7 @@ import { Dialog, Notice, useDialog } from './Dialog';
 import { syncJiraFolder } from '@/lib/jira-sync';
 import type { JiraConnection } from '@/lib/jira-client';
 import type { JiraFolderConfig } from '@/lib/types';
+import { canPinActiveTab } from '@/lib/types';
 import type { NodeStatus, Settings, TreeNode, Workspace } from '@/lib/types';
 
 /** Hands bytes to the browser as a download without touching host permissions. */
@@ -637,7 +638,7 @@ export function App() {
    * used it.
    */
   const pinActiveTab = useMemo(() => {
-    const enabled = activeTabId != null && !boundTabIds.has(activeTabId) && workspaceId != null;
+    const enabled = canPinActiveTab(activeTabId, boundTabIds, workspaceId);
     return {
       enabled,
       pin: () => {
