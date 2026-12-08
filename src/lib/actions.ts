@@ -408,6 +408,25 @@ function withContainer<T extends object>(payload: T, cookieStoreId?: string): T 
   return { ...payload, cookieStoreId };
 }
 
+/**
+ * A URL reduced to the part that identifies the page.
+ *
+ * The fragment is dropped and a trailing slash on the path is ignored, so a row
+ * stored as `https://example.com/docs` still matches the tab the browser restored
+ * as `https://example.com/docs/#intro`. Query strings stay: `?page=2` is a
+ * different page.
+ */
+function comparableUrl(url?: string): string {
+  if (!url) return '';
+  try {
+    const parsed = new URL(url);
+    parsed.hash = '';
+    return parsed.toString().replace(/\/(?=\?|$)/, '');
+  } catch {
+    return url;
+  }
+}
+
 /** Opens (or focuses) a tab for the given node. */
 export async function openNodeTab(nodeId: string, options?: { active?: boolean }): Promise<number | null> {
   const node = await db.nodes.get(nodeId);
@@ -430,6 +449,34 @@ export async function openNodeTab(nodeId: string, options?: { active?: boolean }
       return binding.tabId;
     }
     await db.bindings.delete(binding.tabId);
+  }
+
+  /*
+   * A row restored from a backup has no binding, but its page may well be open
+   * already — that is the ordinary case when the backup came from another profile
+   * or another machine where the user had those tabs. Without this lookup the
+   * click opens a *second* tab on the same address, so pressing a restored row
+   * once yields two identical tabs and nothing looks focused.
+   *
+   * Only an unbound tab is taken: one that already belongs to another row is that
+   * row's, and stealing it would leave the other row showing a dead address.
+   */
+  const boundTabIds = new Set((await db.bindings.toArray()).map((b) => b.tabId));
+  const wanted = comparableUrl(node.url);
+  const existing = (await browser.tabs.query({})).find(
+    (tab) =>
+      tab.id != null &&
+      !boundTabIds.has(tab.id) &&
+      comparableUrl(tab.url ?? undefined) === wanted &&
+      wanted !== '',
+  );
+  if (existing?.id != null) {
+    await bindTab(existing.id, nodeId, existing as BrowserTab);
+    await browser.tabs.update(existing.id, { active }).catch(() => undefined);
+    if (existing.windowId != null) {
+      await browser.windows.update(existing.windowId, { focused: true }).catch(() => undefined);
+    }
+    return existing.id;
   }
 
   const current = await browser.tabs.query({ active: true, currentWindow: true });

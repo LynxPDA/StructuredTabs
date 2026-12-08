@@ -48,6 +48,10 @@ Strings live in `src/lib/i18n.ts` as two compile-checked dictionaries keyed by a
 
 ## Development
 
+Press `npm run dev` to work on the extension: Firefox loads it as a temporary add-on with auto-reload, and no signing is involved. Signing matters once only — when the build is installed for good.
+
+To sign through the API, generate a key pair at <https://addons.mozilla.org/developers/addon/api/key/>, then export both values (never into the repository) and run `npm run sign:firefox`. `-- --dry-run` prints the add-on ID, version and source archive without submitting anything.
+
 ```bash
 npm install
 npm run dev              # Firefox with the sidebar loaded (auto-reload)
@@ -83,6 +87,12 @@ The signed `.xpi` comes from AMO, not from the browser: `web-ext sign` uploads t
 Note that `--approval-timeout=0` does not speed signing up — in that mode web-ext skips the download and returns without a file, so waiting *is* the step that fetches the `.xpi`. A version sent to manual review exceeds the wait and has to be downloaded from the AMO version page; re-running the script would resubmit a version that already exists.
 
 Without an `update_url` in the manifest Firefox does not auto-update an unlisted build: a new version is installed by downloading and opening the file.
+
+### Rows imported from a backup
+
+A backup stores workspaces, rows and notes, but not the `bindings` table: browser tab ids mean nothing after a restart or on another machine. So restored rows come back marked closed, which is honest — nothing is bound to them yet.
+
+If the pages they name happen to be open already (importing a backup from another profile, say), pressing a row focuses that existing tab instead of opening a second one, and the row turns live. Rows are matched by exact address, and only when that address belongs to exactly one row; two rows sharing an address are paired by tab position instead.
 
 ### Visual and end-to-end checks
 

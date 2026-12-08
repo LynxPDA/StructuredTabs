@@ -330,6 +330,98 @@ try {
   await new Promise((r) => setTimeout(r, 900));
   check('deleting a pinned row removes it outright', (await readNode(panel, 'n-mdn')) === null);
 
+  /*
+   * A row that came back from a backup is `saved` and has no binding, yet its page
+   * may already be open — the ordinary case when the backup is imported from
+   * another profile. Pressing such a row used to open a *second* tab on the same
+   * address, so one click produced two identical tabs and the row stayed grey.
+   */
+  const restoredTabId = await panel.evaluate(async () => {
+    const tab = await chrome.tabs.create({ url: 'https://example.com/restored', active: false });
+    return tab.id ?? -1;
+  });
+  await panel.evaluate(async () => {
+    const open = () =>
+      new Promise((resolve, reject) => {
+        const req = indexedDB.open('structuredtabs');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    const db = await open();
+    const workspaceId = await new Promise((resolve, reject) => {
+      const query = db.transaction('workspaces').objectStore('workspaces').getAll();
+      query.onsuccess = () => resolve(query.result[0].id);
+      query.onerror = () => reject(query.error);
+    });
+    const now = Date.now();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('nodes', 'readwrite');
+      tx.objectStore('nodes').put({
+        id: 'n-restored',
+        workspaceId,
+        parentId: null,
+        type: 'tab',
+        order: 'z9',
+        title: 'Restored',
+        url: 'https://example.com/restored',
+        tabState: 'saved',
+        lockUrl: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  });
+  await panel.reload({ waitUntil: 'networkidle2' });
+  await panel.waitForSelector('[data-node-id="n-restored"]', { timeout: 10000 });
+  await new Promise((r) => setTimeout(r, 800));
+
+  const tabsBefore = (await panel.evaluate(() => chrome.tabs.query({}))).length;
+  /*
+   * A *single* click and through CDP, not two: on these rows one click selects and
+   * opens after a double-click interval, while a second press within that interval
+   * cancels the open and starts a rename instead. Pressing twice here would test
+   * renaming, and do it through a synthetic event the page dispatches itself,
+   * which never produces the `dblclick` the browser fires for a real second press.
+   */
+  const restoredBox = await panel.evaluate(() => {
+    const row = document.querySelector('[data-node-id="n-restored"] .row-title');
+    const box = row?.getBoundingClientRect();
+    return box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null;
+  });
+  const cdp = await panel.target().createCDPSession();
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: restoredBox.x, y: restoredBox.y, button: 'left', clickCount: 1 });
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: restoredBox.x, y: restoredBox.y, button: 'left', clickCount: 1 });
+  await new Promise((r) => setTimeout(r, 1800));
+
+  const after = await panel.evaluate(() => chrome.tabs.query({}));
+  const sameAddress = after.filter((tab) => (tab.url ?? '').includes('/restored'));
+  check(
+    'pressing a restored row opens no second tab on the same address',
+    sameAddress.length === 1,
+    `${sameAddress.length} tabs on /restored`,
+  );
+  check(
+    'pressing a restored row adds no tab at all',
+    after.length === tabsBefore,
+    `${tabsBefore} → ${after.length}`,
+  );
+  const restoredRow = await readNode(panel, 'n-restored');
+  check(
+    'the restored row stops looking closed',
+    restoredRow?.tabState === 'active',
+    `tabState=${restoredRow?.tabState}`,
+  );
+  await panel.evaluate(async (tabId) => {
+    try {
+      await chrome.tabs.remove(tabId);
+    } catch {
+      /* already closed */
+    }
+  }, restoredTabId);
+
   check('no page errors in panel', errors.length === 0, errors.join('; '));
 } finally {
   await browser.close();

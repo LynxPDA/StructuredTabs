@@ -63,6 +63,7 @@ import {
   useWorkspaceNodes,
   useWorkspaces,
 } from '@/lib/useData';
+import { attachRestoredRows } from '@/lib/tab-sync';
 import { useLiveTabs } from '@/lib/useLiveTabs';
 import type { AccentKey } from '@/lib/colors';
 import { JiraModal } from './JiraModal';
@@ -718,6 +719,12 @@ export function App() {
     // Snapshot before replacing: a restore is the one action that can lose data
     // the user did not mean to lose, and the ring buffer makes it reversible.
     const result = await restoreBackupKeepingSnapshot(parsed);
+    /*
+     * Restored rows come back unbindable by design, but the pages they name may be
+     * open in this window right now — that is the normal case when the backup came
+     * from another profile. Without this pass the tree reads as entirely closed.
+     */
+    await attachRestoredRows();
     selectOnly(null);
     refreshSnapshots();
     notify(

@@ -624,3 +624,69 @@ async function adoptReopenedBookmark(tab: BrowserTabLike): Promise<boolean> {
   broadcastChange();
   return true;
 }
+
+/**
+ * Attaches restored rows to pages that are already open.
+ *
+ * A restore leaves every tab row `saved`, because no binding survived — the
+ * `bindings` table is not part of a backup, since tab ids mean nothing on another
+ * machine. That is correct but reads as wrong: when the user restores a backup in
+ * a window where those pages are open (importing from another profile, say), the
+ * whole tree shows as closed while the tabs sit right there.
+ *
+ * Only an exact address match on an unbound tab is taken, and only when exactly
+ * one row matches: with two rows on the same address there is no way to tell which
+ * one the tab belongs to, and guessing would bind the wrong row. `reconcile` owns
+ * the ambiguous cases, where it pairs by the tab's previous position.
+ */
+/** Rows by normalized address, for addresses that exactly one row claims. */
+async function uniqueSavedRowsByUrl(): Promise<Map<string, TreeNode>> {
+  const sleeping = await db.nodes.filter((node) => node.type === 'tab' && node.tabState === 'saved').toArray();
+  const counts = new Map<string, TreeNode[]>();
+  for (const node of sleeping) {
+    const key = normalizeUrl(node.url);
+    if (!key) continue;
+    counts.set(key, [...(counts.get(key) ?? []), node]);
+  }
+  // Two rows on one address cannot be told apart here; `reconcileBindings` pairs
+  // those by the position the tab held, which this pass has no information about.
+  const unique = new Map<string, TreeNode>();
+  for (const [key, nodes] of counts) {
+    if (nodes.length === 1) unique.set(key, nodes[0] as TreeNode);
+  }
+  return unique;
+}
+
+/**
+ * Attaches restored rows to pages that are already open.
+ *
+ * A restore leaves every tab row `saved`, because no binding survived — the
+ * `bindings` table is not part of a backup, since tab ids mean nothing on another
+ * machine. That is correct but reads as wrong: when the user restores a backup in
+ * a window where those pages are open (importing from another profile, say), the
+ * whole tree shows as closed while the tabs sit right there.
+ */
+export async function attachRestoredRows(): Promise<number> {
+  const candidates = await uniqueSavedRowsByUrl();
+  if (candidates.size === 0) return 0;
+
+  const boundTabIds = new Set((await db.bindings.toArray()).map((binding) => binding.tabId));
+  const free = (await browser.tabs.query({})).filter(
+    (tab) => tab.id != null && !boundTabIds.has(tab.id) && normalizeUrl(tab.url ?? tab.pendingUrl) !== '',
+  );
+
+  const taken = new Set<string>();
+  let attached = 0;
+  for (const tab of free) {
+    const key = normalizeUrl(tab.url ?? tab.pendingUrl);
+    const node = candidates.get(key);
+    if (!node || taken.has(key)) continue;
+    taken.add(key);
+    await bindTab(tab.id as number, node.id, tab as never);
+    await setSessionNodeId(tab.id as number, node.id);
+    attached += 1;
+  }
+
+  if (attached > 0) broadcastChange();
+  return attached;
+}
