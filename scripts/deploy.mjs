@@ -21,9 +21,17 @@ import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const OUTPUT = path.join(ROOT, '.output');
+/*
+ * The archive name carries the version, so it is derived from `package.json`
+ * rather than written out. A hard-coded name silently survives a version bump and
+ * then makes this script's own freshness check look at last release's file: the
+ * build passes, the archive it verifies is the old one, and the listing shows the
+ * previous version next to the new one.
+ */
+const version = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
 const BROWSERS = [
-  { name: 'firefox', dir: 'firefox-mv3', zip: 'structured-tabs-0.1.0-firefox.zip' },
-  { name: 'chrome', dir: 'chrome-mv3', zip: 'structured-tabs-0.1.0-chrome.zip' },
+  { name: 'firefox', dir: 'firefox-mv3', zip: `structured-tabs-${version}-firefox.zip` },
+  { name: 'chrome', dir: 'chrome-mv3', zip: `structured-tabs-${version}-chrome.zip` },
 ];
 
 const args = new Set(process.argv.slice(2));
@@ -116,8 +124,6 @@ function installIntoProfiles() {
 }
 
 try {
-  const version = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
-
   if (verifyOnly) {
     const { failures, newestSource } = verifyFreshness();
     if (failures.length > 0) {
