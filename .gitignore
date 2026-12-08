@@ -8,3 +8,6 @@ stats.html
 
 # Generated artefacts
 docs/screens/
+
+# Signed xpi files carry the user's identity and are never committed
+.output/signed/

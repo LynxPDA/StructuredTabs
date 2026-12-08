@@ -62,6 +62,24 @@ npm run check            # types + tests + both builds
 - **Firefox:** `about:debugging` → *This Firefox* → *Load Temporary Add-on* → pick `.output/firefox-mv3/manifest.json`. The sidebar opens via *View → Sidebar → StructuredTabs*, the toolbar button, or `Alt+Shift+S`.
 - **Chrome/Edge:** `chrome://extensions` → enable Developer mode → *Load unpacked* → select `.output/chrome-mv3`. Click the toolbar icon to open the side panel.
 
+### Signing for personal use (unlisted)
+
+Release Firefox refuses to install an unsigned add-on, so a build for everyday use has to be signed by AMO first. Signing **unlisted** keeps the add-on out of the store while still producing an installable `.xpi`.
+
+```bash
+export WEB_EXT_API_KEY=user:12345678:123     # https://addons.mozilla.org/developers/addon/api/key/
+export WEB_EXT_API_SECRET=...
+npm run sign:firefox                          # deploy → sign → .output/signed/structured-tabs-<version>.xpi
+npm run sign:firefox -- --dry-run             # print ID, version and source archive, submit nothing
+```
+
+Updates install over the previous version like any `.xpi`, and the tree survives because the add-on ID — which is what the data is filed under — does not change. Two rules make this work, and the script enforces both:
+
+- **The ID never changes.** A different ID is a different add-on, so the stored tree would simply not be there.
+- **The version must increase.** Firefox treats an equal or lower version as already installed and silently declines, which reads like a broken file. The script rebuilds first, then reads the ID and version back out of the signed `.xpi` and fails if either disagrees.
+
+Without an `update_url` in the manifest Firefox does not auto-update an unlisted build: a new version is installed by downloading and opening the file.
+
 ### Visual and end-to-end checks
 
 ```bash
