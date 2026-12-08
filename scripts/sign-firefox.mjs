@@ -39,6 +39,13 @@ const ARTIFACTS = path.join(ROOT, '.output/signed');
 const args = new Set(process.argv.slice(2));
 const dryRun = args.has('--dry-run');
 
+/*
+ * Unlisted signing is usually automatic and returns in seconds, but a build with
+ * new permissions can be sent to manual review, which takes hours to days. Half an
+ * hour waits out the automatic path without pretending to cover review.
+ */
+const approvalTimeoutMs = Number(process.env.WEB_EXT_APPROVAL_TIMEOUT ?? 30 * 60 * 1000);
+
 const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
 /** Reads `manifest.json` out of an xpi/zip without unpacking it to disk. */
@@ -124,14 +131,30 @@ try {
       `--upload-source-code=${uploadSource}`,
       `--api-key=${apiKey}`,
       `--api-secret=${apiSecret}`,
-      `--approval-timeout=0`,
+      /*
+       * Deliberately *not* `--approval-timeout=0`. web-ext skips the download in
+       * that mode ("Waiting for approval and download of signed XPI skipped") and
+       * returns without a file, so the next line would report that signing
+       * produced nothing. Waiting is what fetches the xpi; a submission that goes
+       * to manual review simply exceeds this and is fetched from the hub instead.
+       */
+      `--approval-timeout=${approvalTimeoutMs}`,
       '--no-input',
     ],
     { cwd: ROOT, stdio: 'inherit', env: { ...process.env, WEB_EXT_API_KEY: apiKey, WEB_EXT_API_SECRET: apiSecret } },
   );
 
   const signed = readdirSync(staging).filter((file) => file.endsWith('.xpi'));
-  if (signed.length === 0) throw new Error('web-ext produced no .xpi');
+  if (signed.length === 0) {
+    console.error(
+      '\n  \u2717 no signed .xpi was downloaded.\n' +
+        '    If AMO sent this version to manual review, approve nothing here: wait for the\n' +
+        '    review, then download the file from https://addons.mozilla.org/developers/addons/\n' +
+        '    (the version page has the .xpi link). Re-running this script after approval\n' +
+        '    would re-submit a version that already exists, so fetch it by hand instead.\n',
+    );
+    process.exit(1);
+  }
   const produced = path.join(staging, signed[0]);
 
   /*

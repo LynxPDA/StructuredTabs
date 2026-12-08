@@ -78,6 +78,10 @@ Updates install over the previous version like any `.xpi`, and the tree survives
 - **The ID never changes.** A different ID is a different add-on, so the stored tree would simply not be there.
 - **The version must increase.** Firefox treats an equal or lower version as already installed and silently declines, which reads like a broken file. The script rebuilds first, then reads the ID and version back out of the signed `.xpi` and fails if either disagrees.
 
+The signed `.xpi` comes from AMO, not from the browser: `web-ext sign` uploads the archive, AMO signs it server-side, and the script downloads the finished file into `.output/signed/`. Developer Edition is not part of this path.
+
+Note that `--approval-timeout=0` does not speed signing up — in that mode web-ext skips the download and returns without a file, so waiting *is* the step that fetches the `.xpi`. A version sent to manual review exceeds the wait and has to be downloaded from the AMO version page; re-running the script would resubmit a version that already exists.
+
 Without an `update_url` in the manifest Firefox does not auto-update an unlisted build: a new version is installed by downloading and opening the file.
 
 ### Visual and end-to-end checks
