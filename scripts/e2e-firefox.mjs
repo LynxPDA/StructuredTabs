@@ -25,7 +25,7 @@ import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SOURCE = path.join(ROOT, '.output/firefox-mv3');
-const ADDON_ID = 'structuredtabs@local';
+const ADDON_ID = 'structuredtabs@lynxpda.github.io';
 const PORT = 4445;
 
 let failures = 0;

@@ -34,7 +34,14 @@ export default defineConfig({
         ? {
             browser_specific_settings: {
               gecko: {
-                id: 'structuredtabs@local',
+                /*
+                 * The ID must be unique on AMO. `structuredtabs@local` was a
+                 * placeholder and is already registered there — AMO answers it
+                 * with `Duplicate add-on ID found` and refuses the upload. An
+                 * address on a domain the author controls is the recommended
+                 * shape, and it cannot collide with anyone else's.
+                 */
+                id: 'structuredtabs@lynxpda.github.io',
                 // `data_collection_permissions` (required for new AMO listings)
                 // landed in Firefox 140, so the floor has to be raised with it.
                 strict_min_version: '140.0',
