@@ -161,6 +161,22 @@ button {
   min-width: 0;
 }
 
+/* Anchors for the two toolbar popovers. They are relatively positioned so the
+   absolute menu can grow from them; inline styles were doing this before, which
+   left the layout rules split between CSS and JSX. */
+.toolbar__menu-anchor {
+  position: relative;
+}
+
+.toolbar__menu-anchor--grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.toolbar__menu-anchor--end {
+  flex: 0 0 auto;
+}
+
 .workspace-select {
   flex: 1 1 auto;
   min-width: 0;
@@ -264,7 +280,10 @@ button {
   align-items: center;
   gap: 5px;
   min-height: var(--row-h);
-  padding-right: 6px;
+  /* Room for the hover actions overlay. It is absolutely positioned, so it takes
+     no space in the flex line; without this reservation the title ran underneath
+     it and stopped mid-word instead of ending in an ellipsis. */
+  padding-right: 96px;
   position: relative;
   cursor: default;
   user-select: none;
@@ -405,7 +424,10 @@ button {
 /* Actions float above the right edge instead of taking part in the flex line:
    as a normal child they pushed the title, so hovering a row with a date and a
    note shrank its own title to an ellipsis. The gradient fades the secondary
-   pills out underneath rather than cutting them with a hard edge. */
+   pills out underneath rather than cutting them with a hard edge.
+
+   The gradient is only painted when the buttons are actually reachable: in the
+   resting state it used to leave a blurred smudge next to nothing at all. */
 .row-actions {
   position: absolute;
   right: 4px;
@@ -414,18 +436,25 @@ button {
   display: flex;
   align-items: center;
   gap: 1px;
-  padding-left: 18px;
-  background: linear-gradient(90deg, transparent, var(--bg-hover) 18px);
+  padding-left: 14px;
   border-radius: 4px;
   z-index: 2;
 }
 
+/* Painted on the overlay itself rather than behind it, so the fade never shows
+   up on a row whose actions are the only thing at the right edge. */
+.tree-row:hover .row-actions,
+.tree-row.is-selected .row-actions,
+.tree-row.is-active-tab .row-actions {
+  background: linear-gradient(90deg, transparent, var(--bg-hover) 14px);
+}
+
 .tree-row.is-selected .row-actions {
-  background: linear-gradient(90deg, transparent, var(--bg-active) 18px);
+  background: linear-gradient(90deg, transparent, var(--bg-active) 14px);
 }
 
 .tree-row.is-active-tab .row-actions {
-  background: linear-gradient(90deg, transparent, var(--accent-soft) 18px);
+  background: linear-gradient(90deg, transparent, var(--accent-soft) 14px);
 }
 
 .row-action {
@@ -824,6 +853,9 @@ button {
   position: absolute;
   z-index: 41;
   min-width: 148px;
+  /* A popover hangs off a button that may sit at either edge of a 380px panel:
+     without a ceiling it simply leaves the sidebar and is clipped mid-word. */
+  max-width: calc(100vw - 10px);
   padding: 4px;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -832,6 +864,19 @@ button {
   display: flex;
   flex-direction: column;
   gap: 1px;
+}
+
+/* The gear sits at the right edge, so its popover grows to the left. Anchoring
+   it by `left` made it start at the gear and run out of the sidebar. */
+.menu--settings {
+  right: 0;
+  left: auto;
+  min-width: 200px;
+}
+
+/* Long labels wrap instead of stretching the popover past the panel. */
+.menu--settings .menu__item-text {
+  white-space: normal;
 }
 
 .menu__item {

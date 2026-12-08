@@ -126,12 +126,14 @@ export function Toolbar(props: ToolbarProps) {
   return (
     <header className="toolbar">
       <div className="toolbar__row">
-        <div style={{ position: 'relative', flex: '1 1 auto', minWidth: 0 }}>
+        <div className="toolbar__menu-anchor toolbar__menu-anchor--grow">
           <button
             type="button"
             className="workspace-select"
             onClick={() => setMenuOpen((open) => !open)}
-            title={t('workspace.switch')}
+            /* The native tooltip is drawn by the browser above the panel and
+               ended up on top of the open popover. */
+            title={menuOpen ? undefined : t('workspace.switch')}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
           >
@@ -216,11 +218,14 @@ export function Toolbar(props: ToolbarProps) {
           Gear at the far right: settings belong to the panel, not to a
           workspace, so they sit apart from the workspace switcher.
         */}
-        <div style={{ position: 'relative', flex: '0 0 auto' }}>
+        <div className="toolbar__menu-anchor toolbar__menu-anchor--end">
           <button
             type="button"
             className={`icon-button${settingsOpen ? ' is-active' : ''}`}
-            title={t('settings.title')}
+            /* Dropped while the menu is open: a native tooltip floats above the
+               popover and covers its first rows. */
+            title={settingsOpen ? undefined : t('settings.title')}
+            aria-label={t('settings.title')}
             aria-haspopup="menu"
             aria-expanded={settingsOpen}
             onClick={() => setSettingsOpen((open) => !open)}
