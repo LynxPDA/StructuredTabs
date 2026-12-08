@@ -417,7 +417,18 @@ export function TreePanel(props: TreePanelProps) {
           </button>
         </div>
       )}
-      <div className="app__tree" role="tree" aria-label={t('tree.aria')}>
+      {/*
+        The whole column is the drop target for "the root of the tree". It used to
+        be a 26px strip below the last row, which is invisible in an empty
+        workspace and easy to miss in a long one; a drop zone has to be where the
+        pointer already is.
+      */}
+      <div
+        ref={rootRef}
+        className={`app__tree${rootOver ? ' is-root-over' : ''}`}
+        role="tree"
+        aria-label={t('tree.aria')}
+      >
         {rows.length === 0 ? (
           <div className="tree-empty">
             {query || filters.size > 0 ? (
@@ -443,17 +454,21 @@ export function TreePanel(props: TreePanelProps) {
                     <Icon name="doc-plus" size={12} /> {t('tree.emptyNote')}
                   </button>
                 </div>
+                {/* The dashed frame is the drop zone made visible, and it takes
+                    the leftover height: the hint is only needed while there is
+                    no row to aim at, and it doubles as the answer to "where do I
+                    drag this tab". It comes after the buttons so the buttons
+                    stay near the text instead of being pushed to the bottom. */}
+                <div className="tree-empty__drop">
+                  <Icon name="download" size={13} />
+                  {t('tree.dropHere')}
+                </div>
               </>
             )}
           </div>
         ) : (
           rows
         )}
-        <div
-          ref={rootRef}
-          className={`tree-root-drop${rootOver ? ' is-over' : ''}`}
-          title={t('tree.rootDrop')}
-        />
       </div>
     </DndStateContext.Provider>
   );

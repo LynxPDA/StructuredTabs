@@ -110,6 +110,10 @@ button {
 .app__tree {
   flex: 1 1 auto;
   min-height: 80px;
+  /* The empty state stretches a dashed frame instead of the container, so the
+     column itself has to be able to hand its height down. */
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 4px 0 8px;
@@ -530,16 +534,35 @@ button {
   background: var(--ok);
 }
 
+/*
+ * The empty state fills the column, but only its frame stretches.
+ *
+ * Stretching the whole block centred the text in the middle of the panel and
+ * left hundreds of pixels of nothing above and below it. Now the words and the
+ * three buttons stay compact at the top, and the space that used to be blank
+ * becomes the drop zone itself — which also answers "where am I supposed to drag
+ * a tab", the question the old layout made the user ask.
+ */
 .tree-empty {
-  padding: 18px 16px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px 12px 0;
   color: var(--fg-faint);
   font-size: 12px;
   line-height: 1.5;
   text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.tree-empty > * {
+  margin: 0;
 }
 
 .tree-empty__text {
-  margin: 0 0 10px;
+  margin: 0;
 }
 
 .tree-empty__actions {
@@ -611,16 +634,40 @@ button {
   border-color: var(--accent);
 }
 
-.tree-root-drop {
-  min-height: 26px;
-  margin: 2px 6px;
-  border-radius: 4px;
-  border: 1px dashed transparent;
+/*
+ * Dropping onto "the root of the tree" highlights the whole column.
+ * The old target was a 26px strip under the last row: invisible in an empty
+ * workspace and easy to overshoot in a long tree. A drop zone has to be where the
+ * pointer already is, not a thin line the user has to find.
+ */
+.app__tree.is-root-over {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 2px var(--accent);
+  border-radius: 6px;
 }
 
-.tree-root-drop.is-over {
+/* The empty state's dashed frame: the drop zone shown where it is needed, while
+   there is no row to aim at yet. */
+.tree-empty__drop {
+  flex: 1 1 auto;
+  min-height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 14px 10px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--fg-faint);
+}
+
+/* A dashed frame is the one thing that reads as "drop here", so it answers the
+   drag with the accent instead of sitting there unchanged. */
+.app__tree.is-root-over .tree-empty__drop {
   border-color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--accent);
+  background: var(--bg);
 }
 
 /* ------------------------------------------------------------------- inbox */
