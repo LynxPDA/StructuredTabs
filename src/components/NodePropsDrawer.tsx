@@ -148,6 +148,26 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
       onClick={(event) => event.stopPropagation()}
       onMouseDown={(event) => event.stopPropagation()}
     >
+      {/*
+        Pinning decides what happens when the tab closes, which makes it the most
+        consequential switch on a tab row. The 10px lock in the row is the toggle,
+        but a glyph does not explain itself; here it is a labelled switch.
+      */}
+      {node.type === 'tab' && (
+        <div className="props-row">
+          <span className="props-label">{t('props.pin')}</span>
+          <button
+            type="button"
+            className={`props-segment props-pin${node.lockUrl ? ' is-on' : ''}`}
+            aria-pressed={node.lockUrl === true}
+            onClick={() => onPatch({ lockUrl: node.lockUrl ? undefined : true })}
+          >
+            <Icon name={node.lockUrl ? 'lock' : 'unlock'} size={11} />
+            {node.lockUrl ? t('props.pinOn') : t('props.pinOff')}
+          </button>
+        </div>
+      )}
+
       <div className="props-row">
         <span className="props-label">{t('props.status')}</span>
         <div className="props-segments">

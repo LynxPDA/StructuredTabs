@@ -4,6 +4,18 @@ export type TabLifecycleState = 'active' | 'discarded' | 'saved';
 
 export type NodeStatus = 'todo' | 'in_progress' | 'blocked' | 'done';
 
+/**
+ * "Pin the tab I am looking at" as the toolbar sees it.
+ *
+ * `enabled` is false when there is nothing to pin — no active tab, or one that is
+ * already filed. The button stays on screen in that state instead of vanishing,
+ * because a control that disappears moves its neighbours and reads as a bug.
+ */
+export interface PinActiveTab {
+  enabled: boolean;
+  pin: () => void;
+}
+
 export const STATUS_ORDER: ReadonlyArray<NodeStatus> = ['todo', 'in_progress', 'blocked', 'done'];
 
 export interface Workspace {
@@ -57,6 +69,14 @@ export interface TreeNode {
   // type === 'tab'
   url?: string;
   favIconUrl?: string;
+  /**
+   * The last icon the browser reported for this tab.
+   *
+   * `favIconUrl` is a live handle and stops loading when the session that owned
+   * it is gone; this copy survives a restart so a sleeping row can still show
+   * the page it points at instead of a generic globe.
+   */
+  lastKnownFavIconUrl?: string;
   lockUrl?: boolean;
   tabState?: TabLifecycleState;
   /** Firefox container (`cookieStoreId`), e.g. "firefox-container-1". */

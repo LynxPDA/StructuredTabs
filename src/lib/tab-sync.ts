@@ -279,7 +279,19 @@ export function createTabSync(): Promise<void> {
     const patch: Partial<TreeNode> = { updatedAt: Date.now() };
     if (info.url != null && info.url !== binding.lastKnownUrl) {
       patch.url = node.lockUrl ? node.url : info.url;
-      patch.favIconUrl = tab.favIconUrl;
+    }
+    /*
+     * The icon is not tied to the address: Firefox reports it in its own
+     * `onUpdated` event, often after the page finished loading and long after the
+     * URL stopped changing. Refreshing it only alongside a URL change left every
+     * row that had loaded before the binding with a globe for the rest of its
+     * life.
+     */
+    if (info.favIconUrl != null && info.favIconUrl !== node.favIconUrl) {
+      patch.favIconUrl = info.favIconUrl;
+      // Kept on the node too: a sleeping row cannot ask a tab that no longer
+      // exists for its icon, and the live URL dies with the previous session.
+      patch.lastKnownFavIconUrl = info.favIconUrl;
     }
     // A pinned node keeps the title it was pinned with: otherwise following a
     // link inside the tab renames the bookmark to the destination page.

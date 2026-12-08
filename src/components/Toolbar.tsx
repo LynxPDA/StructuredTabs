@@ -7,7 +7,7 @@ import { saveSettings } from '@/lib/db';
 import { t } from '@/lib/i18n';
 import { quickFilterLabel, type QuickFilter } from '@/lib/useData';
 import type { AutoSnapshot } from '@/lib/snapshots';
-import type { Settings, TreeNode, Workspace } from '@/lib/types';
+import type { PinActiveTab, Settings, TreeNode, Workspace } from '@/lib/types';
 
 /** Chips are grouped by intent: lifecycle first, then note type, then status. */
 const FILTER_GROUPS: ReadonlyArray<{
@@ -56,8 +56,8 @@ export interface ToolbarProps {
   snapshots: AutoSnapshot[];
   onRestoreSnapshot: (id: string) => void;
   onSnapshot: () => void;
-  /** Pins the active browser tab; `null` when it is already filed. */
-  onPinActiveTab: (() => void) | null;
+  /** Pins the active browser tab; disabled when it is already filed. */
+  onPinActiveTab: PinActiveTab;
   /** Shows or hides the search row and the filter chips. */
   onToggleShowFilter: () => void;
 }
@@ -163,16 +163,15 @@ export function Toolbar(props: ToolbarProps) {
           )}
         </div>
 
-        {onPinActiveTab && (
-          <button
-            type="button"
-            className="icon-button"
-            title={t('toolbar.pinActiveTab')}
-            onClick={onPinActiveTab}
-          >
-            <Icon name="pin" size={13} />
-          </button>
-        )}
+        <button
+          type="button"
+          className="icon-button"
+          title={t('toolbar.pinActiveTab')}
+          disabled={!onPinActiveTab.enabled}
+          onClick={onPinActiveTab.pin}
+        >
+          <Icon name="pin" size={13} />
+        </button>
         <button
           type="button"
           className="icon-button"

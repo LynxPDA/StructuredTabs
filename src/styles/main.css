@@ -289,8 +289,17 @@ button {
   user-select: none;
   outline: none;
   border-radius: 4px;
+  /* The stripe below paints over the left edge; keeping it as a shadow means it
+     does not shift the text by three pixels when a row becomes active. */
+  box-shadow: inset 3px 0 0 transparent;
 }
 
+/*
+ * Hover and "this is the tab you are looking at" used to be two shades of the
+ * same light blue, so the active tab was invisible. Hover is now neutral and the
+ * active row gets both a tinted background and a solid stripe on the left, which
+ * survives every combination of hover, selection and the dark theme.
+ */
 .tree-row:hover {
   background: var(--bg-hover);
 }
@@ -300,6 +309,11 @@ button {
 }
 
 .tree-row.is-active-tab {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.tree-row.is-active-tab:hover {
   background: var(--accent-soft);
 }
 
@@ -478,25 +492,41 @@ button {
   color: var(--danger);
 }
 
-.status-pill {
-  width: 7px;
-  height: 7px;
+/*
+ * Status dot, right after the accent stripe.
+ * It used to be a pill at the far right, where the hover actions covered it; it
+ * now lives where the row starts and is the only always-visible mark of a
+ * status.
+ * status. A row without one keeps a hollow ring, visible on hover, so the target
+ * exists before there is anything to show.
+ */
+.row-status {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 1px solid transparent;
   border-radius: 50%;
-  background: var(--fg-faint);
-  display: inline-block;
-  margin-left: 2px;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
 
-.status-pill--todo {
+.tree-row:hover .row-status:not([class*='row-status--']),
+.row-status:focus-visible {
+  border-color: var(--fg-faint);
+}
+
+.row-status--todo {
   background: #8b949e;
 }
-.status-pill--in_progress {
+.row-status--in_progress {
   background: var(--accent);
 }
-.status-pill--blocked {
+.row-status--blocked {
   background: var(--danger);
 }
-.status-pill--done {
+.row-status--done {
   background: var(--ok);
 }
 
@@ -1239,9 +1269,18 @@ button {
   background: var(--bg-active);
 }
 
-/* A bookmark is a property of the row, so it stays visible without hovering. */
+/* A bookmark is a property of the row, so it stays visible without hovering.
+   A muted grey was too easy to mistake for a disabled button, so the pinned
+   state is painted in the accent colour on a tinted pill: "this row is kept"
+   has to be readable at a glance, while an unpinned row shows a faint open
+   shackle only under the pointer. */
 .row-lock.is-locked {
-  color: var(--fg-muted);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.row-lock.is-locked:hover {
+  background: var(--bg-active);
 }
 
 /* The live tab left the pinned address; clicking sends it back. */
@@ -1399,6 +1438,20 @@ button {
   font: inherit;
   font-size: 11px;
   cursor: pointer;
+}
+
+/* The pin switch carries a full sentence, so it is not sized like the status
+   segments: it reads as a statement of what happens, not as a value. */
+.props-pin {
+  gap: 5px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.props-pin.is-on {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .props-segment.is-on {

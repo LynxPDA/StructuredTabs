@@ -626,15 +626,28 @@ export function App() {
    * click. A tab already inside the structure has nothing to pin, so the button
    * is hidden in that state rather than opening a duplicate row.
    */
+  /**
+   * Pins the tab the user is looking at, at the spot a new row would take.
+   *
+   * Scrolling a long tree down to the Inbox and dragging the active tab back up
+   * is the most tedious gesture the panel has; this is the same intent in one
+   * click. The button is always on screen and only becomes `disabled`: hiding it
+   * when the active tab was already filed moved every neighbour by 24px, and the
+   * one action the panel exists for would vanish exactly when the user had just
+   * used it.
+   */
   const pinActiveTab = useMemo(() => {
-    if (activeTabId == null || boundTabIds.has(activeTabId)) return null;
-    if (workspaceId == null) return null;
-    return () => {
-      void (async () => {
-        const spot = await creationSpot();
-        const node = await adoptInboxTab(activeTabId, workspaceId, spot.parentId);
-        selectOnly(node.id);
-      })();
+    const enabled = activeTabId != null && !boundTabIds.has(activeTabId) && workspaceId != null;
+    return {
+      enabled,
+      pin: () => {
+        if (!enabled || activeTabId == null || workspaceId == null) return;
+        void (async () => {
+          const spot = await creationSpot();
+          const node = await adoptInboxTab(activeTabId, workspaceId, spot.parentId);
+          selectOnly(node.id);
+        })();
+      },
     };
   }, [activeTabId, boundTabIds, creationSpot, selectOnly, workspaceId]);
 

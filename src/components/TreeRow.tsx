@@ -15,7 +15,7 @@ import {
 } from '@/lib/colors';
 import { formatIsoDayMonth, formatIsoDate, todayIso } from '@/lib/dates';
 import { t } from '@/lib/i18n';
-import type { TreeNode } from '@/lib/types';
+import { STATUS_ORDER, type TreeNode } from '@/lib/types';
 
 export interface TreeRowProps {
   node: TreeNode;
@@ -58,16 +58,34 @@ export interface TreeRowProps {
 
 function Favicon({ node, isActive }: { node: TreeNode; isActive: boolean }) {
   const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [node.favIconUrl]);
+  const [src, setSrc] = useState(node.favIconUrl);
 
-  if (node.favIconUrl && !failed) {
+  /*
+   * The icon URL is a live handle into the browser: after a restart a
+   * `moz-extension://` or `chrome://favicon` address from the previous session
+   * stops loading. Falling back to the last icon the tab reported — which
+   * `tab-sync` keeps in the node — gives the sleeping row something to show
+   * instead of a globe it will keep for the rest of its life.
+   */
+  useEffect(() => {
+    setSrc(node.favIconUrl ?? node.lastKnownFavIconUrl);
+    setFailed(false);
+  }, [node.favIconUrl, node.lastKnownFavIconUrl]);
+
+  if (src && !failed) {
     return (
       <img
-        src={node.favIconUrl}
+        src={src}
         alt=""
         width={14}
         height={14}
-        onError={() => setFailed(true)}
+        onError={() => {
+          if (src !== node.lastKnownFavIconUrl && node.lastKnownFavIconUrl) {
+            setSrc(node.lastKnownFavIconUrl);
+            return;
+          }
+          setFailed(true);
+        }}
         className={`row-favicon${isActive ? '' : ' row-favicon--asleep'}`}
       />
     );
@@ -94,6 +112,7 @@ export function TreeRow(props: TreeRowProps) {
     onToggleLock,
     onReturnToLockedUrl,
     onCloseSubtree,
+    onToggleStatus,
     lockDrifted,
     accent,
     onPickColor,
@@ -303,6 +322,24 @@ export function TreeRow(props: TreeRowProps) {
           }}
         />
 
+        {/*
+          Status is the one property that changes what a row means, so it gets a
+          dot next to the accent stripe instead of a pill lost among the actions.
+          Clicking cycles through the four states: the row is where the work is
+          picked up, and opening the properties card to set it was a detour.
+        */}
+        <button
+          type="button"
+          className={`row-status${node.status ? ` row-status--${node.status}` : ''}`}
+          title={node.status ? t(`status.${node.status}`) : t('tree.setStatus')}
+          aria-label={node.status ? t(`status.${node.status}`) : t('tree.setStatus')}
+          onClick={(event) => {
+            event.stopPropagation();
+            const index = node.status ? STATUS_ORDER.indexOf(node.status) : -1;
+            onToggleStatus(node, STATUS_ORDER[index + 1]);
+          }}
+        />
+
         <button
           type="button"
           className={`row-caret${hasChildren ? '' : ' row-caret--empty'}`}
@@ -360,6 +397,7 @@ export function TreeRow(props: TreeRowProps) {
                   : t('tree.lock.unlocked')
             }
             aria-pressed={node.lockUrl === true}
+            aria-label={t('tree.lock.unlocked')}
             onClick={(event) => {
               event.stopPropagation();
               onToggleLock(node);
@@ -468,12 +506,7 @@ export function TreeRow(props: TreeRowProps) {
             {node.labels.length > 1 ? ` +${node.labels.length - 1}` : ''}
           </span>
         ) : null}
-        {node.status && (
-          <span
-            className={`status-pill status-pill--${node.status}`}
-            title={t(`status.${node.status}`)}
-          />
-        )}
+        {/* The status dot lives next to the accent stripe, not here. */}
 
         <span className="row-actions">
           {/*

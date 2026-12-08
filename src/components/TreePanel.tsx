@@ -18,6 +18,7 @@ import {
 } from '@/lib/useData';
 import { resolveAccents, type AccentKey } from '@/lib/colors';
 import { t } from '@/lib/i18n';
+import type { PinActiveTab } from '@/lib/types';
 import type { TreeNode } from '@/lib/types';
 
 export interface TreePanelProps {
@@ -67,7 +68,7 @@ export interface TreePanelProps {
   onAddFolder: () => void;
   onAddDoc: () => void;
   /** Pins the active browser tab; `null` when it is already part of the tree. */
-  onPinActiveTab: (() => void) | null;
+  onPinActiveTab: PinActiveTab;
 }
 
 export interface SubtreeTotals {
@@ -427,11 +428,14 @@ export function TreePanel(props: TreePanelProps) {
                 {/* A fresh workspace is the one moment where the next step is
                     not obvious, so the three likely ones are offered. */}
                 <div className="tree-empty__actions">
-                  {onPinActiveTab && (
-                    <button type="button" className="tree-empty__action" onClick={onPinActiveTab}>
-                      <Icon name="pin" size={12} /> {t('toolbar.pinActiveTab')}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className="tree-empty__action"
+                    disabled={!onPinActiveTab.enabled}
+                    onClick={onPinActiveTab.pin}
+                  >
+                    <Icon name="pin" size={12} /> {t('toolbar.pinActiveTab')}
+                  </button>
                   <button type="button" className="tree-empty__action" onClick={onAddFolder}>
                     <Icon name="folder-plus" size={12} /> {t('tree.emptyFolder')}
                   </button>

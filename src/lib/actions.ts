@@ -333,6 +333,7 @@ function nodeFieldsForTab(node: TreeNode, info: BrowserTab | null): Partial<Tree
       : {}),
     url: node.lockUrl ? node.url : (info?.url ?? node.url),
     favIconUrl: info?.favIconUrl ?? node.favIconUrl,
+    ...(info?.favIconUrl ? { lastKnownFavIconUrl: info.favIconUrl } : {}),
     lastAccessedAt: Date.now(),
     updatedAt: Date.now(),
   };
@@ -342,14 +343,23 @@ export async function bindTab(tabId: number, nodeId: string, tab?: BrowserTab): 
   const node = await db.nodes.get(nodeId);
   if (!node) return;
   const info = tab ?? (await browser.tabs.get(tabId).catch(() => null));
+  /*
+   * A restored session or a tab adopted from the Inbox arrives here with a title
+   * and a URL but no icon: the caller is `reconcileBindings` or `adoptInboxTab`,
+   * which build their input from a `tabs.query` result that may predate the icon.
+   * Ask the browser once rather than leaving the row on its globe fallback.
+   */
+  const favIconUrl =
+    info?.favIconUrl ?? (await browser.tabs.get(tabId).catch(() => null))?.favIconUrl;
+  const withIcon = info ? ({ ...info, favIconUrl } as BrowserTab) : null;
   // One node ↔ one live tab. Re-binding must evict the previous row, otherwise
   // a reopened or session-restored tab would leave a dangling binding behind.
   const stale = await db.bindings.where('nodeId').equals(nodeId).toArray();
   for (const row of stale) {
     if (row.tabId !== tabId) await db.bindings.delete(row.tabId);
   }
-  await db.bindings.put(bindingFor(tabId, nodeId, node, info ?? null));
-  await db.nodes.update(nodeId, nodeFieldsForTab(node, info ?? null));
+  await db.bindings.put(bindingFor(tabId, nodeId, node, withIcon));
+  await db.nodes.update(nodeId, nodeFieldsForTab(node, withIcon));
   if (isFirefox) {
     try {
       await sessionsTabValues()?.setTabValue?.(tabId, NODE_KEY, nodeId);
