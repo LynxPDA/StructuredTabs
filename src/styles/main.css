@@ -114,9 +114,13 @@ button {
      column itself has to be able to hand its height down. */
   display: flex;
   flex-direction: column;
+  /* Rows are rounded, so they need a gap: at `gap: 0` two highlighted neighbours
+     met at the corner radii and left white wedges between them. The top padding
+     keeps the first row off the toolbar's border. */
+  gap: 2px;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 4px 0 8px;
+  padding: 8px 0;
   position: relative;
 }
 
@@ -274,7 +278,9 @@ button {
 .tree-row-wrap {
   display: block;
   /* The tree column is a flex container, so a block child would shrink to its
-     content; the wrapper must claim the full row width instead. */
+     content; the wrapper must claim the full row width instead. `flex: 0 0 auto`
+     stops the column from stretching short rows to share the free height. */
+  flex: 0 0 auto;
   width: 100%;
   min-width: 0;
 }
@@ -1449,6 +1455,35 @@ button {
   background: var(--bg-alt);
   font-size: 12px;
   cursor: default;
+}
+
+/*
+ * An expanded row and its card read as one object.
+ *
+ * The card used to be a separate rounded block, narrower than the row and with a
+ * gap above it, which made it look unrelated to what it describes. The pair now
+ * shares a background and a border: the row loses its bottom corners, the card
+ * loses its top ones, and the seam between them is gone.
+ */
+.tree-row-wrap.is-expanded {
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  /* The row keeps its own edge-to-edge tint, so the frame has to leave it a
+     pixel of room on each side. */
+  overflow: hidden;
+}
+
+.tree-row-wrap.is-expanded .tree-row {
+  border-radius: 5px 5px 0 0;
+}
+
+.tree-row-wrap.is-expanded .props-drawer {
+  margin: 0;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--bg-alt);
 }
 
 .props-row {

@@ -248,7 +248,7 @@ export function TreeRow(props: TreeRowProps) {
   };
 
   return (
-    <div className="tree-row-wrap">
+    <div className={`tree-row-wrap${expanded ? ' is-expanded' : ''}`}>
       <div
         ref={rowRef}
         className={classes}
