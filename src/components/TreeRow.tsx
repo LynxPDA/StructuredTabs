@@ -385,28 +385,6 @@ export function TreeRow(props: TreeRowProps) {
           </span>
         )}
 
-        {node.type === 'tab' && (
-          <button
-            type="button"
-            className={`row-lock${node.lockUrl ? ' is-locked' : ''}${lockDrifted ? ' is-drifted' : ''}`}
-            title={
-              lockDrifted
-                ? t('tree.lock.drifted')
-                : node.lockUrl
-                  ? t('tree.lock.locked')
-                  : t('tree.lock.unlocked')
-            }
-            aria-pressed={node.lockUrl === true}
-            aria-label={t('tree.lock.unlocked')}
-            onClick={(event) => {
-              event.stopPropagation();
-              onToggleLock(node);
-            }}
-          >
-            <Icon name={node.lockUrl ? 'lock' : 'unlock'} size={10} />
-          </button>
-        )}
-
         {node.type === 'tab' && lockDrifted && (
           <button
             type="button"
@@ -509,6 +487,35 @@ export function TreeRow(props: TreeRowProps) {
         {/* The status dot lives next to the accent stripe, not here. */}
 
         <span className="row-actions">
+          {/*
+            The lock sits first in the action group, not after the title. As a
+            flex child of the row it stood in the leftover space next to the
+            text, so on a wide row it drifted into the middle of nothing and on a
+            narrow one it was pushed against the badges. Here it is a fixed
+            neighbour of the buttons, and the answer to "is this row kept?" is
+            always in the same place.
+          */}
+          {node.type === 'tab' && (
+            <button
+              type="button"
+              className={`row-lock${node.lockUrl ? ' is-locked' : ''}${lockDrifted ? ' is-drifted' : ''}`}
+              title={
+                lockDrifted
+                  ? t('tree.lock.drifted')
+                  : node.lockUrl
+                    ? t('tree.lock.locked')
+                    : t('tree.lock.unlocked')
+              }
+              aria-pressed={node.lockUrl === true}
+              aria-label={t('tree.lock.unlocked')}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleLock(node);
+              }}
+            >
+              <Icon name={node.lockUrl ? 'lock' : 'unlock'} size={10} />
+            </button>
+          )}
           {/*
             The properties toggle is deliberately always visible: it is the only
             way into the card, and hiding it behind a hover made the card look

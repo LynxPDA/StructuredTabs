@@ -1354,42 +1354,35 @@ button {
 /* A pinned node keeps a bookmark: the lock stays visible so the row does not
    look like an ordinary tab that merely refuses to update. */
 /*
- * One glyph carries both the state and the toggle, so an unlocked row must not
- * shout: it stays nearly invisible until the row is hovered.
+ * One glyph carries both the state and the toggle.
+ *
+ * It lives in `.row-actions` now, as the first button of that group, so it is
+ * always on screen and always in the same place.
  */
 .row-lock {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   padding: 0;
   border: none;
   border-radius: 3px;
   background: transparent;
   color: var(--fg-faint);
-  opacity: 0;
   cursor: pointer;
-  transition: opacity 0.12s ease, color 0.12s ease;
-}
-
-.tree-row:hover .row-lock,
-.tree-row.is-selected .row-lock,
-.row-lock.is-locked {
-  opacity: 1;
+  transition: color 0.12s ease, background 0.12s ease;
 }
 
 .row-lock:hover {
-  color: var(--accent);
+  color: var(--fg);
   background: var(--bg-active);
 }
 
-/* A bookmark is a property of the row, so it stays visible without hovering.
-   A muted grey was too easy to mistake for a disabled button, so the pinned
-   state is painted in the accent colour on a tinted pill: "this row is kept"
-   has to be readable at a glance, while an unpinned row shows a faint open
-   shackle only under the pointer. */
+/* The pinned state is painted in the accent colour on a tinted pill: "this row is
+   kept" has to be readable at a glance, while an unpinned row shows a muted open
+   shackle beside the other buttons. */
 .row-lock.is-locked {
   color: var(--accent);
   background: var(--accent-soft);

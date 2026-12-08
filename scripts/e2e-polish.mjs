@@ -147,6 +147,32 @@ try {
   check('the pin button is adjacent to the gear, not lost in the icon row', (pin.gapToGear ?? 99) <= 10, pin.gapToGear);
   check('the pin button is not permanently disabled', pin.disabled === false, pin);
 
+  /* ---------------- the lock lives in the action group ---------------- */
+  // It used to be a flex child of the row, so it sat in the leftover space next
+  // to the title and its position changed with the width of the text. Inside the
+  // action group it has one place on every row.
+  const lock = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('.tree-row')].filter((r) => r.querySelector('.row-lock'));
+    if (rows.length < 2) return { enough: false };
+    const geometry = rows.map((row) => {
+      const box = row.querySelector('.row-lock').getBoundingClientRect();
+      return Math.round(box.right);
+    });
+    const first = rows[0].querySelector('.row-lock');
+    const props = rows[0].querySelector('.row-actions .row-action');
+    return {
+      enough: true,
+      inActions: rows.every((row) => row.querySelector('.row-actions .row-lock') !== null),
+      alignedRight: new Set(geometry).size === 1,
+      leftOfProps: props ? first.getBoundingClientRect().right <= props.getBoundingClientRect().left : false,
+      visibleWithoutHover: getComputedStyle(first).opacity === '1',
+    };
+  });
+  check('the lock is part of the row action group', lock.inActions);
+  check('the lock sits at the same place on every row', lock.alignedRight);
+  check('the lock sits left of the properties toggle', lock.leftOfProps);
+  check('the lock is visible without hovering', lock.visibleWithoutHover);
+
   /* ---------------- active row is distinguishable ---------------- */
   const activeVsHover = await page.evaluate(() => {
     const probe = document.createElement('div');
