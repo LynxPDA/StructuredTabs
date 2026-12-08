@@ -464,6 +464,24 @@ button {
   color: var(--fg-faint);
 }
 
+/*
+ * The drag handle: the type icon, and nothing else.
+ *
+ * The library marks the element it is given as `draggable="true"`, and a native
+ * draggable swallows the text selection inside it. The whole row used to be the
+ * handle, so the title could not be selected and a double-click on it never
+ * arrived. Confining the attribute to a 14px icon leaves the text alone.
+ */
+.row-handle {
+  display: inline-flex;
+  align-items: center;
+  cursor: grab;
+}
+
+.row-handle:active {
+  cursor: grabbing;
+}
+
 .row-title {
   flex: 1 1 auto;
   min-width: 0;
@@ -471,6 +489,14 @@ button {
   white-space: nowrap;
   text-overflow: ellipsis;
   line-height: 1.25;
+  /*
+   * The row sets `user-select: none` so a drag does not smear a selection across
+   * the tree, but that also made the title unselectable — pressing and moving over
+   * the text did nothing at all. A title is text, so it opts back in; the drag is
+   * suppressed separately, in `canDrag`.
+   */
+  user-select: text;
+  cursor: text;
 }
 
 .row-rename {

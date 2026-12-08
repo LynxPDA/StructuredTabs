@@ -51,6 +51,10 @@ export interface TreePanelProps {
   onPickColor: (node: TreeNode, color: AccentKey | undefined) => void;
   expandedId: string | null;
   onToggleExpand: (node: TreeNode) => void;
+  /** Newly created row that should open its rename field; `null` when none is. */
+  renameId: string | null;
+  /** Called once the row has opened that field, so the flag is not reused. */
+  onRenameHandled: () => void;
   knownLabels: string[];
   onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
   onRefreshJira: (node: TreeNode) => void;
@@ -143,6 +147,8 @@ export function TreePanel(props: TreePanelProps) {
     onPickColor,
     expandedId,
     onToggleExpand,
+    renameId,
+    onRenameHandled,
     knownLabels,
     onPatchNode,
     onRefreshJira,
@@ -374,6 +380,8 @@ export function TreePanel(props: TreePanelProps) {
         onPickColor={onPickColor}
         expanded={expandedId === node.id}
         onToggleExpand={onToggleExpand}
+        autoRename={renameId === node.id}
+        onAutoRenameDone={onRenameHandled}
         knownLabels={knownLabels}
         onPatchNode={onPatchNode}
         onRefreshJira={onRefreshJira}

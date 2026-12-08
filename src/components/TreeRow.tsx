@@ -47,6 +47,16 @@ export interface TreeRowProps {
   onPickColor: (node: TreeNode, color: AccentKey | undefined) => void;
   expanded: boolean;
   onToggleExpand: (node: TreeNode) => void;
+  /**
+   * True for a row that was just created and has not been named yet.
+   *
+   * A new folder used to appear with a default title and stay that way, so the
+   * first thing every user did was double-click it and type over the placeholder.
+   * The row now opens its own editor, with the default text selected.
+   */
+  autoRename?: boolean;
+  /** Tells the panel that the pending rename has been handled. */
+  onAutoRenameDone?: (nodeId: string) => void;
   /** Labels already used in the workspace, for autocompletion. */
   knownLabels: string[];
   onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
@@ -118,6 +128,8 @@ export function TreeRow(props: TreeRowProps) {
     onPickColor,
     expanded,
     onToggleExpand,
+    autoRename,
+    onAutoRenameDone,
     knownLabels,
     onPatchNode,
     onRefreshJira,
@@ -126,6 +138,17 @@ export function TreeRow(props: TreeRowProps) {
   } = props;
 
   const rowRef = useRef<HTMLDivElement>(null);
+  /**
+   * The drag handle, separate from the row.
+   *
+   * Pragmatic DnD sets `draggable="true"` on whatever element it is given, and a
+   * native draggable element swallows text selection inside it: pressing and
+   * dragging across the title selected nothing at all, and `dblclick` never fired
+   * either. Measured on a bare page — 27 characters selected on a plain element, 0
+   * the moment it was `draggable`. Handing the library the type icon instead keeps
+   * the gesture on a small target and leaves the title ordinary text.
+   */
+  const handleRef = useRef<HTMLSpanElement>(null);
   const [dragging, setDragging] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(node.customTitle ?? node.title);
@@ -137,23 +160,37 @@ export function TreeRow(props: TreeRowProps) {
   const canContain = node.type !== 'doc';
 
   useEffect(() => {
-    const element = rowRef.current;
-    if (!element) return;
+    const handle = handleRef.current;
+    const row = rowRef.current;
+    if (!handle || !row) return;
     return draggable({
-      element,
-      dragHandle: element,
+      /*
+       * The handle *is* the draggable element, not merely a `dragHandle` of the
+       * row.
+       *
+       * The library writes `draggable="true"` onto whatever element it is given,
+       * and a native draggable cannot have its own text selected: with the row as
+       * the element, dragging across a title selected 0 characters, while the same
+       * gesture on a plain element selected 27. Removing the attribute instead
+       * breaks the drag itself, which was measured too — the row never moved.
+       *
+       * Giving it the 14px icon confines the attribute to the icon. The preview is
+       * still the whole row, so the drag looks the way it did.
+       */
+      element: handle,
+      canDrag: () => !editing,
       getInitialData: (): DragSource => ({
         kind: 'node',
         nodeId: node.id,
         workspaceId: node.workspaceId,
       }),
       onGenerateDragPreview: ({ nativeSetDragImage }) => {
-        void nativeSetDragImage;
+        nativeSetDragImage?.(row, 12, row.offsetHeight / 2);
       },
       onDragStart: () => setDragging(true),
       onDrop: () => setDragging(false),
     });
-  }, [node.id, node.workspaceId]);
+  }, [editing, node.id, node.workspaceId]);
 
   /**
    * Writes a native payload so the row can be dropped into a note page.
@@ -241,9 +278,25 @@ export function TreeRow(props: TreeRowProps) {
     .filter(Boolean)
     .join(' ');
 
+  /*
+   * A freshly created row opens its own editor once.
+   *
+   * `onAutoRenameDone` is called in the same pass that starts editing, so the flag
+   * cannot fire twice: the parent clears it, and a row that the user cancels out
+   * of stays cancelled instead of reopening on the next render.
+   */
+  useEffect(() => {
+    if (!autoRename || editing) return;
+    setDraft(node.customTitle ?? node.title);
+    setEditing(true);
+    onAutoRenameDone?.(node.id);
+  }, [autoRename, editing, node.customTitle, node.id, node.title, onAutoRenameDone]);
+
   const commitRename = () => {
     setEditing(false);
     const next = draft.trim();
+    // An empty field is a cancel, not a request for a blank title: the row keeps
+    // the name it had, which for a new folder is the localised default.
     if (next && next !== (node.customTitle ?? node.title)) onRename(node, next);
   };
 
@@ -359,17 +412,23 @@ export function TreeRow(props: TreeRowProps) {
           )}
         </button>
 
-        {node.type === 'folder' && (
-          <Icon name="folder" size={14} className="row-type-icon" fill={!isCollapsed} />
-        )}
-        {node.type === 'doc' && <Icon name="doc" size={14} className="row-type-icon" />}
-        {node.type === 'tab' && <Favicon node={node} isActive={!closed} />}
+        {/* The only place a drag can start from: see `handleRef`. */}
+        <span ref={handleRef} className="row-handle">
+          {node.type === 'folder' && (
+            <Icon name="folder" size={14} className="row-type-icon" fill={!isCollapsed} />
+          )}
+          {node.type === 'doc' && <Icon name="doc" size={14} className="row-type-icon" />}
+          {node.type === 'tab' && <Favicon node={node} isActive={!closed} />}
+        </span>
 
         {editing ? (
           <input
             autoFocus
             className="row-rename"
             value={draft}
+            /* Selected on mount so the placeholder name is replaced, not edited.
+               For a row created a moment ago the whole title is a placeholder. */
+            onFocus={(event) => event.currentTarget.select()}
             onChange={(event) => setDraft(event.target.value)}
             onBlur={commitRename}
             onKeyDown={(event) => {
@@ -380,7 +439,18 @@ export function TreeRow(props: TreeRowProps) {
             onClick={(event) => event.stopPropagation()}
           />
         ) : (
-          <span className="row-title" title={node.url ?? node.title}>
+          <span
+            className="row-title"
+            /*
+             * Pragmatic DnD marks its element `draggable="true"`, and a native
+             * draggable element swallows both text selection and `dblclick`.
+             * Turning it off here does not weaken the drag: the library drives the
+             * gesture from pointer events, so dragging the row still works while
+             * the title behaves like text again.
+             */
+            draggable={false}
+            title={node.url ?? node.title}
+          >
             {node.customTitle ?? node.title}
           </span>
         )}

@@ -139,6 +139,15 @@ export function App() {
   }, []);
   const dialog = useDialog();
   const [notice, setNotice] = useState<string | null>(null);
+  /**
+   * A row that was created a moment ago and should open its rename field.
+   *
+   * A new folder arrives with a placeholder title; without this the user had to
+   * double-click it to name it, every single time. Only one row can be pending:
+   * creating a second folder moves the flag, which is also what stops the first
+   * from reopening after it was cancelled.
+   */
+  const [renameId, setRenameId] = useState<string | null>(null);
   // Auto-snapshots are read on demand: they only change on a window close or a
   // restore, so a live query would re-render the panel for nothing.
   const [autoSnapshots, setAutoSnapshots] = useState<AutoSnapshot[]>([]);
@@ -620,6 +629,7 @@ export function App() {
       ...(spot.order ? { order: spot.order } : {}),
     });
     selectOnly(created.id);
+    setRenameId(created.id);
   }, [creationSpot, selectOnly, workspaceId]);
 
   const handleAddDoc = useCallback(async () => {
@@ -928,6 +938,8 @@ export function App() {
           onPickColor={(node, color) => void handlePickColor(node, color)}
           expandedId={expandedId}
           onToggleExpand={handleToggleExpand}
+          renameId={renameId}
+          onRenameHandled={() => setRenameId(null)}
           knownLabels={knownLabels}
           onPatchNode={(node, patch) => void handlePatchNode(node, patch)}
           onRefreshJira={(node) => void handleRefreshJira(node)}

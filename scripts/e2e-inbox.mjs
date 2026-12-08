@@ -148,9 +148,12 @@ try {
   // mouse instead. Anything shorter than a few pixels reads as a click.
   const drag = await panel.evaluate(() => {
     const row = document.querySelector('.tree-row');
+    // The gesture starts on the handle: the row is plain text so its title stays
+    // selectable, and only the type icon carries `draggable="true"`.
+    const handle = row?.querySelector('.row-handle');
     const inbox = document.querySelector('.inbox');
-    if (!row || !inbox) return null;
-    const from = row.getBoundingClientRect();
+    if (!row || !handle || !inbox) return null;
+    const from = handle.getBoundingClientRect();
     const to = inbox.getBoundingClientRect();
     return {
       from: { x: from.x + from.width / 2, y: from.y + from.height / 2 },
