@@ -69,7 +69,6 @@ export interface TreeRowProps {
   /** Tells the panel that the pending rename has been handled. */
   onAutoRenameDone?: (nodeId: string) => void;
   /** Labels already used in the workspace, for autocompletion. */
-  knownLabels: string[];
   onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
   onRefreshJira: (node: TreeNode) => void;
   onConfigureJira: (node: TreeNode) => void;
@@ -140,7 +139,6 @@ export function TreeRow(props: TreeRowProps) {
     onToggleExpand,
     autoRename,
     onAutoRenameDone,
-    knownLabels,
     onPatchNode,
     onRefreshJira,
     onConfigureJira,
@@ -589,12 +587,6 @@ export function TreeRow(props: TreeRowProps) {
             {formatIsoDayMonth(node.dueDate)}
           </span>
         )}
-        {node.labels?.length ? (
-          <span className="row-pill" title={node.labels.join(', ')}>
-            {node.labels[0]}
-            {node.labels.length > 1 ? ` +${node.labels.length - 1}` : ''}
-          </span>
-        ) : null}
         {/* The status dot lives next to the accent stripe, not here. */}
 
         <span className="row-actions">
@@ -728,7 +720,6 @@ export function TreeRow(props: TreeRowProps) {
       {expanded && (
         <NodePropsDrawer
           node={node}
-          knownLabels={knownLabels}
           onPatch={(patch) => onPatchNode(node, patch)}
           onClose={() => onToggleExpand(node)}
         />

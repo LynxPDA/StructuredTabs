@@ -78,3 +78,70 @@ export function maskIsoDate(raw: string): string {
   if (digits.length <= 4) return `${digits.slice(0, 2)}.${digits.slice(2)}`;
   return `${digits.slice(0, 2)}.${digits.slice(2, 4)}.${digits.slice(4)}`;
 }
+
+/**
+ * A calendar month as six weeks of days, starting on Monday.
+ *
+ * Six rows is the largest a month needs, so the grid never changes height while
+ * the user pages through it. The days that belong to the neighbouring months are
+ * kept rather than blanked: they let a deadline at the start of a month be
+ * reached without paging back.
+ */
+export interface CalendarCell {
+  /** `YYYY-MM-DD` for the day this cell stands for. */
+  iso: string;
+  /** False for a trailing or leading day of another month. */
+  inMonth: boolean;
+}
+
+/** Formats a year/month/day triple as the stored format, without a Date. */
+function isoFromParts(year: number, month: number, day: number): string {
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/**
+ * Same day arithmetic as `parseIsoDate`, done in local time on purpose.
+ *
+ * `Date.UTC` would make a calendar built in a zone behind UTC show the previous
+ * day, and a picker that is off by one is worse than no picker.
+ */
+export function monthGrid(year: number, month: number): CalendarCell[] {
+  const first = new Date(year, month - 1, 1);
+  // getDay() is 0 for Sunday; the grid starts on Monday, so Sunday becomes 6.
+  const offset = (first.getDay() + 6) % 7;
+  const cells: CalendarCell[] = [];
+  for (let index = 0; index < 42; index += 1) {
+    const day = new Date(year, month - 1, 1 - offset + index);
+    cells.push({
+      iso: isoFromParts(day.getFullYear(), day.getMonth() + 1, day.getDate()),
+      inMonth: day.getMonth() === month - 1 && day.getFullYear() === year,
+    });
+  }
+  return cells;
+}
+
+/** Moves an `YYYY-MM-DD` by a number of days, staying in local time. */
+export function shiftIsoDays(iso: string, days: number): string {
+  const match = ISO.exec(iso);
+  if (!match) return iso;
+  const [, year = '', month = '', day = ''] = match;
+  const shifted = new Date(Number(year), Number(month) - 1, Number(day) + days);
+  return isoFromParts(shifted.getFullYear(), shifted.getMonth() + 1, shifted.getDate());
+}
+
+/** Steps a year/month pair by whole months, carrying the year over. */
+export function shiftMonth(
+  year: number,
+  month: number,
+  delta: number,
+): { year: number; month: number } {
+  const zeroBased = year * 12 + (month - 1) + delta;
+  return { year: Math.floor(zeroBased / 12), month: (zeroBased % 12) + 1 };
+}
+
+/** Splits the stored format into the parts a month grid needs. */
+export function isoParts(iso: string): { year: number; month: number; day: number } | null {
+  const match = ISO.exec(iso);
+  if (!match) return null;
+  return { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) };
+}

@@ -1515,7 +1515,13 @@ button {
      left margin would push it past the panel edge on the right. */
   margin: 2px 8px 6px 22px;
   box-sizing: border-box;
-  overflow: hidden;
+  /*
+   * Not `hidden`: the date picker is an overlay that hangs below the card, and
+   * clipping here cut the calendar in half — the row of days ended at the card's
+   * edge and the Today/Clear buttons were never visible at all. Children keep
+   * their own radii, so nothing needs the clip to stay inside the rounded corner.
+   */
+  overflow: visible;
   padding: 8px 9px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -1536,9 +1542,13 @@ button {
   background: var(--bg-alt);
   border: 1px solid var(--border);
   border-radius: 6px;
-  /* The row keeps its own edge-to-edge tint, so the frame has to leave it a
-     pixel of room on each side. */
-  overflow: hidden;
+  /*
+   * `visible`, not `hidden`: the date picker is an overlay that hangs below the
+   * card, and the clip here cut the calendar at the card's edge — the last weeks
+   * of the month and the Today/Clear buttons were never visible. The row inside
+   * already has its own top corners rounded, so nothing spills past the frame.
+   */
+  overflow: visible;
 }
 
 .tree-row-wrap.is-expanded .tree-row {
@@ -1651,68 +1661,169 @@ button {
   color: var(--fg-faint);
 }
 
-.props-labels {
-  word-break: break-word;
+/* The day field and its picker sit in one box so the button belongs to the
+   input instead of looking like a third date in the row. */
+.props-date {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 3px;
   min-width: 0;
 }
 
-.props-chip {
+.props-date__pick {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 1px 4px 1px 6px;
-  border-radius: 9px;
-  background: var(--bg-hover);
-  color: var(--fg-dim);
-  font-size: 11px;
-}
-
-.props-chip__x {
-  display: inline-flex;
-  padding: 1px;
-  border: none;
-  border-radius: 50%;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 2px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
   background: transparent;
   color: var(--fg-faint);
   cursor: pointer;
 }
 
-.props-chip__x:hover {
-  color: var(--danger);
+.props-date__pick:hover,
+.props-date__pick.is-on {
+  border-color: var(--border);
+  color: var(--accent);
 }
 
-.props-input--label {
-  flex: 1 1 60px;
-  border-color: transparent;
-  background: transparent;
+/*
+ * The month grid.
+ *
+ * `.props-drawer` sets `overflow: hidden` and `.app__tree` hides horizontal
+ * overflow, so the panel is positioned against `.props-date` and sized to stay
+ * inside the card: 7 columns of 24px plus padding is 194px, which fits the
+ * narrowest card the sidebar can produce. Opening downwards covers the rows
+ * below rather than the fields above, which is where the eye already is.
+ */
+.calendar {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 0;
+  z-index: 30;
+  width: 194px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
 }
 
-.props-suggest {
+/* Opens leftwards when the field is near the right edge, and upwards when the
+   card is near the bottom of the window. */
+.calendar.is-flipped-x {
+  left: auto;
+  right: 0;
+}
+
+.calendar.is-flipped-y {
+  top: auto;
+  bottom: calc(100% + 3px);
+}
+
+.calendar__head {
   display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
-  margin: 2px 0 0 64px;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 4px;
 }
 
-.props-suggest__item {
-  padding: 1px 6px;
-  border: 1px dashed var(--border);
-  border-radius: 9px;
+.calendar__label {
+  flex: 1 1 auto;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.calendar__nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
   background: transparent;
   color: var(--fg-dim);
+  cursor: pointer;
+}
+
+.calendar__prev {
+  transform: rotate(180deg);
+}
+
+.calendar__nav:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.calendar__week,
+.calendar__grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 1px;
+}
+
+.calendar__dow {
+  text-align: center;
+  font-size: 9.5px;
+  color: var(--fg-faint);
+  text-transform: uppercase;
+  padding-bottom: 2px;
+}
+
+.calendar__day {
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
   font: inherit;
   font-size: 11px;
   cursor: pointer;
 }
 
-.props-suggest__item:hover {
-  border-color: var(--accent);
+.calendar__day:hover {
+  background: var(--bg-hover);
+}
+
+.calendar__day.is-outside {
+  color: var(--fg-faint);
+}
+
+.calendar__day.is-today {
+  box-shadow: inset 0 0 0 1px var(--border-strong, var(--border));
+}
+
+.calendar__day.is-selected {
+  background: var(--accent);
+  color: #fff;
+}
+
+.calendar__day.is-active:not(.is-selected) {
+  background: var(--accent-soft);
   color: var(--accent);
+}
+
+.calendar__foot {
+  display: flex;
+  gap: 4px;
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--border);
+}
+
+.calendar__foot .props-action {
+  flex: 1 1 auto;
 }
 
 .props-colors {
@@ -1766,7 +1877,8 @@ button {
   color: var(--accent);
 }
 
-/* Row pills: the first label plus a count, a deadline, a note mark. */
+/* Pills on a row: a deadline and a note mark. They stay in the flow so the
+   title never reflows when the pointer passes over the action overlay. */
 .row-pill {
   flex: 0 0 auto;
   max-width: 90px;
@@ -1932,27 +2044,46 @@ button {
   flex-direction: column;
 }
 
+/*
+ * One row, scrollable sideways.
+ *
+ * With `flex-wrap: wrap` the bar was 54px tall and mostly empty: the link button
+ * was pushed to a second row on its own, and its separator stayed behind on the
+ * first row at x=12, to the left of the only button it was meant to divide. A
+ * single row that scrolls keeps every separator next to its group and gives the
+ * note 22px of height back.
+ */
 .wysiwyg__bar {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 1px;
-  padding: 4px 8px;
+  flex-wrap: nowrap;
+  gap: 0;
+  padding: 4px 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
   border-bottom: 1px solid var(--border);
   background: var(--bg-alt);
+  /* A scrollbar under a 24px bar is taller than the bar. */
+  scrollbar-width: none;
+}
+
+.wysiwyg__bar::-webkit-scrollbar {
+  display: none;
 }
 
 .wysiwyg__group {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 1px;
+  gap: 0;
 }
 
 .wysiwyg__sep {
+  flex: 0 0 auto;
   width: 1px;
-  height: 14px;
-  margin: 0 4px;
+  align-self: stretch;
+  margin: 2px 2px;
   background: var(--border);
 }
 
@@ -1969,6 +2100,103 @@ button {
 .wysiwyg__button:hover {
   background: var(--bg-hover);
   color: var(--fg);
+}
+
+/*
+ * The pickers hang below the toolbar.
+ *
+ * A popover inside a scroll container is clipped by it, and the bar has to
+ * scroll at narrow widths. `position: absolute` against the bar would therefore
+ * be cut off at the bar's bottom edge, so these are anchored to `.wysiwyg`
+ * (which is not a scroll box) and pinned just under the bar instead.
+ */
+.table-pop {
+  position: absolute;
+  top: 34px;
+  right: 8px;
+  z-index: 40;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
+}
+
+.table-pop__grid {
+  display: grid;
+  grid-template-columns: repeat(6, 20px);
+  gap: 2px;
+}
+
+.table-pop__cell {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-alt);
+  cursor: pointer;
+}
+
+.table-pop__cell:hover,
+.table-pop__cell.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.table-pop__size {
+  margin-top: 4px;
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--fg-dim);
+}
+
+.table-pop--menu {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 178px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.table-pop__item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 11.5px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.table-pop__item:hover {
+  background: var(--bg-hover);
+}
+
+.table-pop__item.is-danger {
+  color: var(--danger);
+}
+
+.table-pop__item.is-danger:hover {
+  background: rgba(209, 36, 47, 0.12);
+}
+
+/* Cells were 60×45 because a paragraph inside them keeps its 0.5em margin. */
+.wysiwyg__surface th p,
+.wysiwyg__surface td p {
+  margin: 0;
+}
+
+.wysiwyg__surface th,
+.wysiwyg__surface td {
+  min-width: 80px;
 }
 
 .wysiwyg__button.is-on {

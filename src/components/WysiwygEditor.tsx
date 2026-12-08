@@ -20,6 +20,7 @@ import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table
 import { Markdown } from '@tiptap/markdown';
 import type { Editor } from '@tiptap/react';
 import { Icon } from './Icon';
+import { TableMenu, TablePicker } from './TableTools';
 import { NODE_DRAG_TYPE, markdownForPayload, parseDragPayload } from '@/lib/markdown-insert';
 import { t, type TranslationKey } from '@/lib/i18n';
 
@@ -141,15 +142,9 @@ const GROUPS: ReadonlyArray<
     },
   ],
   [
-    {
-      id: 'table',
-      label: 'note.table',
-      icon: 'table',
-      isActive: (editor) => editor.isActive('table'),
-      run: (editor) =>
-        editor.chain().focus().insertTable({ rows: 2, cols: 2, withHeaderRow: true }).run(),
-    },
-    // The link lives outside this table: it needs an input, not a click.
+    // The table button lives outside this list: it opens a size picker rather
+    // than running a command, and it is the only button whose job depends on
+    // where the cursor is.
   ],
 ];
 
@@ -160,6 +155,10 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
   const [dropActive, setDropActive] = useState(false);
   /** Open link popover, seeded with the address already under the cursor. */
   const [linkDraft, setLinkDraft] = useState<string | null>(null);
+  /** Open table size picker, before a table exists. */
+  const [tablePicker, setTablePicker] = useState(false);
+  /** Open table menu, while the cursor is inside a table. */
+  const [tableMenu, setTableMenu] = useState(false);
 
   const extensions = useMemo(
     () => [
@@ -170,7 +169,9 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
       TaskList,
       TaskItem.configure({ nested: true }),
       Link.configure({ openOnClick: false, autolink: true }),
-      Table.configure({ resizable: false }),
+      // Resizable so a column can be fitted to its content: without handles
+      // every column took the same width and a long value wrapped into a tower.
+      Table.configure({ resizable: true }),
       TableRow,
       TableHeader,
       TableCell,
@@ -287,6 +288,43 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
         ))}
         <div className="wysiwyg__group">
           <span className="wysiwyg__sep" />
+          {/*
+            One button, two jobs: before a table it asks how big the table should
+            be, inside one it offers the row and column commands. A separate menu
+            for each would have doubled the bar.
+          */}
+          <button
+            type="button"
+            className={`wysiwyg__button${
+              editor.isActive('table') || tablePicker || tableMenu ? ' is-on' : ''
+            }`}
+            title={editor.isActive('table') ? t('note.tableMenu') : t('note.tableInsert')}
+            aria-label={editor.isActive('table') ? t('note.tableMenu') : t('note.tableInsert')}
+            aria-expanded={tablePicker || tableMenu}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (editor.isActive('table')) {
+                setTableMenu((current) => !current);
+                setTablePicker(false);
+              } else {
+                setTablePicker((current) => !current);
+                setTableMenu(false);
+              }
+            }}
+          >
+            <Icon name="table" size={13} />
+          </button>
+          {tablePicker && (
+            <TablePicker
+              onPick={(rows, cols) => {
+                editor.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run();
+              }}
+              onClose={() => setTablePicker(false)}
+            />
+          )}
+          {tableMenu && (
+            <TableMenu editor={editor} onClose={() => setTableMenu(false)} />
+          )}
           <button
             type="button"
             className={`wysiwyg__button${editor.isActive('link') ? ' is-on' : ''}`}

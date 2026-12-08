@@ -53,7 +53,6 @@ export interface TreePanelProps {
   renameId: string | null;
   /** Called once the row has opened that field, so the flag is not reused. */
   onRenameHandled: () => void;
-  knownLabels: string[];
   onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
   onRefreshJira: (node: TreeNode) => void;
   onConfigureJira: (node: TreeNode) => void;
@@ -145,7 +144,6 @@ export function TreePanel(props: TreePanelProps) {
     onToggleExpand,
     renameId,
     onRenameHandled,
-    knownLabels,
     onPatchNode,
     onRefreshJira,
     onConfigureJira,
@@ -391,7 +389,6 @@ export function TreePanel(props: TreePanelProps) {
         onToggleExpand={onToggleExpand}
         autoRename={renameId === node.id}
         onAutoRenameDone={onRenameHandled}
-        knownLabels={knownLabels}
         onPatchNode={onPatchNode}
         onRefreshJira={onRefreshJira}
         onConfigureJira={onConfigureJira}

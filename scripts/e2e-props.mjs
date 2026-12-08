@@ -148,16 +148,22 @@ try {
   check('the start date is saved', dated?.startDate === '2026-01-05', dated?.startDate);
   check('the due date is saved', dated?.dueDate === '2026-01-19', dated?.dueDate);
 
-  // Label via Enter.
-  await panel.evaluate(() => {
-    const input = document.querySelector('.props-input--label');
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-    setter.call(input, 'release');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  });
-  await new Promise((r) => setTimeout(r, 500));
-  check('a label is saved', (await nodeOf('План спринта'))?.labels?.includes('release'));
+  /*
+   * The labels field is gone, and gone is what gets checked.
+   *
+   * Removing a promise without checking it stayed removed is how it comes back:
+   * the property still exists on the node, so a stray re-render or a merge that
+   * resurrects the old block would be silent.
+   */
+  check(
+    'the labels field is gone from the card',
+    (await panel.evaluate(() => ({
+      chips: document.querySelectorAll('.props-chip').length,
+      input: document.querySelectorAll('.props-input--label').length,
+      row: document.querySelectorAll('.props-labels').length,
+    }))).input === 0,
+    await panel.evaluate(() => document.querySelector('.props-drawer')?.textContent?.includes('Лейблы')),
+  );
 
   // The note is debounced; wait past it.
   await panel.evaluate(() => {
@@ -179,7 +185,16 @@ try {
     return [...(row?.querySelectorAll('.row-pill') ?? [])].map((p) => p.textContent);
   });
   check('the row shows a day-first due pill', pills.some((p) => p.includes('19.01')), pills.join(' | '));
-  check('the row shows a label pill', pills.some((p) => p.includes('release')), pills.join(' | '));
+  /*
+   * No label pill either: the row used to show the first label next to the
+   * title, and that was the second place labels appeared. A pill that outlived
+   * the field would be a label the user cannot see, edit or remove.
+   */
+  check(
+    'the row shows no label pill',
+    !pills.some((p) => p.includes('release')),
+    pills.join(' | '),
+  );
 
   // Searching by a label must find the row. The search row is behind the
   // filter toggle now, so it has to be revealed first.
@@ -200,7 +215,16 @@ try {
   const found = await panel.evaluate(() =>
     [...document.querySelectorAll('.tree-row')].map((r) => r.textContent),
   );
-  check('a label is searchable', found.some((t) => t.includes('План спринта')), `${found.length} rows`);
+  /*
+   * Search no longer matches a label, because nothing can set one any more. The
+   * check is inverted rather than deleted: it documents that the label stopped
+   * being a way to find a row, which is the visible half of removing it.
+   */
+  check(
+    'a label is no longer searchable',
+    !found.some((t) => t.includes('План спринта')),
+    `${found.length} rows`,
+  );
 
   check('no page errors in panel', errors.length === 0, errors.join('; '));
 } finally {

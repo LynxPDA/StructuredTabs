@@ -127,8 +127,13 @@ export function EditorPage({ docId }: EditorPageProps) {
     setSavedAt(Date.now());
   }, [doc, docId, title]);
 
+  /*
+   * The tab is called after the note and nothing else. A `— StructuredTabs`
+   * suffix told the reader what they had just installed, on every note, forever,
+   * and it pushed the part that differs off the end of a narrow sidebar tab.
+   */
   useEffect(() => {
-    if (doc) document.title = `${doc.title} — StructuredTabs`;
+    if (doc) document.title = doc.title;
   }, [doc]);
 
   // The first settings read arrives after mount; follow it unless the user has

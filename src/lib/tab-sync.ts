@@ -307,16 +307,23 @@ export function createTabSync(): Promise<void> {
       patch.lastKnownFavIconUrl = icon;
     }
     /*
-     * The title follows the tab, pinned or not.
+     * The title follows the tab — for a tab row.
      *
      * Pinning used to freeze it, which meant a row filed while the page showed an
-     * error kept that error as its name for good — the tab had recovered, the tree
+     * error kept that error as its name for good: the tab had recovered, the tree
      * had not. A pin is about the row surviving its tab closing; what the row is
      * called belongs to the tab. `customTitle` is the one thing that still wins,
      * because that is the user typing a name on purpose.
+     *
+     * A `doc` row is the exception, and it is a bug to forget it. Its browser tab
+     * is this extension's own note page, whose title is the note's name, so copying
+     * the tab title back looked harmless — until a page loaded before the note did
+     * and the row was renamed to whatever `document.title` happened to be at that
+     * moment, which was the extension's own name. The note's name is the user's, and
+     * the page reads it; it never writes it back.
      */
     const title = tab.title ?? info.title;
-    if (title != null && title !== node.title && !node.customTitle) {
+    if (node.type === 'tab' && title != null && title !== node.title && !node.customTitle) {
       patch.title = title;
     }
     if (tab.discarded) patch.tabState = 'discarded';

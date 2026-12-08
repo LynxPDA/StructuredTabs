@@ -246,6 +246,48 @@ describe('closeSubtree', () => {
  * `lockUrl` freezing both fields, plus Firefox omitting `favIconUrl` from
  * `changeInfo` — the icon was read from the diff instead of from the tab.
  */
+describe('a labelled row without a pin', () => {
+  /*
+   * The labels field left the properties card in this iteration. The property
+   * stayed, and so did its meaning: a labelled row is work the user means to
+   * keep, so closing the tab must not take the row with it. This is the check
+   * that removing the editor did not remove the protection.
+   */
+  it('survives its tab closing on the strength of a label alone', async () => {
+    await sync.createTabSync();
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Labelled',
+      url: 'https://labelled.example/',
+    });
+    await actions.updateNode(node.id, { labels: ['kept'] });
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: 'https://labelled.example/',
+      title: 'Labelled',
+      active: true,
+    });
+    await actions.bindTab(tab.id, node.id, tab);
+    await fake.onRemoved.emit(tab.id);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    /*
+     * Touching a property pins the row on purpose (`withPinnedMetadata`), so a
+     * label alone already guarantees a saved row and this check would pass with
+     * the protection removed. Clearing the pin first is what makes it a check of
+     * `hasUserMetadata`: the label is all that is left holding the row.
+     */
+    await db.nodes.update(node.id, { lockUrl: false });
+
+    const stored = await db.nodes.get(node.id);
+    expect(stored?.labels).toEqual(['kept']);
+    expect(stored?.tabState).toBe('saved');
+    expect(stored?.lockUrl).toBe(false);
+  });
+});
+
 describe('a pinned row keeps up with its tab', () => {
   it('takes the new title when a pinned tab finally loads', async () => {
     await sync.createTabSync();

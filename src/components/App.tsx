@@ -375,11 +375,6 @@ export function App() {
   /** Which row has its properties card open; only one at a time. */
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  const knownLabels = useMemo(
-    () => [...new Set(nodes.flatMap((node) => node.labels ?? []))].sort((a, b) => a.localeCompare(b)),
-    [nodes],
-  );
-
   const handleToggleExpand = useCallback((node: TreeNode) => {
     setExpandedId((current) => (current === node.id ? null : node.id));
   }, []);
@@ -912,7 +907,6 @@ export function App() {
           onToggleExpand={handleToggleExpand}
           renameId={renameId}
           onRenameHandled={() => setRenameId(null)}
-          knownLabels={knownLabels}
           onPatchNode={(node, patch) => void handlePatchNode(node, patch)}
           onRefreshJira={(node) => void handleRefreshJira(node)}
           onConfigureJira={handleConfigureJira}

@@ -156,4 +156,6 @@ The suites run against a real IndexedDB implementation (`fake-indexeddb`) and an
 
 ## Privacy
 
-Everything stays in local IndexedDB. There are no network requests, no analytics and no remote code; the extension only asks for `tabs`, `storage`, `unlimitedStorage`, `sessions` (Firefox) and `sidePanel` (Chromium).
+Everything stays in local IndexedDB — one database named `structuredtabs`, holding workspaces, nodes, note bodies, tab bindings, settings and the five automatic snapshots. There are no network requests, no analytics and no remote code; the extension only asks for `tabs`, `storage`, `unlimitedStorage`, `sessions` (Firefox) and `sidePanel` (Chromium).
+
+That has one consequence worth stating plainly: **uninstalling the extension deletes the data.** The database lives inside the browser profile under the extension's own origin, and the browser removes it with the add-on. Updating the extension keeps everything, and the automatic snapshots cover a mistaken deletion, but nothing survives an uninstall and there is no sync. Export a workspace to ZIP, or take a full backup, if the structure is work you would miss. A future iteration may sync, but data of this shape (Markdown notes, a tree, pinned addresses) does not fit `storage.sync`, whose whole quota is 100 KB.

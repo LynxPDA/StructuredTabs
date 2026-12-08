@@ -106,6 +106,34 @@ try {
     await new Promise((r) => setTimeout(r, 900));
     await editorPage.screenshot({ path: path.join(OUT, '03-editor.png') });
     console.log('saved docs/screens/03-editor.png');
+
+    /*
+     * The note toolbar at panel width, then a table with its commands open. The
+     * toolbar was two rows with a separator dividing nothing, and a table could
+     * not be resized or extended at all; both are visible at a glance here.
+     */
+    await editorPage.setViewport({ width: 380, height: 760, deviceScaleFactor: 2 });
+    await new Promise((r) => setTimeout(r, 400));
+    await editorPage.screenshot({ path: path.join(OUT, '09-toolbar.png') });
+    console.log('saved docs/screens/09-toolbar.png');
+
+    await editorPage.evaluate(() => {
+      const button = [...document.querySelectorAll('.wysiwyg__button')].find(
+        (b) => (b.getAttribute('title') ?? '').startsWith('Вставить таблицу'),
+      );
+      button?.click();
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    await editorPage.evaluate(() => {
+      const cell = document.querySelectorAll('.table-pop__cell')[3 * 6 + 2];
+      cell?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    await editorPage.screenshot({ path: path.join(OUT, '10-table-picker.png') });
+    console.log('saved docs/screens/10-table-picker.png');
+
+    await editorPage.setViewport({ width: 1100, height: 760, deviceScaleFactor: 2 });
+    await new Promise((r) => setTimeout(r, 300));
     await editorPage.bringToFront();
   } else {
     console.log('note page did not open');
@@ -150,13 +178,24 @@ try {
   }
   await shot('06-row-actions');
 
-  // The properties card, glued to its row.
+  // The properties card, glued to its row, and the date picker over it.
   await page.evaluate(() => {
     const row = [...document.querySelectorAll('.tree-row')].find((r) => r.querySelector('.row-lock'));
     row?.querySelector('.row-actions .row-action')?.click();
   });
   await new Promise((r) => setTimeout(r, 600));
   await shot('07-props');
+
+  /*
+   * The date picker, because it is the one thing here that hangs outside the
+   * card it belongs to: if the clip comes back, this is the screenshot that shows
+   * a half-drawn month.
+   */
+  await page.evaluate(() => document.querySelector('.props-date__pick')?.click());
+  await new Promise((r) => setTimeout(r, 400));
+  await shot('08-calendar');
+  await page.keyboard.press('Escape');
+  await new Promise((r) => setTimeout(r, 200));
 
   const metrics = await page.evaluate(() => ({
     rows: document.querySelectorAll('.tree-row').length,

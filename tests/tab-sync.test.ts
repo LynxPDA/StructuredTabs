@@ -179,6 +179,43 @@ describe('tab lifecycle', () => {
   });
 });
 
+describe('a note row and its page', () => {
+  /*
+   * A `doc` row is bound to the note page the extension itself opens, so its
+   * browser tab has a title — the note's name — and copying that title back
+   * produced the strangest bug of the iteration: a note called "План спринта"
+   * showed "StructuredTabs" in its header, because the page had loaded before the
+   * note and its `document.title` was still the extension's placeholder. The
+   * note's name belongs to the user, and the page only reads it.
+   */
+  it('does not take its name from the note page tab', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'doc',
+      title: 'План спринта',
+      docContent: '# План спринта\n',
+    });
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: `moz-extension://test/editor.html?docId=${node.docId}`,
+      title: 'StructuredTabs',
+      active: true,
+    });
+    await actions.bindTab(tab.id, node.id, tab);
+    await startSync();
+
+    await fake.onUpdated.emit(
+      tab.id,
+      { title: 'StructuredTabs' },
+      { ...tab, title: 'StructuredTabs' },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    expect((await db.nodes.get(node.id))?.title).toBe('План спринта');
+  });
+});
+
 describe('restart reconciliation', () => {
   it('rebinds open tabs by url and marks the rest as sleeping', async () => {
     const openNode = await actions.createNode({

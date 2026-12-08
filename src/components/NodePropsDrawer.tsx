@@ -10,8 +10,9 @@
  * an English Chromium no matter what the extension said. The stored value stays
  * `YYYY-MM-DD`; only the two visible fields deal in the day-first order.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
+import { CalendarPopover } from './CalendarPopover';
 import { ACCENT_COLORS, ACCENT_KEYS, accentLabel, isAccentKey } from '@/lib/colors';
 import { formatIsoDate, maskIsoDate, parseIsoDate, todayIso } from '@/lib/dates';
 import { t } from '@/lib/i18n';
@@ -19,8 +20,6 @@ import { STATUS_ORDER, type TreeNode } from '@/lib/types';
 
 export interface NodePropsDrawerProps {
   node: TreeNode;
-  /** Labels already used in the workspace, for autocompletion. */
-  knownLabels: string[];
   onPatch: (patch: Partial<TreeNode>) => void;
   onClose: () => void;
 }
@@ -35,6 +34,7 @@ function DateField(props: {
   const { value, label, overdue, onChange } = props;
   const [draft, setDraft] = useState(formatIsoDate(value));
   const [invalid, setInvalid] = useState(false);
+  const [open, setOpen] = useState(false);
   const focused = useRef(false);
 
   // Adopt an outside change — a Jira sync, a restored backup — unless the field
@@ -62,60 +62,80 @@ function DateField(props: {
   };
 
   return (
-    <input
-      className={`props-input props-input--date${overdue ? ' is-overdue' : ''}${
-        invalid ? ' is-invalid' : ''
-      }`}
-      value={draft}
-      placeholder={t('props.datePlaceholder')}
-      title={invalid ? label : overdue ? t('props.overdue') : label}
-      aria-label={label}
-      aria-invalid={invalid || undefined}
-      inputMode="numeric"
-      onFocus={() => {
-        focused.current = true;
-      }}
-      onChange={(event) => setDraft(maskIsoDate(event.target.value))}
-      onBlur={(event) => {
-        focused.current = false;
-        commit(event.target.value);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') event.currentTarget.blur();
-        if (event.key === 'Escape') {
-          setDraft(formatIsoDate(value));
-          setInvalid(false);
-          event.currentTarget.blur();
-        }
-      }}
-    />
+    <div className="props-date">
+      <input
+        className={`props-input props-input--date${overdue ? ' is-overdue' : ''}${
+          invalid ? ' is-invalid' : ''
+        }`}
+        value={draft}
+        placeholder={t('props.datePlaceholder')}
+        title={invalid ? label : overdue ? t('props.overdue') : label}
+        aria-label={label}
+        aria-invalid={invalid || undefined}
+        inputMode="numeric"
+        onFocus={() => {
+          focused.current = true;
+        }}
+        onChange={(event) => setDraft(maskIsoDate(event.target.value))}
+        onBlur={(event) => {
+          focused.current = false;
+          commit(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+          if (event.key === 'Escape') {
+            setDraft(formatIsoDate(value));
+            setInvalid(false);
+            event.currentTarget.blur();
+          }
+        }}
+      />
+      {/*
+        The button opens its own month grid rather than `input[type=date]`: the
+        native control renders in the engine's locale, which put the month first
+        on an English Chromium and made the field disagree with the mask.
+      */}
+      <button
+        type="button"
+        className={`props-date__pick${open ? ' is-on' : ''}`}
+        title={t('props.calendar')}
+        aria-label={t('props.calendar')}
+        aria-expanded={open}
+        // `preventDefault` keeps focus in the text field, so opening the grid
+        // does not fire the blur that commits a half-typed date.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <Icon name="calendar" size={11} />
+      </button>
+      {open && (
+        <CalendarPopover
+          value={value}
+          onPick={(iso) => {
+            setDraft(formatIsoDate(iso));
+            setInvalid(false);
+            onChange(iso);
+          }}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </div>
   );
 }
 
 export function NodePropsDrawer(props: NodePropsDrawerProps) {
-  const { node, knownLabels, onPatch, onClose } = props;
+  const { node, onPatch, onClose } = props;
   const [note, setNote] = useState(node.inlineNote ?? '');
-  const [labelDraft, setLabelDraft] = useState('');
   const noteTimer = useRef<number | null>(null);
 
   // A different row reuses this component; reset the drafts with it.
   useEffect(() => {
     setNote(node.inlineNote ?? '');
-    setLabelDraft('');
   }, [node.id, node.inlineNote]);
 
   useEffect(() => () => {
     if (noteTimer.current !== null) window.clearTimeout(noteTimer.current);
   }, []);
-
-  const labels = node.labels ?? [];
-  const suggestions = useMemo(() => {
-    const query = labelDraft.trim().toLowerCase();
-    if (!query) return [];
-    return knownLabels
-      .filter((label) => label.toLowerCase().includes(query) && !labels.includes(label))
-      .slice(0, 6);
-  }, [labelDraft, knownLabels, labels]);
 
   const overdue = Boolean(
     node.dueDate && node.dueDate < todayIso() && node.status !== 'done',
@@ -127,18 +147,6 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
     noteTimer.current = window.setTimeout(() => {
       onPatch({ inlineNote: value.trim() ? value : undefined });
     }, 300);
-  };
-
-  const addLabel = (label: string) => {
-    const clean = label.trim();
-    if (!clean || labels.includes(clean)) return;
-    onPatch({ labels: [...labels, clean] });
-    setLabelDraft('');
-  };
-
-  const removeLabel = (label: string) => {
-    const next = labels.filter((item) => item !== label);
-    onPatch({ labels: next.length ? next : undefined });
   };
 
   return (
@@ -200,55 +208,6 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
             onChange={(value) => onPatch({ dueDate: value })}
           />
         </div>
-      </div>
-
-      <div className="props-row">
-        <span className="props-label">{t('props.labels')}</span>
-        <div className="props-labels">
-          {labels.map((label) => (
-            <span key={label} className="props-chip">
-              {label}
-              <button
-                type="button"
-                className="props-chip__x"
-                title={t('props.removeLabel')}
-                onClick={() => removeLabel(label)}
-              >
-                <Icon name="close" size={9} />
-              </button>
-            </span>
-          ))}
-          <input
-            className="props-input props-input--label"
-            value={labelDraft}
-            placeholder={labels.length ? '' : t('props.addLabel')}
-            onChange={(event) => setLabelDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                addLabel(labelDraft);
-              } else if (event.key === 'Backspace' && !labelDraft) {
-                // Backspace on an empty field drops the last chip, like a token input.
-                const last = labels[labels.length - 1];
-                if (last) removeLabel(last);
-              }
-            }}
-          />
-        </div>
-        {suggestions.length > 0 && (
-          <div className="props-suggest">
-            {suggestions.map((label) => (
-              <button
-                key={label}
-                type="button"
-                className="props-suggest__item"
-                onClick={() => addLabel(label)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
       {/*
