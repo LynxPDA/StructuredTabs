@@ -171,7 +171,7 @@ export function Toolbar(props: ToolbarProps) {
           title={t('toolbar.newTab')}
           onClick={onAddTab}
         >
-          <Icon name="tab-plus" size={13} />
+          <Icon name="tab" size={13} />
         </button>
         <button
           type="button"
@@ -179,7 +179,7 @@ export function Toolbar(props: ToolbarProps) {
           title={t('toolbar.newFolder')}
           onClick={onAddFolder}
         >
-          <Icon name="folder-plus" size={13} />
+          <Icon name="folder" size={13} />
         </button>
         <button
           type="button"
@@ -187,7 +187,7 @@ export function Toolbar(props: ToolbarProps) {
           title={t('toolbar.newDoc')}
           onClick={onAddDoc}
         >
-          <Icon name="doc-plus" size={13} />
+          <Icon name="doc" size={13} />
         </button>
         <button
           type="button"

@@ -21,10 +21,18 @@ const paths: Record<string, string> = {
   upload: 'M10 16.5v-9M6.5 10.5 10 7l3.5 3.5M4 4h12',
   link: 'M8.5 11.5a3 3 0 0 0 4.24 0l2.12-2.12a3 3 0 0 0-4.24-4.24L9.5 6.26M11.5 8.5a3 3 0 0 0-4.24 0L5.14 10.62a3 3 0 0 0 4.24 4.24l1.12-1.12',
   layout: 'M3.5 5.75A1.75 1.75 0 0 1 5.25 4h9.5a1.75 1.75 0 0 1 1.75 1.75v8.5A1.75 1.75 0 0 1 14.75 16h-9.5a1.75 1.75 0 0 1-1.75-1.75zM3.5 8h13M8 8v8',
-  'folder-plus': 'M3 6.75A1.75 1.75 0 0 1 4.75 5h3.4c.46 0 .9.18 1.23.5l.87.75h5.05A1.75 1.75 0 0 1 17 8v8.25A1.75 1.75 0 0 1 15.25 18H4.75A1.75 1.75 0 0 1 3 16.25zM10 10.5v5M7.5 13h5',
-  // A fresh browser tab: a page with a plus, matching `doc-plus`'s weight.
-  'tab-plus': 'M3.5 5.75A1.75 1.75 0 0 1 5.25 4h9.5a1.75 1.75 0 0 1 1.75 1.75v1.5M3.5 5.75v8.5A1.75 1.75 0 0 0 5.25 16h6M3.5 8h13M13 12.25v5M10.5 14.75h5',
-  'doc-plus': 'M5.5 2.75A1.75 1.75 0 0 1 7.25 1h4.19c.46 0 .9.18 1.23.51l3.32 3.32c.33.33.51.77.51 1.23v9.19A1.75 1.75 0 0 1 14.75 17H7.25a1.75 1.75 0 0 1-1.75-1.75zM11 1.75V5.5c0 .41.34.75.75.75h3.5M10 10v4.5M7.75 12.25h4.5',
+  /*
+   * Plain shapes for the toolbar's create buttons.
+   *
+   * These were `folder-plus`, `doc-plus` and a page-with-a-plus: three plus signs
+   * in a row at 13px read as a row of dots rather than as three different things,
+   * and the label under the pointer already says "new". Without the plus the
+   * glyph carries the noun and the tooltip carries the verb.
+   *
+   * `tab` is the browser window's own frame — the same outline the plus version
+   * used, closed and with a title bar.
+   */
+  tab: 'M3.5 5.75A1.75 1.75 0 0 1 5.25 4h9.5a1.75 1.75 0 0 1 1.75 1.75v8.5A1.75 1.75 0 0 1 14.75 16h-9.5A1.75 1.75 0 0 1 3.5 14.25zM3.5 8h13',
   'folder-import': 'M3 6.75A1.75 1.75 0 0 1 4.75 5h3.4c.46 0 .9.18 1.23.5l.87.75h5.05A1.75 1.75 0 0 1 17 8v8.25A1.75 1.75 0 0 1 15.25 18H4.75A1.75 1.75 0 0 1 3 16.25zM10 8.5v5M7.75 11.25 10 13.5l2.25-2.25',
   note: 'M4.5 4.75A1.75 1.75 0 0 1 6.25 3h7.5A1.75 1.75 0 0 1 15.5 4.75v10.5A1.75 1.75 0 0 1 13.75 17h-7.5A1.75 1.75 0 0 1 4.5 15.25zM7.25 7h5.5M7.25 10h5.5M7.25 13h3.5',
   /*

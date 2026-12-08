@@ -495,13 +495,13 @@ export function TreePanel(props: TreePanelProps) {
                     <Icon name="pin" size={12} /> {t('toolbar.pinActiveTab')}
                   </button>
                   <button type="button" className="tree-empty__action" onClick={onAddTab}>
-                    <Icon name="tab-plus" size={12} /> {t('tree.emptyTab')}
+                    <Icon name="tab" size={12} /> {t('tree.emptyTab')}
                   </button>
                   <button type="button" className="tree-empty__action" onClick={onAddFolder}>
-                    <Icon name="folder-plus" size={12} /> {t('tree.emptyFolder')}
+                    <Icon name="folder" size={12} /> {t('tree.emptyFolder')}
                   </button>
                   <button type="button" className="tree-empty__action" onClick={onAddDoc}>
-                    <Icon name="doc-plus" size={12} /> {t('tree.emptyNote')}
+                    <Icon name="doc" size={12} /> {t('tree.emptyNote')}
                   </button>
                 </div>
               </>
