@@ -56,14 +56,20 @@ try {
     return {
       hasDropZone: Boolean(drop),
       dropHeight: drop ? Math.round(drop.getBoundingClientRect().height) : 0,
-      buttonsAboveDrop: Boolean(
-        drop && buttons && buttons.getBoundingClientRect().top < drop.getBoundingClientRect().top,
+      // The instruction belongs to the target it describes: one frame that says
+      // what to do, not a caption plus a separate strip.
+      textInsideDrop: Boolean(drop?.querySelector('.tree-empty__text')),
+      textHeight: Math.round(drop?.querySelector('.tree-empty__text')?.getBoundingClientRect().height ?? 0),
+      buttonsBelowDrop: Boolean(
+        drop && buttons && buttons.getBoundingClientRect().top > drop.getBoundingClientRect().top,
       ),
     };
   });
   check('the empty state shows a drop zone', empty.hasDropZone);
-  check('the drop zone fills the leftover height', empty.dropHeight > 100, empty.dropHeight);
-  check('the buttons stay above the drop zone', empty.buttonsAboveDrop);
+  check('the drop zone fills the leftover height', empty.dropHeight > 200, empty.dropHeight);
+  check('the instruction sits inside the drop zone', empty.textInsideDrop);
+  check('the instruction is not a caption above it', empty.textHeight > 0, empty.textHeight);
+  check('the buttons sit below the drop zone', empty.buttonsBelowDrop);
 
   /* ---------------- settings popover ---------------- */
   await page.click('.toolbar__menu-anchor--end button');
@@ -124,12 +130,21 @@ try {
   // this harness: the panel document is itself an active tab, so there is always
   // something left to pin. `canPinActiveTab` is covered by unit tests instead.
   const pin = await page.evaluate(() => {
-    const buttons = [...document.querySelectorAll('.toolbar__row .icon-button')];
-    const el = buttons.find((b) => /вкладку здесь/.test(b.getAttribute('title') ?? '')
-      || b.getAttribute('title') === 'Pin the current tab here');
-    return el ? { present: true, disabled: el.disabled } : { present: false };
+    const el = document.querySelector('.icon-button--pin');
+    const gear = document.querySelector('.toolbar__menu-anchor--end button');
+    if (!el || !gear) return { present: Boolean(el) };
+    const p = el.getBoundingClientRect();
+    const g = gear.getBoundingClientRect();
+    return {
+      present: true,
+      disabled: el.disabled,
+      leftOfGear: p.right <= g.left,
+      gapToGear: Math.round(g.left - p.right),
+    };
   });
   check('the pin button is in the toolbar', pin.present);
+  check('the pin button sits left of the settings gear', pin.leftOfGear, pin);
+  check('the pin button is adjacent to the gear, not lost in the icon row', (pin.gapToGear ?? 99) <= 10, pin.gapToGear);
   check('the pin button is not permanently disabled', pin.disabled === false, pin);
 
   /* ---------------- active row is distinguishable ---------------- */

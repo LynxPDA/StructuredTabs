@@ -435,9 +435,20 @@ export function TreePanel(props: TreePanelProps) {
               t('tree.nothingFound')
             ) : (
               <>
-                <p className="tree-empty__text">{t('tree.empty')}</p>
+                {/*
+                  The dashed frame is the drop zone, and it says so itself: the
+                  sentence that used to sit above a second, separate frame ("drag
+                  a tab here") now lives inside the frame, together with the icon.
+                  Two stacked answers to the same question made the empty state
+                  read as a list of instructions rather than a place to aim at.
+                */}
+                <div className="tree-empty__drop">
+                  <Icon name="download" size={18} />
+                  <p className="tree-empty__text">{t('tree.empty')}</p>
+                </div>
                 {/* A fresh workspace is the one moment where the next step is
-                    not obvious, so the three likely ones are offered. */}
+                    not obvious, so the three likely ones are offered below the
+                    drop zone, where they do not compete with it for height. */}
                 <div className="tree-empty__actions">
                   <button
                     type="button"
@@ -453,15 +464,6 @@ export function TreePanel(props: TreePanelProps) {
                   <button type="button" className="tree-empty__action" onClick={onAddDoc}>
                     <Icon name="doc-plus" size={12} /> {t('tree.emptyNote')}
                   </button>
-                </div>
-                {/* The dashed frame is the drop zone made visible, and it takes
-                    the leftover height: the hint is only needed while there is
-                    no row to aim at, and it doubles as the answer to "where do I
-                    drag this tab". It comes after the buttons so the buttons
-                    stay near the text instead of being pushed to the bottom. */}
-                <div className="tree-empty__drop">
-                  <Icon name="download" size={13} />
-                  {t('tree.dropHere')}
                 </div>
               </>
             )}

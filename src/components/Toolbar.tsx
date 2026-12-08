@@ -166,15 +166,6 @@ export function Toolbar(props: ToolbarProps) {
         <button
           type="button"
           className="icon-button"
-          title={t('toolbar.pinActiveTab')}
-          disabled={!onPinActiveTab.enabled}
-          onClick={onPinActiveTab.pin}
-        >
-          <Icon name="pin" size={13} />
-        </button>
-        <button
-          type="button"
-          className="icon-button"
           title={t('toolbar.newFolder')}
           onClick={onAddFolder}
         >
@@ -214,9 +205,24 @@ export function Toolbar(props: ToolbarProps) {
           <Icon name="inbox" size={13} />
         </button>
         {/*
-          Gear at the far right: settings belong to the panel, not to a
-          workspace, so they sit apart from the workspace switcher.
+          The pair at the far right is deliberately set apart from the others:
+          filing the current tab and opening settings are the two actions that
+          concern the panel as a whole rather than the tree, and the pin sits next
+          to the gear instead of in the row of creation buttons. It used to be the
+          first icon of that row, where it read as "new tab" and vanished when the
+          active tab was already filed.
         */}
+        <div className="toolbar__pair">
+          <button
+            type="button"
+            className={`icon-button icon-button--pin${onPinActiveTab.enabled ? '' : ' is-idle'}`}
+            title={t('toolbar.pinActiveTab')}
+            disabled={!onPinActiveTab.enabled}
+            onClick={onPinActiveTab.pin}
+          >
+            <Icon name="pin" size={13} />
+          </button>
+        </div>
         <div className="toolbar__menu-anchor toolbar__menu-anchor--end">
           <button
             type="button"

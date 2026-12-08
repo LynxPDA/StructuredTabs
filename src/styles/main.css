@@ -23,6 +23,12 @@
   --text-muted: var(--fg-dim);
   --accent-border: #c7d2fe;
   --status-blocked: #d1242f;
+  /* Hover wash for bars that sit on `--bg-alt`. A literal `rgba(0,0,0,.06)` is
+     invisible in the dark theme: black on near-black barely moves. */
+  --wash: rgba(0, 0, 0, 0.06);
+  --wash-strong: rgba(0, 0, 0, 0.08);
+  --danger-wash: rgba(220, 38, 38, 0.12);
+  --status-todo: #8b949e;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -43,6 +49,11 @@
     --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
     --accent-border: #3b4a72;
     --status-blocked: #f85149;
+    /* Light overlays instead of dark ones, for the same reason in reverse. */
+    --wash: rgba(255, 255, 255, 0.08);
+    --wash-strong: rgba(255, 255, 255, 0.12);
+    --danger-wash: rgba(248, 81, 73, 0.22);
+    --status-todo: #7d8590;
   }
 }
 
@@ -233,6 +244,44 @@ button {
 .icon-button.is-active {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+/* The pin and the gear are the panel's own actions, not the tree's, so they are
+   pushed to the right edge as a pair. `margin-left: auto` on the first of them
+   does the work without a wrapper that would have to be kept in sync. */
+.toolbar__pair {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.icon-button--pin {
+  /* A hairline of separation from the gear: they are neighbours, not one
+     segmented control. */
+  border-right: 1px solid var(--border);
+  border-radius: 5px 0 0 5px;
+  margin-right: 3px;
+  padding-right: 3px;
+}
+
+/*
+ * Idle, not gone.
+ *
+ * The button stays on screen when there is nothing to pin. Dimmed to the point of
+ * being clearly unavailable but still readable — `disabled` alone leaves a 24px
+ * hole that moves every neighbour, and the user had just pressed this very
+ * button.
+ */
+.icon-button--pin:disabled,
+.icon-button--pin.is-idle {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.icon-button--pin:disabled:hover {
+  background: transparent;
+  color: var(--fg-dim);
 }
 
 .search {
@@ -528,7 +577,7 @@ button {
 }
 
 .row-status--todo {
-  background: #8b949e;
+  background: var(--status-todo);
 }
 .row-status--in_progress {
   background: var(--accent);
@@ -652,20 +701,34 @@ button {
   border-radius: 6px;
 }
 
-/* The empty state's dashed frame: the drop zone shown where it is needed, while
-   there is no row to aim at yet. */
+/*
+ * The empty state's dashed frame *is* the answer to "where do I drop a tab".
+ *
+ * It used to be a 30px strip under a separate sentence that said "drag a tab
+ * here", so the empty panel offered two instructions and one small target. The
+ * sentence moved inside the frame, the frame took the leftover height, and the
+ * panel now has one big target that explains itself.
+ */
 .tree-empty__drop {
   flex: 1 1 auto;
   min-height: 72px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
   margin-bottom: 12px;
-  padding: 14px 10px;
+  padding: 16px 12px;
   border: 1px dashed var(--border);
   border-radius: 6px;
   color: var(--fg-faint);
+  text-align: center;
+}
+
+.tree-empty__drop .tree-empty__text {
+  margin: 0;
+  max-width: 30ch;
+  text-wrap: pretty;
 }
 
 /* A dashed frame is the one thing that reads as "drop here", so it answers the
@@ -1191,12 +1254,12 @@ button {
 }
 
 .batch-bar__action:hover {
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--wash);
 }
 
 .batch-bar__action.is-danger:hover {
-  background: rgba(220, 38, 38, 0.12);
-  color: #b91c1c;
+  background: var(--danger-wash);
+  color: var(--danger);
 }
 
 .batch-bar__close {
@@ -1210,7 +1273,7 @@ button {
 }
 
 .batch-bar__close:hover {
-  background: rgba(0, 0, 0, 0.08);
+  background: var(--wash-strong);
 }
 
 /* Quick filter chips: a compact second row under the search field. */

@@ -5,6 +5,7 @@ import { TreePanel } from './TreePanel';
 import { InboxPanel } from './InboxPanel';
 import {
   adoptInboxTab,
+  TabAlreadyFiledError,
   bindTab,
   createNode,
   createWorkspace,
@@ -304,14 +305,30 @@ export function App() {
     [],
   );
 
-  const handleAdoptTab = useCallback(
+  /**
+   * Files a live tab into the tree.
+   *
+   * A tab that is already filed is not filed twice: `bindings` holds one row per
+   * tab, so the second adoption would steal the binding and orphan the first
+   * row, which then survives its tab closing forever. Instead the existing row is
+   * selected, so the answer to a repeated click is to show what it already did.
+   */
+  const adoptTab = useCallback(
     async (tabId: number, parentId: string | null) => {
       if (!workspaceId) return;
-      const node = await adoptInboxTab(tabId, workspaceId, parentId);
-      selectOnly(node.id);
+      try {
+        const node = await adoptInboxTab(tabId, workspaceId, parentId);
+        selectOnly(node.id);
+      } catch (error) {
+        if (!(error instanceof TabAlreadyFiledError)) throw error;
+        selectOnly(error.nodeId);
+        notify(t('tree.alreadyFiled'));
+      }
     },
-    [workspaceId],
+    [selectOnly, workspaceId],
   );
+
+  const handleAdoptTab = adoptTab;
 
   /**
    * Nodes whose live tab has navigated away from the pinned address.
@@ -645,12 +662,11 @@ export function App() {
         if (!enabled || activeTabId == null || workspaceId == null) return;
         void (async () => {
           const spot = await creationSpot();
-          const node = await adoptInboxTab(activeTabId, workspaceId, spot.parentId);
-          selectOnly(node.id);
+          await adoptTab(activeTabId, spot.parentId);
         })();
       },
     };
-  }, [activeTabId, boundTabIds, creationSpot, selectOnly, workspaceId]);
+  }, [activeTabId, adoptTab, boundTabIds, creationSpot]);
 
   /**
    * Downloads the whole database as JSON. A blob URL keeps the file inside the

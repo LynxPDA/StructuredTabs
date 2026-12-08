@@ -666,7 +666,26 @@ export async function getInboxTabs(): Promise<BrowserTab[]> {
   return (tabs as BrowserTab[]).filter((t) => t.id != null && !bound.has(t.id));
 }
 
+/**
+ * Raised when the tab is already filed under a row of its own.
+ *
+ * `bindings` is keyed by `tabId`, so a second adoption cannot even coexist with
+ * the first: the new node would take over the single binding and the older row
+ * would be left permanently unbound — it would never notice its tab closing and
+ * would sit in the tree as a duplicate. Refusing here is the only place that can
+ * tell the two apart.
+ */
+export class TabAlreadyFiledError extends Error {
+  constructor(readonly nodeId: string) {
+    super('tab already filed');
+    this.name = 'TabAlreadyFiledError';
+  }
+}
+
 export async function adoptInboxTab(tabId: number, workspaceId: string, parentId: string | null): Promise<TreeNode> {
+  const existing = await db.bindings.get(tabId);
+  if (existing) throw new TabAlreadyFiledError(existing.nodeId);
+
   const tab = (await browser.tabs.get(tabId)) as BrowserTab;
   const node = await createNode({
     workspaceId,
