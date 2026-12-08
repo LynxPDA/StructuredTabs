@@ -103,6 +103,43 @@ const clickRowAction = async (panel, rowText, title) => {
   return false;
 };
 
+/**
+ * Clicks an action on a row found by node id.
+ *
+ * Used where the row's title is expected to change under the test: a title that
+ * follows its tab is the behaviour being checked elsewhere, so it cannot also be
+ * the handle used to find the row.
+ */
+const clickRowActionById = async (panel, nodeId, title) => {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const point = await panel.evaluate((id) => {
+      const row = document.querySelector(`[data-node-id="${id}"]`);
+      if (!row) return null;
+      const box = row.getBoundingClientRect();
+      return { x: box.x + 60, y: box.y + box.height / 2 };
+    }, nodeId);
+    if (point) {
+      await panel.mouse.move(point.x - 20, point.y + 30);
+      await panel.mouse.move(point.x, point.y);
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    const clicked = await panel.evaluate(
+      ({ id, wanted }) => {
+        const row = document.querySelector(`[data-node-id="${id}"]`);
+        const button = [...(row?.querySelectorAll('.row-actions button') ?? [])].find(
+          (b) => b.title === wanted,
+        );
+        if (!button) return false;
+        button.click();
+        return true;
+      },
+      { id: nodeId, wanted: title },
+    );
+    if (clicked) return true;
+  }
+  return false;
+};
+
 try {
   let id;
   for (let attempt = 0; attempt < 60; attempt += 1) {
@@ -253,7 +290,14 @@ try {
     'the unpinned tab was opened by the click',
     (await readNode(panel, 'n-loose'))?.tabState === 'active',
   );
-  const didClose = await clickRowAction(panel, 'Временная вкладка', 'Закрыть вкладку');
+  /*
+   * The row is found by id, not by its text.
+   *
+   * Its title follows the tab now, so opening `data:text/html,loose` renamed the
+   * row to the URL — a heading that tracks the tab is the point, and the old
+   * title is simply gone by the time the row is closed.
+   */
+  const didClose = await clickRowActionById(panel, 'n-loose', 'Закрыть вкладку');
   check('the close action is reachable on an unpinned row', didClose);
   await new Promise((r) => setTimeout(r, 800));
   const loose = await readNode(panel, 'n-loose');

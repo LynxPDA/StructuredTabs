@@ -163,6 +163,8 @@ export function TreePanel(props: TreePanelProps) {
   const [drop, setDrop] = useState<DropState>({ targetId: null, position: 'inside', rootDrop: false });
   const [rootOver, setRootOver] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  /** The strip below the last row: the root target once the tree has rows. */
+  const tailRef = useRef<HTMLDivElement>(null);
 
   const tree = useMemo(() => buildTree(nodes), [nodes]);
   // Note bodies are searched in a separate pass so the tree query stays cheap.
@@ -277,7 +279,23 @@ export function TreePanel(props: TreePanelProps) {
     });
   }, []);
 
-  useEffect(() => onRootDrop(rootRef.current), [onRootDrop]);
+  /*
+   * The strip below the last row, used once the tree has rows to aim at.
+   *
+   * `onRootDrop` stays the definition of what a root drop means; this is the same
+   * target attached to the one place that reads as "the end of the tree".
+   */
+  const onTailDrop = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return () => undefined;
+    return dropTargetForElements({
+      element,
+      getData: () => ({ root: true }),
+      onDragEnter: () => setRootOver(true),
+      onDragLeave: () => setRootOver(false),
+    });
+  }, []);
+
+
 
   /* ------------------------- rendering ------------------------- */
   const rows: React.ReactNode[] = [];
@@ -394,6 +412,26 @@ export function TreePanel(props: TreePanelProps) {
 
   for (const root of tree.roots) renderNode(root, 0);
 
+  /*
+   * The root target is the whole column only while the workspace is empty.
+   *
+   * With rows on screen the column is the area between and around them, so
+   * handing all of it to the root target made a drag over a gap look like a drop
+   * into nowhere and lit up the entire panel. Those effects live down here, after
+   * `rows` is built: a hook above the loop reads `rows` before it exists and the
+   * panel dies with a temporal-dead-zone error, which is the trap this file has
+   * been bitten by before.
+   */
+  useEffect(() => {
+    if (rows.length > 0) return;
+    return onRootDrop(rootRef.current);
+  }, [onRootDrop, rows.length]);
+
+  useEffect(() => {
+    if (rows.length === 0) return;
+    return onTailDrop(tailRef.current);
+  }, [onTailDrop, rows.length]);
+
   return (
     <DndStateContext.Provider value={drop}>
       {selectedCount > 1 && (
@@ -474,7 +512,17 @@ export function TreePanel(props: TreePanelProps) {
             )}
           </div>
         ) : (
-          rows
+          <>
+            {rows}
+            {/*
+              The target for "the end of the tree", once there is a tree.
+              It sits directly under the last row and is one row tall, so a drag
+              down the column meets it where it expects; the column-wide target
+              that used to be here lit up the whole panel and made a drop between
+              two rows read as a drop into nothing.
+            */}
+            <div ref={tailRef} className={`tree-tail${rootOver ? ' is-over' : ''}`} />
+          </>
         )}
       </div>
     </DndStateContext.Provider>

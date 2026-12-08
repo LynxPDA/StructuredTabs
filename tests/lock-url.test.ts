@@ -49,7 +49,7 @@ async function liveTabNode(title: string, url: string): Promise<TreeNode> {
 }
 
 describe('lockUrl', () => {
-  it('keeps the pinned address and title when the tab navigates', async () => {
+  it('keeps the pinned address when the tab navigates', async () => {
     await sync.createTabSync();
     const node = await liveTabNode('Docs', 'https://docs.example/start');
     await actions.setLockUrl(node.id, true);
@@ -65,7 +65,12 @@ describe('lockUrl', () => {
 
     const stored = await db.nodes.get(node.id);
     expect(stored?.url).toBe('https://docs.example/start');
-    expect(stored?.title).toBe('Docs');
+    /*
+     * The title, unlike the address, follows the tab. It used to be frozen with
+     * the pin, and the cost was visible from real use: a tab filed while it showed
+     * an error page kept the error as its name after the page finally loaded.
+     */
+    expect(stored?.title).toBe('Elsewhere');
     // The binding still knows where the live tab actually is; that mismatch is
     // what surfaces the "return" affordance in the sidebar.
     const after = await db.bindings.where('nodeId').equals(node.id).first();
@@ -204,5 +209,69 @@ describe('closeSubtree', () => {
     });
     expect(await actions.closeSubtree(folder.id)).toBe(0);
     expect(fake.tabs.size).toBe(0);
+  });
+});
+
+/**
+ * A pinned row is a bookmark of a *place*, not a snapshot of a moment.
+ *
+ * Reported from real use: a tab filed while it showed an error page (no network)
+ * kept the error's title and globe after the page loaded for real. The cause was
+ * `lockUrl` freezing both fields, plus Firefox omitting `favIconUrl` from
+ * `changeInfo` — the icon was read from the diff instead of from the tab.
+ */
+describe('a pinned row keeps up with its tab', () => {
+  it('takes the new title when a pinned tab finally loads', async () => {
+    await sync.createTabSync();
+    const node = await liveTabNode('Проблема с загрузкой', 'https://example.com/');
+    await actions.setLockUrl(node.id, true);
+    const binding = await db.bindings.where('nodeId').equals(node.id).first();
+
+    await fake.onUpdated.emit(
+      binding!.tabId,
+      { title: 'Example Domain' },
+      { ...fake.tabs.get(binding!.tabId)!, title: 'Example Domain' },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    expect((await db.nodes.get(node.id))?.title).toBe('Example Domain');
+    // The pin itself is untouched: this is about the name, not the bookmark.
+    expect((await db.nodes.get(node.id))?.lockUrl).toBe(true);
+  });
+
+  it('takes the icon from the tab when `changeInfo` has none', async () => {
+    await sync.createTabSync();
+    const node = await liveTabNode('Example', 'https://example.com/');
+    await actions.setLockUrl(node.id, true);
+    const binding = await db.bindings.where('nodeId').equals(node.id).first();
+
+    // Firefox reports no `favIconUrl` in `changeInfo`: only the tab carries it.
+    await fake.onUpdated.emit(
+      binding!.tabId,
+      { title: 'Example Domain' },
+      { ...fake.tabs.get(binding!.tabId)!, favIconUrl: 'https://example.com/favicon.ico' },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    const stored = await db.nodes.get(node.id);
+    expect(stored?.favIconUrl).toBe('https://example.com/favicon.ico');
+    expect(stored?.lastKnownFavIconUrl).toBe('https://example.com/favicon.ico');
+  });
+
+  it('lets a custom title win over the tab, pinned or not', async () => {
+    await sync.createTabSync();
+    const node = await liveTabNode('Example', 'https://example.com/');
+    await actions.updateNode(node.id, { customTitle: 'Моё имя' });
+    await actions.setLockUrl(node.id, true);
+    const binding = await db.bindings.where('nodeId').equals(node.id).first();
+
+    await fake.onUpdated.emit(
+      binding!.tabId,
+      { title: 'Something Else' },
+      { ...fake.tabs.get(binding!.tabId)!, title: 'Something Else' },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    expect((await db.nodes.get(node.id))?.title).toBe('Example');
   });
 });

@@ -281,22 +281,33 @@ export function createTabSync(): Promise<void> {
       patch.url = node.lockUrl ? node.url : info.url;
     }
     /*
-     * The icon is not tied to the address: Firefox reports it in its own
-     * `onUpdated` event, often after the page finished loading and long after the
-     * URL stopped changing. Refreshing it only alongside a URL change left every
-     * row that had loaded before the binding with a globe for the rest of its
-     * life.
+     * The icon is read from the tab, not from `changeInfo`.
+     *
+     * Firefox documents that `changeInfo` omits `favIconUrl` when a tab *loses* its
+     * icon, and in practice it is missing on plenty of updates that do change it:
+     * a tab that first loaded an error page and then loaded for real reported no
+     * icon at all, so the row kept the globe it was filed with. `tab.favIconUrl` is
+     * the state itself rather than a diff, so it cannot lag behind like this.
      */
-    if (info.favIconUrl != null && info.favIconUrl !== node.favIconUrl) {
-      patch.favIconUrl = info.favIconUrl;
+    const icon = tab.favIconUrl ?? info.favIconUrl;
+    if (icon != null && icon !== node.favIconUrl) {
+      patch.favIconUrl = icon;
       // Kept on the node too: a sleeping row cannot ask a tab that no longer
-      // exists for its icon, and the live URL dies with the previous session.
-      patch.lastKnownFavIconUrl = info.favIconUrl;
+      // exists for its icon, and a live icon URL dies with the previous session.
+      patch.lastKnownFavIconUrl = icon;
     }
-    // A pinned node keeps the title it was pinned with: otherwise following a
-    // link inside the tab renames the bookmark to the destination page.
-    if (info.title != null && info.title !== node.title && !node.customTitle && !node.lockUrl) {
-      patch.title = info.title;
+    /*
+     * The title follows the tab, pinned or not.
+     *
+     * Pinning used to freeze it, which meant a row filed while the page showed an
+     * error kept that error as its name for good — the tab had recovered, the tree
+     * had not. A pin is about the row surviving its tab closing; what the row is
+     * called belongs to the tab. `customTitle` is the one thing that still wins,
+     * because that is the user typing a name on purpose.
+     */
+    const title = tab.title ?? info.title;
+    if (title != null && title !== node.title && !node.customTitle) {
+      patch.title = title;
     }
     if (tab.discarded) patch.tabState = 'discarded';
     else if (node.tabState === 'discarded') patch.tabState = 'active';
