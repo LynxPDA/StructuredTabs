@@ -194,9 +194,11 @@ export function TreeRow(props: TreeRowProps) {
        * felt before.
        *
        * The cost is that a native draggable cannot have its own text selected, so
-       * dragging across a title starts a drag instead of painting a selection.
-       * That is the accepted trade: the title is renamed with a double click, which
-       * puts a real `<input>` on screen and selects its contents.
+       * dragging across a title starts a drag instead of painting a selection. That
+       * is fine while a row is a row, but not while it is being renamed: the input
+       * then lives inside a draggable ancestor and the browser refuses to paint a
+       * selection over it. `canDrag` does not help — it only stops the library, the
+       * attribute is what the browser acts on. Hence the separate effect below.
        */
       element,
       canDrag: () => !editing,
@@ -209,6 +211,25 @@ export function TreeRow(props: TreeRowProps) {
       onDrop: () => setDragging(false),
     });
   }, [editing, node.id, node.workspaceId]);
+
+  /**
+   * While this row is being renamed it must not be draggable at all.
+   *
+   * The library writes `draggable="true"` and leaves it there; `canDrag` is only
+   * consulted by the library's own listeners, which never see a selection gesture.
+   * The browser sees the attribute and turns every press-and-move inside the row
+   * into a drag, so the text in the rename input cannot be selected with the mouse.
+   * Removing the attribute for as long as the field is open gives the gesture back.
+   */
+  useEffect(() => {
+    const element = rowRef.current;
+    if (!element || !editing) return;
+    const had = element.getAttribute('draggable');
+    element.removeAttribute('draggable');
+    return () => {
+      if (had !== null) element.setAttribute('draggable', had);
+    };
+  }, [editing]);
 
   /**
    * Writes a native payload so the row can be dropped into a note page.

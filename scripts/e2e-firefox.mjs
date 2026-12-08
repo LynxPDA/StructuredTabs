@@ -403,6 +403,86 @@ try {
   check('note created through the empty state', noteFlow.after.notes > noteFlow.before.notes, JSON.stringify(noteFlow.after));
 
   /**
+   * Text in the rename field must be selectable with the mouse.
+   *
+   * Reported from real use, and Firefox-only: with a `draggable="true"` ancestor,
+   * pressing inside an input and moving selects **nothing** — measured on a bare page
+   * in this very Firefox as `""` inside a draggable wrapper against `"НО"` without
+   * one. Chrome is more forgiving, which is why every Chrome check passed while the
+   * bug was real. The row therefore drops the attribute while it is being renamed.
+   *
+   * A new folder is used because creating one opens its rename field immediately, so
+   * the field is already there without simulating a double click.
+   */
+  await focusPanel();
+  const rename = await (async () => {
+    const created = await driverServer.execute(`
+      const button = [...document.querySelectorAll('.icon-button, .tree-empty__action')]
+        .find((el) => /папк|folder/i.test(el.getAttribute('title') ?? el.textContent ?? ''));
+      if (!button) return null;
+      button.click();
+      return true;
+    `);
+    if (created === null) return { ok: false, reason: 'no button to add a folder' };
+    await new Promise((r) => setTimeout(r, 700));
+
+    const field = await driverServer.execute(`
+      const input = document.querySelector('.row-rename');
+      if (!input) return null;
+      const box = input.getBoundingClientRect();
+      const context = document.createElement('canvas').getContext('2d');
+      context.font = getComputedStyle(input).font;
+      return {
+        found: true,
+        x: Math.round(box.x + 4),
+        y: Math.round(box.y + box.height / 2),
+        width: Math.round(box.width),
+        height: Math.round(box.height),
+        textWidth: Math.max(context.measureText(input.value).width, 8),
+        length: input.value.length,
+        rowDraggable: input.closest('.tree-row')?.getAttribute('draggable') ?? null,
+      };
+    `);
+    if (!field?.found) return { ok: false, reason: 'adding a folder did not open its rename field' };
+
+
+    // A prefix of the text only, so a full selection (what focus does) cannot pass
+    // as a successful drag.
+    await driverServer.request('POST', `/session/${driverServer.sessionId}/actions`, {
+      actions: [{
+        type: 'pointer',
+        id: 'mouse',
+        parameters: { pointerType: 'mouse' },
+        actions: [
+          { type: 'pointerMove', duration: 0, x: field.x, y: field.y },
+          { type: 'pointerDown', button: 0 },
+          { type: 'pointerMove', duration: 150, x: Math.round(field.x + field.textWidth * 0.6), y: field.y },
+          { type: 'pointerUp', button: 0 },
+        ],
+      }],
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    const selected = await driverServer.execute(`
+      const input = document.querySelector('.row-rename');
+      if (!input) return null;
+      return { text: input.value.slice(input.selectionStart, input.selectionEnd) };
+    `);
+    const text = selected?.text ?? '';
+    return {
+      ok: text.length > 0 && text.length < field.length,
+      rowDraggable: field.rowDraggable,
+      selected: text,
+      full: field.length,
+    };
+  })();
+  check(
+    'the rename field drops `draggable` while it is open',
+    rename?.rowDraggable === null,
+    JSON.stringify(rename),
+  );
+  check('text in the rename field can be selected', rename?.ok === true, JSON.stringify(rename?.selected));
+
+  /**
    * Closing the editor tab must not delete the note it was editing.
    *
    * The note page and the side panel are different tabs; closing the editor is
@@ -521,6 +601,7 @@ try {
     return { hasBackground: Boolean(extension), eventPage: page ? 'loaded' : 'unknown' };
   `, [ADDON_ID]);
   check('background context exists', Boolean(eventPage?.hasBackground), JSON.stringify(eventPage));
+
 
   console.log(
     failures === 0
