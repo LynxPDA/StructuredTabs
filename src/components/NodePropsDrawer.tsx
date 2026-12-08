@@ -62,11 +62,11 @@ function DateField(props: {
   };
 
   return (
-    <div className="props-date">
+    <div
+      className={`props-date${overdue ? ' is-overdue' : ''}${invalid ? ' is-invalid' : ''}`}
+    >
       <input
-        className={`props-input props-input--date${overdue ? ' is-overdue' : ''}${
-          invalid ? ' is-invalid' : ''
-        }`}
+        className="props-input props-input--date"
         value={draft}
         placeholder={t('props.datePlaceholder')}
         title={invalid ? label : overdue ? t('props.overdue') : label}

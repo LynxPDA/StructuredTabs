@@ -12,6 +12,7 @@ import {
   deleteNode,
   deleteWorkspace,
   moveNode,
+  openNewTabInTree,
   openNodeTab,
   openSubtree,
   renameDoc,
@@ -601,6 +602,25 @@ export function App() {
     setRenameId(created.id);
   }, [creationSpot, selectOnly, workspaceId]);
 
+  /**
+   * Opens a new browser tab and files it under the selected row.
+   *
+   * The row exists before the tab does: `tabs.onCreated` fires for every new tab
+   * and would file this one again at the default spot, leaving two lines for one
+   * tab. `bindTab` runs as soon as the tab has an id, and `attachNewTab` bows out
+   * when it finds a binding already there.
+   */
+  const handleAddTab = useCallback(async () => {
+    if (!workspaceId) return;
+    const spot = await creationSpot();
+    const created = await openNewTabInTree({
+      workspaceId,
+      parentId: spot.parentId,
+      ...(spot.order ? { order: spot.order } : {}),
+    });
+    selectOnly(created.id);
+  }, [creationSpot, selectOnly, workspaceId]);
+
   const handleAddDoc = useCallback(async () => {
     if (!workspaceId) return;
     const spot = await creationSpot();
@@ -849,6 +869,7 @@ export function App() {
         onDeleteWorkspace={(ws) => void handleDeleteWorkspace(ws)}
         onCloseWorkspaceTabs={() => void handleCloseWorkspaceTabs()}
         onToggleShowFilter={() => void patchSettings({ showFilter: !settings.showFilter })}
+        onAddTab={() => void handleAddTab()}
         onAddFolder={() => void handleAddFolder()}
         onAddDoc={() => void handleAddDoc()}
         onCollapseAll={() => void handleCollapseAll()}
@@ -896,6 +917,7 @@ export function App() {
           onOpenSubtree={(node) => void handleOpenSubtree(node)}
           onMoveNode={handleMoveNode}
           onAdoptTab={(tabId, parentId) => void handleAdoptTab(tabId, parentId)}
+          onAddTab={() => void handleAddTab()}
           onAddFolder={() => void handleAddFolder()}
           onAddDoc={() => void handleAddDoc()}
           onPinActiveTab={pinActiveTab}

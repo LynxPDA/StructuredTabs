@@ -216,6 +216,78 @@ try {
   child = await openChildFromParent();
   check('inbox mode: no node auto-created', child == null, `child=${JSON.stringify(child)}`);
 
+  /*
+   * A tab opened from the tree, not from the browser's "+".
+   *
+   * The row has to exist before the tab is reported, otherwise `tabs.onCreated`
+   * files the same tab again at `newTabPlacement` and the user gets two lines for
+   * one tab. The title is ours until the page supplies one: `about:blank`, or the
+   * browser's own new-tab URL, is not a name.
+   */
+  const readTabs = () =>
+    panel.evaluate(async () => {
+      const open = () =>
+        new Promise((resolve, reject) => {
+          const req = indexedDB.open('structuredtabs');
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      const db = await open();
+      const [nodes, bindings] = await Promise.all([
+        new Promise((resolve, reject) => {
+          const t = db.transaction('nodes').objectStore('nodes').getAll();
+          t.onsuccess = () => resolve(t.result);
+          t.onerror = () => reject(t.error);
+        }),
+        new Promise((resolve, reject) => {
+          const t = db.transaction('bindings').objectStore('bindings').getAll();
+          t.onsuccess = () => resolve(t.result);
+          t.onerror = () => reject(t.error);
+        }),
+      ]);
+      db.close();
+      return {
+        tabs: nodes.filter((n) => n.type === 'tab').map((n) => ({ id: n.id, title: n.title, url: n.url })),
+        bindings: bindings.length,
+      };
+    });
+
+  const beforeOpen = await readTabs();
+  const pagesBefore = (await browser.pages()).length;
+  const clickedNewTab = await panel.evaluate(() => {
+    const button = [...document.querySelectorAll('.icon-button')].find((b) =>
+      (b.getAttribute('title') ?? '').includes('Открыть новую вкладку'),
+    );
+    button?.click();
+    return Boolean(button);
+  });
+  check('the toolbar has a new-tab button', clickedNewTab);
+
+  let openedTabs = beforeOpen;
+  for (let i = 0; i < 80; i += 1) {
+    openedTabs = await readTabs();
+    if (openedTabs.tabs.length > beforeOpen.tabs.length) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  await new Promise((r) => setTimeout(r, 800));
+  openedTabs = await readTabs();
+
+  check(
+    'opening a tab from the tree adds exactly one row',
+    openedTabs.tabs.length === beforeOpen.tabs.length + 1,
+    `${beforeOpen.tabs.length} → ${openedTabs.tabs.length}`,
+  );
+  check(
+    'the row is named before the page has a title',
+    openedTabs.tabs.some((row) => row.title === 'Новая вкладка'),
+    openedTabs.tabs.map((row) => row.title).join(' | '),
+  );
+  check(
+    'a real browser tab was opened',
+    (await browser.pages()).length > pagesBefore,
+    `${pagesBefore} → ${(await browser.pages()).length}`,
+  );
+
   const errors = [];
   panel.on('pageerror', (e) => errors.push(e.message));
   check('no page errors in panel', errors.length === 0, errors.join('; '));

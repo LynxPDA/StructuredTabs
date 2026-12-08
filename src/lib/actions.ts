@@ -708,3 +708,38 @@ export async function setNodeStatus(nodeId: string, status: NodeStatus | undefin
 export async function setNodeColor(nodeId: string, color: string | undefined): Promise<void> {
   await updateNode(nodeId, { color });
 }
+
+/**
+ * Opens a browser tab the way the browser's own "+" would, and files it at once.
+ *
+ * The point is the browser's new-tab page, not `about:blank`: users set that page
+ * in their own settings (a dashboard, a search engine, a blank sheet), and a tree
+ * that opens something *else* would be a second, disagreeing notion of "new tab".
+ * So the tab is created with no URL at all — exactly what pressing "+" does — and
+ * whatever the browser shows is what the row starts as.
+ *
+ * The row is created *before* the tab can be reported, because `tab-sync` sees
+ * every new tab through `tabs.onCreated` and files it according to
+ * `newTabPlacement`. Without this reservation the same tab would get a second row
+ * at the default spot, and the user would find two lines for one tab. The
+ * reservation is consumed by `attachNewTab`, which returns early when the tab
+ * already has a binding.
+ */
+export async function openNewTabInTree(input: {
+  workspaceId: string;
+  parentId: string | null;
+  order?: string;
+}): Promise<TreeNode> {
+  const node = await createNode({
+    workspaceId: input.workspaceId,
+    parentId: input.parentId,
+    type: 'tab',
+    title: t('node.defaultTab'),
+    ...(input.order ? { order: input.order } : {}),
+  });
+
+  const tab = await browser.tabs.create({}).catch(() => null);
+  if (tab?.id != null) await bindTab(tab.id, node.id, tab as BrowserTab);
+  broadcastChange();
+  return node;
+}

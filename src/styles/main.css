@@ -1663,14 +1663,50 @@ button {
   color: var(--fg-faint);
 }
 
-/* The day field and its picker sit in one box so the button belongs to the
-   input instead of looking like a third date in the row. */
+/*
+ * The day field and its picker are one control, not two.
+ *
+ * The picker used to be a transparent button sitting next to the field, outside
+ * its border: it read as something floating in the row rather than as part of the
+ * input, and on the card's own background it had no edge at all. So the border,
+ * radius and background moved to this wrapper, the input inside lost its own, and
+ * the button sits in the field's right end — where every other date picker puts it.
+ * Focus is drawn on the wrapper through `:focus-within`, because the input is no
+ * longer the element with a frame.
+ */
 .props-date {
   position: relative;
   display: flex;
   flex: 1 1 auto;
   align-items: center;
   min-width: 0;
+  padding-right: 2px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+}
+
+.props-date:focus-within {
+  border-color: var(--accent);
+}
+
+.props-date.is-overdue {
+  border-color: var(--danger);
+}
+
+.props-date.is-invalid {
+  border-color: var(--danger);
+}
+
+/* The wrapper owns the frame now, so the input inside must not repeat it. */
+.props-date .props-input--date {
+  border: 0;
+  background: transparent;
+  padding-right: 2px;
+}
+
+.props-date .props-input--date:focus {
+  border-color: transparent;
 }
 
 .props-date__pick {
@@ -1678,12 +1714,11 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  margin-left: 2px;
+  width: 18px;
+  height: 18px;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: 4px;
+  border: 0;
+  border-radius: 3px;
   background: transparent;
   color: var(--fg-faint);
   cursor: pointer;
@@ -1691,7 +1726,7 @@ button {
 
 .props-date__pick:hover,
 .props-date__pick.is-on {
-  border-color: var(--border);
+  background: var(--bg-hover);
   color: var(--accent);
 }
 

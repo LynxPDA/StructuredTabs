@@ -66,6 +66,7 @@ export interface TreePanelProps {
   }) => void;
   onAdoptTab: (tabId: number, parentId: string | null) => void;
   /** Quick-start buttons of the empty state. */
+  onAddTab: () => void;
   onAddFolder: () => void;
   onAddDoc: () => void;
   /** Pins the active browser tab; `null` when it is already part of the tree. */
@@ -149,6 +150,7 @@ export function TreePanel(props: TreePanelProps) {
     onConfigureJira,
     onMoveNode,
     onAdoptTab,
+    onAddTab,
     onAddFolder,
     onAddDoc,
     onPinActiveTab,
@@ -491,6 +493,9 @@ export function TreePanel(props: TreePanelProps) {
                     onClick={onPinActiveTab.pin}
                   >
                     <Icon name="pin" size={12} /> {t('toolbar.pinActiveTab')}
+                  </button>
+                  <button type="button" className="tree-empty__action" onClick={onAddTab}>
+                    <Icon name="tab-plus" size={12} /> {t('tree.emptyTab')}
                   </button>
                   <button type="button" className="tree-empty__action" onClick={onAddFolder}>
                     <Icon name="folder-plus" size={12} /> {t('tree.emptyFolder')}

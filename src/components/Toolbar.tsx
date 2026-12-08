@@ -37,6 +37,7 @@ export interface ToolbarProps {
   onRenameWorkspace: (ws: Workspace, name: string) => void;
   onDeleteWorkspace: (ws: Workspace) => void;
   onCloseWorkspaceTabs: () => void;
+  onAddTab: () => void;
   onAddFolder: () => void;
   onAddDoc: () => void;
   onCollapseAll: () => void;
@@ -76,6 +77,7 @@ export function Toolbar(props: ToolbarProps) {
     onRenameWorkspace,
     onDeleteWorkspace,
     onCloseWorkspaceTabs,
+    onAddTab,
     onAddFolder,
     onAddDoc,
     onCollapseAll,
@@ -163,6 +165,14 @@ export function Toolbar(props: ToolbarProps) {
           )}
         </div>
 
+        <button
+          type="button"
+          className="icon-button"
+          title={t('toolbar.newTab')}
+          onClick={onAddTab}
+        >
+          <Icon name="tab-plus" size={13} />
+        </button>
         <button
           type="button"
           className="icon-button"
