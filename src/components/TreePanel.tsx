@@ -361,11 +361,8 @@ export function TreePanel(props: TreePanelProps) {
         isActiveTab={activeTabNodeId === node.id}
         isCollapsed={isCollapsed && visible === null}
         onToggle={() => onToggleCollapse(node)}
-        onOpen={(target, modifiers) => {
-          onSelect(target, modifiers);
-          // A modifier click only changes the selection; it must not navigate.
-          if (!modifiers?.additive && !modifiers?.range) onOpen(target);
-        }}
+        onSelect={onSelect}
+        onOpen={onOpen}
         onToggleStatus={onToggleStatus}
         onRename={onRename}
         onClose={onClose}

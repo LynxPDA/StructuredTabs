@@ -130,8 +130,8 @@ try {
 
   const into = await page.evaluate(() => {
     const row = [...document.querySelectorAll('.tree-row')].find((r) => r.querySelector('.row-lock'));
-    // Only the handle starts a drag; the row itself is selectable text now.
-    const handle = row?.querySelector('.row-handle');
+    // A row is grabbed anywhere on it, so the gesture starts over the title.
+    const handle = row?.querySelector('.row-title');
     const inbox = document.querySelector('.inbox');
     if (!row || !handle || !inbox) return null;
     const box = handle.getBoundingClientRect();

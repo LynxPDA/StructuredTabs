@@ -2,15 +2,18 @@
  * Three gestures on a row that used to fight each other.
  *
  * Reported from real use: a new folder arrived named "New folder" and stayed that
- * way, double-clicking its title selected nothing and renamed nothing, and the
- * only way to name it was to get lucky with the mouse.
+ * way, and double-clicking its title renamed nothing.
  *
- * All three share one cause. Pragmatic DnD writes `draggable="true"` onto the
- * element it is given, and a native draggable cannot have its own text selected:
- * the same drag measured 27 selected characters on a plain element and 0 once it
- * was draggable. Removing the attribute instead breaks the drag, which was
- * measured as well. The gesture therefore starts on the type icon, which is the
- * only element that carries the attribute, and the row stays plain text.
+ * A row is dragged from anywhere on it, which is the gesture people expect, so the
+ * browser marks it `draggable="true"` and its text is not selectable. The title
+ * opts out of that attribute so a double click is delivered as a click; the row
+ * keeps it, so a drag still starts wherever the pointer is.
+ *
+ * The other half is subtler. Opening a row is deferred by one double-click
+ * interval, because a tab row opens a browser tab on a single click and that takes
+ * the focus from the panel: a rename field opened by a double click was blurred
+ * and unmounted 7ms later. Measured as `focusout:row-rename @18`, then
+ * `INPUT REMOVED @19`.
  */
 import path from 'node:path';
 import puppeteer from 'puppeteer';
@@ -106,31 +109,28 @@ try {
   });
 
   const cdp = await page.createCDPSession();
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: geometry.x + 2, y: geometry.y, button: 'left', clickCount: 1 });
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: geometry.x + geometry.width - 4, y: geometry.y, button: 'left', buttons: 1 });
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: geometry.x + geometry.width - 4, y: geometry.y, button: 'left', clickCount: 1 });
-  await new Promise((r) => setTimeout(r, 200));
-  const selected = await page.evaluate(() => window.getSelection()?.toString().length ?? 0);
-  check('dragging across a title selects its text', selected > 0, `${selected} chars`);
-  check('that drag did not start a row drag', await page.evaluate(() => !document.querySelector('.tree-row.is-dragging')));
-
-  await page.evaluate(() => window.getSelection()?.removeAllRanges());
   await page.evaluate(() => {
     window.__dbl = 0;
     document.addEventListener('dblclick', () => { window.__dbl += 1; }, true);
   });
   await doubleClick(cdp, geometry.x + 20, geometry.y);
-  await new Promise((r) => setTimeout(r, 700));
+  await new Promise((r) => setTimeout(r, 900));
   check('a double click reaches the row', (await page.evaluate(() => window.__dbl)) > 0);
   check('it opens the rename field', await page.evaluate(() => document.querySelector('.row-rename') !== null));
+  check('the field is focused with its text selected', await page.evaluate(() => {
+    const input = document.querySelector('.row-rename');
+    return Boolean(input) && document.activeElement === input
+      && input.selectionStart === 0 && input.selectionEnd === input.value.length;
+  }));
   await page.keyboard.press('Escape');
   await new Promise((r) => setTimeout(r, 300));
 
   /* ---------------- the drag still works, from the handle ---------------- */
   const before = await page.evaluate(() => document.querySelectorAll('.tree-row').length);
-  const handle = await page.$eval('.row-handle', (el) => {
+  // From the middle of the row, over the title: a row is grabbed anywhere on it.
+  const handle = await page.$eval('.tree-row .row-title', (el) => {
     const box = el.getBoundingClientRect();
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    return { x: box.x + 30, y: box.y + box.height / 2 };
   });
   const inbox = await page.$eval('.inbox', (el) => {
     const box = el.getBoundingClientRect();
@@ -148,12 +148,12 @@ try {
   await page.mouse.up();
   await new Promise((r) => setTimeout(r, 900));
   const after = await page.evaluate(() => document.querySelectorAll('.tree-row').length);
-  check('dragging the handle still moves the row', after < before, { before, after });
+  check('dragging the row by its title still moves it', after < before, { before, after });
 
-  check('only the handle carries the draggable attribute', await page.evaluate(() => {
+  check('the row is draggable but its title opts out', await page.evaluate(() => {
     const row = document.querySelector('.tree-row');
     const title = row.querySelector('.row-title');
-    return title.getAttribute('draggable') !== 'true';
+    return row.getAttribute('draggable') === 'true' && title.getAttribute('draggable') === 'false';
   }));
 } finally {
   await browser.close();

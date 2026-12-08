@@ -4,6 +4,14 @@ import { Icon } from './Icon';
 import { NodePropsDrawer } from './NodePropsDrawer';
 import { TaskBadge } from './Badges';
 import { useDropState, dropPositionFor, asDragSource, type DragSource } from '@/lib/dnd';
+
+/**
+ * How long a single click waits before it opens a row.
+ *
+ * It has to be the platform's own double-click window, because that is exactly
+ * what it is competing with: a double click cancels the pending open.
+ */
+const DOUBLE_CLICK_MS = 250;
 import { NODE_DRAG_TYPE, type DragPayload } from '@/lib/markdown-insert';
 import {
   ACCENT_COLORS,
@@ -27,8 +35,13 @@ export interface TreeRowProps {
   isActiveTab: boolean;
   isCollapsed: boolean;
   onToggle: () => void;
-  /** `additive` is true for Ctrl/Cmd-click, `range` for Shift-click. */
-  onOpen: (node: TreeNode, modifiers?: { additive?: boolean; range?: boolean }) => void;
+  /**
+   * Selects the row. `additive` is true for Ctrl/Cmd-click, `range` for
+   * Shift-click. It fires on the click itself, while `onOpen` is deferred.
+   */
+  onSelect: (node: TreeNode, modifiers?: { additive?: boolean; range?: boolean }) => void;
+  /** Opens the row: navigates to a tab, opens a document, toggles a folder. */
+  onOpen: (node: TreeNode) => void;
   onToggleStatus: (node: TreeNode, status: string | undefined) => void;
   onRename: (node: TreeNode, title: string) => void;
   onClose: (node: TreeNode) => void;
@@ -113,6 +126,7 @@ export function TreeRow(props: TreeRowProps) {
     isActiveTab,
     isCollapsed,
     onToggle,
+    onSelect,
     onOpen,
     onRename,
     onClose,
@@ -148,9 +162,13 @@ export function TreeRow(props: TreeRowProps) {
    * the moment it was `draggable`. Handing the library the type icon instead keeps
    * the gesture on a small target and leaves the title ordinary text.
    */
-  const handleRef = useRef<HTMLSpanElement>(null);
   const [dragging, setDragging] = useState(false);
   const [editing, setEditing] = useState(false);
+  const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelOpen = () => {
+    if (openTimer.current) clearTimeout(openTimer.current);
+    openTimer.current = null;
+  };
   const [draft, setDraft] = useState(node.customTitle ?? node.title);
   const [hovered, setHovered] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -159,34 +177,34 @@ export function TreeRow(props: TreeRowProps) {
   const isDropTarget = drop.targetId === node.id;
   const canContain = node.type !== 'doc';
 
+  useEffect(
+    () => () => {
+      cancelOpen();
+    },
+    [],
+  );
+
   useEffect(() => {
-    const handle = handleRef.current;
-    const row = rowRef.current;
-    if (!handle || !row) return;
+    const element = rowRef.current;
+    if (!element) return;
     return draggable({
       /*
-       * The handle *is* the draggable element, not merely a `dragHandle` of the
-       * row.
+       * The whole row is the drag source, with no `dragHandle` restriction: a row
+       * is grabbed wherever the pointer happens to be, which is how it looked and
+       * felt before.
        *
-       * The library writes `draggable="true"` onto whatever element it is given,
-       * and a native draggable cannot have its own text selected: with the row as
-       * the element, dragging across a title selected 0 characters, while the same
-       * gesture on a plain element selected 27. Removing the attribute instead
-       * breaks the drag itself, which was measured too — the row never moved.
-       *
-       * Giving it the 14px icon confines the attribute to the icon. The preview is
-       * still the whole row, so the drag looks the way it did.
+       * The cost is that a native draggable cannot have its own text selected, so
+       * dragging across a title starts a drag instead of painting a selection.
+       * That is the accepted trade: the title is renamed with a double click, which
+       * puts a real `<input>` on screen and selects its contents.
        */
-      element: handle,
+      element,
       canDrag: () => !editing,
       getInitialData: (): DragSource => ({
         kind: 'node',
         nodeId: node.id,
         workspaceId: node.workspaceId,
       }),
-      onGenerateDragPreview: ({ nativeSetDragImage }) => {
-        nativeSetDragImage?.(row, 12, row.offsetHeight / 2);
-      },
       onDragStart: () => setDragging(true),
       onDrop: () => setDragging(false),
     });
@@ -309,17 +327,41 @@ export function TreeRow(props: TreeRowProps) {
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         onClick={(event) => {
-          onOpen(node, {
+          /*
+           * Selection happens now, opening waits one double-click interval.
+           *
+           * A tab row opens a browser tab on a single click, and that takes the
+           * focus away from the panel: the rename field a double click had just
+           * opened was blurred and unmounted 7ms later — measured as
+           * `focusout:row-rename @18`, then `INPUT REMOVED @19`. Waiting lets a
+           * double click cancel the open before it happens.
+           *
+           * The selection is not deferred: highlighting a row is what makes a click
+           * feel answered, and a pending open does not disturb it.
+           */
+          if (event.detail > 1) {
+            cancelOpen();
+            return;
+          }
+          onSelect(node, {
             additive: event.ctrlKey || event.metaKey,
             range: event.shiftKey,
           });
+          cancelOpen();
+          openTimer.current = setTimeout(() => {
+            onOpen(node);
+          }, DOUBLE_CLICK_MS);
         }}
         onDoubleClick={() => {
+          cancelOpen();
           setDraft(node.customTitle ?? node.title);
           setEditing(true);
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') onOpen(node);
+          if (event.key === 'Enter') {
+            cancelOpen();
+            onOpen(node);
+          }
           if (event.key === 'F2') {
             setDraft(node.customTitle ?? node.title);
             setEditing(true);
@@ -412,14 +454,11 @@ export function TreeRow(props: TreeRowProps) {
           )}
         </button>
 
-        {/* The only place a drag can start from: see `handleRef`. */}
-        <span ref={handleRef} className="row-handle">
-          {node.type === 'folder' && (
-            <Icon name="folder" size={14} className="row-type-icon" fill={!isCollapsed} />
-          )}
-          {node.type === 'doc' && <Icon name="doc" size={14} className="row-type-icon" />}
-          {node.type === 'tab' && <Favicon node={node} isActive={!closed} />}
-        </span>
+        {node.type === 'folder' && (
+          <Icon name="folder" size={14} className="row-type-icon" fill={!isCollapsed} />
+        )}
+        {node.type === 'doc' && <Icon name="doc" size={14} className="row-type-icon" />}
+        {node.type === 'tab' && <Favicon node={node} isActive={!closed} />}
 
         {editing ? (
           <input
@@ -442,11 +481,10 @@ export function TreeRow(props: TreeRowProps) {
           <span
             className="row-title"
             /*
-             * Pragmatic DnD marks its element `draggable="true"`, and a native
-             * draggable element swallows both text selection and `dblclick`.
-             * Turning it off here does not weaken the drag: the library drives the
-             * gesture from pointer events, so dragging the row still works while
-             * the title behaves like text again.
+             * `draggable` is turned off on the title only. The row keeps its own
+             * `draggable="true"` so a drag can start anywhere on it, which is the
+             * gesture people expect; the title opts out so a double click is
+             * delivered as a click rather than being eaten as the start of a drag.
              */
             draggable={false}
             title={node.url ?? node.title}
