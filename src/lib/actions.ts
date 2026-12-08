@@ -360,6 +360,14 @@ export async function bindTab(tabId: number, nodeId: string, tab?: BrowserTab): 
   }
   await db.bindings.put(bindingFor(tabId, nodeId, node, withIcon));
   await db.nodes.update(nodeId, nodeFieldsForTab(node, withIcon));
+  /*
+   * `bindTab` is the one place every binding passes through, so this is the one
+   * place that can tell the panel a tab stopped being free. Without it the Inbox
+   * kept showing a dragged tab until some unrelated browser event happened to
+   * trigger a refresh — the row stayed on screen for as long as nothing else
+   * moved, which read as "the drop did not work".
+   */
+  broadcastChange();
   if (isFirefox) {
     try {
       await sessionsTabValues()?.setTabValue?.(tabId, NODE_KEY, nodeId);

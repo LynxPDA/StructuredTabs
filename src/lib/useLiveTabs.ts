@@ -140,7 +140,14 @@ export function useLiveTabs(): { tabs: LiveTab[]; boundTabIds: Set<number>; acti
       listeners.push(() => windowsApi.onFocusChanged?.removeListener(refreshNow));
     }
 
-    const unsubscribe = subscribeToChanges(schedule);
+    /*
+     * A database change is not browser noise: it means a row was filed, moved or
+     * returned, and the panel is the thing that has to show it. Debouncing this
+     * shared the 60ms coalescing window meant for `tabs.onUpdated` bursts, which
+     * measured as an 80ms lag between the write and the Inbox repainting — the
+     * drop looked ignored even though the binding was gone within 2ms.
+     */
+    const unsubscribe = subscribeToChanges(refreshNow);
     // Firefox restores a sidebar document without giving it focus, and a
     // background document can be throttled to a stop: both are woken here.
     const onVisible = () => {

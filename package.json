@@ -10,7 +10,7 @@
     "build:chrome": "wxt build -b chrome",
     "build:firefox": "wxt build -b firefox",
     "check": "npm run compile && npm run test && npm run build:firefox && npm run build:chrome",
-    "e2e": "npm run e2e:tabs && npm run e2e:inbox && npm run e2e:notes && npm run e2e:select && npm run e2e:props && npm run e2e:jira && npm run e2e:lifecycle && npm run e2e:polish",
+    "e2e": "npm run e2e:tabs && npm run e2e:inbox && npm run e2e:inbox-latency && npm run e2e:notes && npm run e2e:select && npm run e2e:props && npm run e2e:jira && npm run e2e:lifecycle && npm run e2e:polish",
     "e2e:inbox": "node scripts/e2e-inbox.mjs",
     "e2e:notes": "node scripts/e2e-notes.mjs",
     "e2e:polish": "node scripts/e2e-polish.mjs",
@@ -26,7 +26,11 @@
     "zip:chrome": "wxt zip -b chrome",
     "zip:firefox": "wxt zip -b firefox",
     "e2e:lifecycle": "node scripts/e2e-lifecycle.mjs",
-    "e2e:firefox": "node scripts/e2e-firefox.mjs"
+    "e2e:firefox": "node scripts/e2e-firefox.mjs",
+    "deploy": "node scripts/deploy.mjs",
+    "deploy:quick": "node scripts/deploy.mjs --quick",
+    "deploy:verify": "node scripts/deploy.mjs --verify",
+    "e2e:inbox-latency": "node scripts/e2e-inbox-latency.mjs"
   },
   "keywords": [],
   "author": "",
