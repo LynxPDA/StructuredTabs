@@ -42,12 +42,32 @@ describe('the Firefox add-on ID', () => {
   });
 
   /*
-   * A version mismatch between the two declarations is silent: the build uses the
-   * manifest's, `deploy` prints the other one, and the report reads as correct.
+   * `wxt.config.ts` derives `manifest.version` from `package.json`, and `npm ci`
+   * checks `package-lock.json` against `package.json`. Keeping the three aligned
+   * and restricted to plain `X.Y.Z` avoids both stale-archive mismatches and
+   * Chrome's rejection of semver pre-release suffixes in `manifest.version`.
    */
-  it('agrees with package.json on the version', () => {
+  it('agrees with package.json and package-lock.json on a browser-valid version', async () => {
     const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { version: string };
-    expect(source).toContain(`version: '${pkg.version}'`);
+    const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')) as {
+      version: string;
+      packages?: { ''?: { version?: string } };
+    };
+    expect(pkg.version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(lock.version).toBe(pkg.version);
+    expect(lock.packages?.['']?.version).toBe(pkg.version);
+
+    const manifestFn = config.manifest;
+    expect(typeof manifestFn).toBe('function');
+    if (typeof manifestFn === 'function') {
+      const built = await manifestFn({
+        browser: 'firefox',
+        manifestVersion: 3,
+        mode: 'production',
+        command: 'build',
+      });
+      expect(built.version).toBe(pkg.version);
+    }
   });
 
   it('is a config that actually declares a gecko section', () => {

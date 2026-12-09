@@ -1,4 +1,5 @@
 import { defineConfig } from 'wxt';
+import pkg from './package.json';
 
 export default defineConfig({
   modules: ['@wxt-dev/module-react'],
@@ -13,7 +14,7 @@ export default defineConfig({
       // English string is the same one bundled in `public/_locales/en`.
       default_locale: 'en',
       description: '__MSG_ext_description__',
-      version: '0.2.1',
+      version: pkg.version,
       permissions: [
         'tabs',
         'storage',
