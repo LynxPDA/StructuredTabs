@@ -30,8 +30,12 @@ export interface AutoSnapshot {
 
 export const SNAPSHOT_META_KEY = 'autoSnapshots';
 
-/** Five is enough to survive a few mistakes and small enough to stay cheap. */
-const MAX_SNAPSHOTS = 5;
+/**
+ * Three is enough to survive a few mistakes without letting a stale ring grow:
+ * each entry is a full copy of every workspace, row and note, and the menu that
+ * lists them has to stay readable in a 380px sidebar.
+ */
+const MAX_SNAPSHOTS = 3;
 
 export async function listAutoSnapshots(): Promise<AutoSnapshot[]> {
   const row = await db.meta.get(SNAPSHOT_META_KEY);

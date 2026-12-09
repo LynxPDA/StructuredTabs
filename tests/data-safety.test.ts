@@ -249,12 +249,12 @@ describe('snapshot of a closing window', () => {
     expect(restored.every((n) => n.type !== 'tab' || n.tabState === 'saved')).toBe(true);
   });
 
-  it('keeps a ring of five, newest first', async () => {
+  it('keeps a ring of three, newest first', async () => {
     for (let i = 0; i < 7; i += 1) await snapshots.saveAutoSnapshot('manual');
     const list = await snapshots.listAutoSnapshots();
-    expect(list).toHaveLength(5);
+    expect(list).toHaveLength(3);
     const newest = list[0]?.createdAt ?? 0;
-    const oldest = list[4]?.createdAt ?? 0;
+    const oldest = list[2]?.createdAt ?? 0;
     expect(newest).toBeGreaterThanOrEqual(oldest);
   });
 });

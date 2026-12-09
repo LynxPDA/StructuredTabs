@@ -46,6 +46,7 @@ export interface SettingsMenuProps {
   onExportBackupJson: () => void;
   onImportBackup: () => void;
   /** Writes a manual point in the ring buffer. */
+  onSnapshot: () => void;
   onRestoreSnapshot: (id: string) => void;
   onClose: () => void;
 }
@@ -88,6 +89,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
     onExportBackup,
     onExportBackupJson,
     onImportBackup,
+    onSnapshot,
     onRestoreSnapshot,
     onClose,
   } = props;
@@ -185,13 +187,14 @@ export function SettingsMenu(props: SettingsMenuProps) {
       <button type="button" className="menu__item" onClick={run(onImportBackup)}>
         <Icon name="upload" size={12} /> {t('settings.importBackup')}
       </button>
+      <button type="button" className="menu__item" onClick={run(onSnapshot)}>
+        <Icon name="plus" size={12} /> {t('settings.snapshotNow')}
+      </button>
 
       {/*
-        The automatic snapshots are written before a window closes and before a
-        restore replaces the database, so they are the way back from the two
-        actions that can lose a tree. They are listed here because a safety net
-        nobody can reach is not a safety net — the entry has to be readable
-        somewhere, and this popover is the only place the panel has.
+        Automatic snapshots: the tree is the only copy of the user's notes, so
+        the moments that replaced it keep a way back. Only the reason and the size
+        are listed — the payload would not fit in a sidebar popover.
       */}
       {snapshots.length > 0 && (
         <>

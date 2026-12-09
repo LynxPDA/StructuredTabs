@@ -56,6 +56,7 @@ export interface ToolbarProps {
   onImportWorkspaceZip: () => void;
   snapshots: AutoSnapshot[];
   onRestoreSnapshot: (id: string) => void;
+  onSnapshot: () => void;
   /** Pins the active browser tab; disabled when it is already filed. */
   onPinActiveTab: PinActiveTab;
   /** Shows or hides the search row and the filter chips. */
@@ -92,6 +93,7 @@ export function Toolbar(props: ToolbarProps) {
     onImportWorkspaceZip,
     snapshots,
     onRestoreSnapshot,
+    onSnapshot,
     onPinActiveTab,
     onToggleShowFilter,
   } = props;
@@ -257,6 +259,7 @@ export function Toolbar(props: ToolbarProps) {
               onExportBackupJson={onExportBackupJson}
               onImportBackup={onImportBackup}
               onRestoreSnapshot={onRestoreSnapshot}
+              onSnapshot={onSnapshot}
               onClose={() => setSettingsOpen(false)}
             />
           )}
