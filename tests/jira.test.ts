@@ -370,3 +370,246 @@ describe('backup', () => {
     expect(JSON.stringify(file)).not.toContain('secret-token');
   });
 });
+
+/**
+ * Edge cases a mirror accumulates in real use.
+ *
+ * Each of these was a way for the tree to drift from the query: a duplicate
+ * after a file-away, a resurrected row after a delete, a status stuck on `done`
+ * after the issue was reopened upstream.
+ */
+describe('syncJiraFolder edge cases', () => {
+  it('runs one search for two clicks at once', async () => {
+    const folderId = await jiraFolder();
+    let calls = 0;
+    const fetchImpl = vi.fn(async () => {
+      calls += 1;
+      // Slow enough that the second call lands while the first is in flight.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return jsonResponse({ issues: [issue('AT-1')] });
+    });
+
+    const [first, second] = await Promise.all([
+      sync.syncJiraFolder(folderId, fetchImpl as never),
+      sync.syncJiraFolder(folderId, fetchImpl as never),
+    ]);
+
+    expect(calls).toBe(1);
+    expect(first).toEqual(second);
+    // One issue, one row: the duplicate this used to create was the whole point.
+    expect(await db.nodes.where('parentId').equals(folderId).count()).toBe(1);
+  });
+
+  it('updates a filed-away issue instead of duplicating it at the root', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+    const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
+    const sub = await actions.createNode({
+      workspaceId,
+      parentId: folderId,
+      type: 'folder',
+      title: 'Sub',
+    });
+    // The user files the issue into a subfolder of the query folder.
+    await db.nodes.update(row!.id, { parentId: sub.id });
+
+    const outcome = await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () =>
+        jsonResponse({ issues: [issue('AT-1', { summary: 'Renamed upstream' })] }),
+      ) as never,
+    );
+
+    expect(outcome).toMatchObject({ created: 0, updated: 1 });
+    expect(await db.nodes.where('parentId').equals(folderId).count()).toBe(1);
+    const filed = await db.nodes.get(row!.id);
+    expect(filed?.parentId).toBe(sub.id);
+    expect(filed?.title).toBe('AT-1 — Renamed upstream');
+  });
+
+  it('keeps a row the user deleted by hand until it is asked for again', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1'), issue('AT-2')] })) as never,
+    );
+    // Pick by key: Dexie does not promise an order for a `parentId` lookup.
+    const doomed = (await db.nodes.where('parentId').equals(folderId).toArray()).find(
+      (node) => node.jiraIssue?.key === 'AT-1',
+    );
+    await actions.deleteNode(doomed!.id, true);
+
+    const outcome = await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1'), issue('AT-2')] })) as never,
+    );
+
+    expect(outcome.created).toBe(0);
+    const keys = (await db.nodes.where('parentId').equals(folderId).toArray()).map(
+      (node) => node.jiraIssue?.key,
+    );
+    expect(keys).toEqual(['AT-2']);
+    expect((await db.nodes.get(folderId))?.jira?.dismissedKeys).toEqual(['AT-1']);
+
+    // Bringing it back is one call, so the decision is not a trap.
+    await sync.restoreDismissedIssues(folderId);
+    const again = await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1'), issue('AT-2')] })) as never,
+    );
+    expect(again.created).toBe(1);
+  });
+
+  it('follows an issue reopened in Jira out of done', async () => {
+    const folderId = await jiraFolder();
+    const done = { status: { name: 'Done', statusCategory: { key: 'done' } } };
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1', done)] })) as never,
+    );
+    const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
+    expect(row?.status).toBe('done');
+
+    // Reopened upstream: the same issue, now in To Do.
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () =>
+        jsonResponse({
+          issues: [issue('AT-1', { status: { name: 'To Do', statusCategory: { key: 'new' } } })],
+        }),
+      ) as never,
+    );
+
+    expect((await db.nodes.get(row!.id))?.status).toBe('todo');
+  });
+
+  it('clears a due date that was removed in Jira', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+    const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
+    expect(row?.dueDate).toBe('2026-02-01');
+
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1', { duedate: null })] })) as never,
+    );
+
+    expect((await db.nodes.get(row!.id))?.dueDate).toBeUndefined();
+  });
+
+  it('picks up the only connection after a restore into a new browser', async () => {
+    const folderId = await jiraFolder();
+    // A backup carries the query but never the connection, so the id is stale.
+    await db.nodes.update(folderId, {
+      jira: { connectionId: 'from-another-browser', jql: 'project = ATLAS', maxResults: 50 },
+    });
+
+    const outcome = await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+
+    expect(outcome.ok).toBe(true);
+    const folder = await db.nodes.get(folderId);
+    expect(folder?.jira?.connectionId).toBe(CONNECTION.id);
+  });
+
+  it('rewrites an address that still points at the issue after a server move', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+    const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
+    // The row still names the issue, but on the old host.
+    await db.nodes.update(row!.id, { url: 'https://old.example.com/browse/AT-1' });
+    await db.jiraConnections.put({ ...CONNECTION, baseUrl: 'https://new.example.com' });
+
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+
+    expect((await db.nodes.get(row!.id))?.url).toBe('https://new.example.com/browse/AT-1');
+  });
+
+  it('leaves an address the user pointed somewhere else alone', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+    const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
+    await db.nodes.update(row!.id, { url: 'https://example.com/pull/42' });
+
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+
+    expect((await db.nodes.get(row!.id))?.url).toBe('https://example.com/pull/42');
+  });
+
+  it('keeps the batch order and drops nested rows when moving a selection', async () => {
+    const folder = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'folder',
+      title: 'Move here',
+    });
+    const first = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'folder',
+      title: 'A',
+    });
+    const inside = await actions.createNode({
+      workspaceId,
+      parentId: first.id,
+      type: 'tab',
+      title: 'A.1',
+      url: 'https://example.com/a1',
+    });
+    const second = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'B',
+      url: 'https://example.com/b',
+    });
+
+    // `inside` is selected too, but it travels with its parent.
+    const moved = await actions.moveNodes([first.id, inside.id, second.id], folder.id);
+
+    expect(moved).toBe(2);
+    const children = await db.nodes.where('parentId').equals(folder.id).toArray();
+    const sorted = children.sort((a, b) => (a.order < b.order ? -1 : 1));
+    expect(sorted.map((node) => node.id)).toEqual([first.id, second.id]);
+    expect((await db.nodes.get(inside.id))?.parentId).toBe(first.id);
+  });
+
+  it('refuses a batch dropped inside one of its own folders', async () => {
+    const parent = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'folder',
+      title: 'Parent',
+    });
+    const child = await actions.createNode({
+      workspaceId,
+      parentId: parent.id,
+      type: 'folder',
+      title: 'Child',
+    });
+
+    expect(await actions.moveNodes([parent.id], child.id)).toBe(0);
+    expect(await actions.moveNodes([parent.id, child.id], child.id)).toBe(0);
+    expect((await db.nodes.get(parent.id))?.parentId).toBeNull();
+  });
+});
