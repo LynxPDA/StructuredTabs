@@ -4,8 +4,6 @@ A tab manager that lives in the browser's own sidebar and organises tabs as a tr
 
 Firefox 140+ is the primary target; Chrome and Edge 138+ work from the same source.
 
-![The structure tree in the browser sidebar](docs/img/02-tree.png)
-
 ## Why
 
 A tab strip is a queue: it shows the order you opened things in, not how they relate. Ten tabs into a research task, the strip is a wall of titles and the browser's own tab groups are one flat level deep.
