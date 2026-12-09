@@ -314,7 +314,7 @@ export function TableMenu({
             onClose();
           }}
         >
-          <Icon name={item.icon} size={11} />
+          <Icon name={item.icon} size={14} />
           {t(item.label)}
         </button>
       ))}

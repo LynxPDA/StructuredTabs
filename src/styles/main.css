@@ -229,18 +229,26 @@ button {
 }
 
 .icon-button {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 5px;
+  border-radius: 6px;
   color: var(--fg-dim);
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .icon-button:hover {
   background: var(--bg-hover);
   color: var(--fg);
+}
+
+.icon-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .icon-button.is-active {
@@ -2131,12 +2139,14 @@ button {
   align-items: center;
   flex-wrap: nowrap;
   gap: 0;
-  padding: 4px 4px;
+  /* Flush with the note title above: the bar and the header share a left edge,
+     so the first glyph sits under the first letter of the name. */
+  padding: 3px 12px;
   overflow-x: auto;
   overflow-y: hidden;
   border-bottom: 1px solid var(--border);
   background: var(--bg-alt);
-  /* A scrollbar under a 24px bar is taller than the bar. */
+  /* A scrollbar under a 34px bar is taller than the bar. */
   scrollbar-width: none;
 }
 
@@ -2148,30 +2158,46 @@ button {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 0;
+  gap: 2px;
 }
 
 .wysiwyg__sep {
   flex: 0 0 auto;
   width: 1px;
-  align-self: stretch;
-  margin: 2px 2px;
+  height: 16px;
+  margin: 0 7px;
   background: var(--border);
 }
 
+/*
+ * Material's compact density: a 28px target around a 16px glyph.
+ *
+ * Material asks for an 8px grid and a 24px icon in a 48px target; a sidebar has
+ * no room for that, so the bar uses the smallest step that still reads as a
+ * grid — 28px squares, 2px between them, 16px glyphs. Below that the icons stop
+ * looking like a set and start looking like dots.
+ */
 .wysiwyg__button {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
+  border-radius: 6px;
   color: var(--fg-dim);
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
 }
 
 .wysiwyg__button:hover {
   background: var(--bg-hover);
   color: var(--fg);
+}
+
+.wysiwyg__button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
 }
 
 /*
@@ -2277,14 +2303,14 @@ button {
 .table-pop__item {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
+  gap: 8px;
+  padding: 6px 8px;
   border: none;
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
   color: var(--fg);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 12.5px;
   text-align: left;
   white-space: nowrap;
   cursor: pointer;

@@ -180,7 +180,7 @@ export function Toolbar(props: ToolbarProps) {
           title={t('toolbar.newTab')}
           onClick={onAddTab}
         >
-          <Icon name="tab" size={13} />
+          <Icon name="tab" size={16} />
         </button>
         <button
           type="button"
@@ -188,7 +188,7 @@ export function Toolbar(props: ToolbarProps) {
           title={t('toolbar.newFolder')}
           onClick={onAddFolder}
         >
-          <Icon name="folder" size={13} />
+          <Icon name="folder" size={16} />
         </button>
         <button
           type="button"
@@ -196,7 +196,7 @@ export function Toolbar(props: ToolbarProps) {
           title={t('toolbar.newDoc')}
           onClick={onAddDoc}
         >
-          <Icon name="doc" size={13} />
+          <Icon name="doc" size={16} />
         </button>
         <button
           type="button"
@@ -204,7 +204,7 @@ export function Toolbar(props: ToolbarProps) {
           title={t('toolbar.collapseAll')}
           onClick={onCollapseAll}
         >
-          <Icon name="collapse" size={13} />
+          <Icon name="collapse" size={16} />
         </button>
         <button
           type="button"
@@ -213,7 +213,7 @@ export function Toolbar(props: ToolbarProps) {
           aria-pressed={settings.showFilter}
           onClick={onToggleShowFilter}
         >
-          <Icon name="search" size={13} />
+          <Icon name="search" size={16} />
         </button>
         {/*
           One refresh for every Jira folder.
@@ -232,7 +232,7 @@ export function Toolbar(props: ToolbarProps) {
             disabled={jiraBusy}
             onClick={onRefreshAllJira}
           >
-            <Icon name="refresh" size={13} className={jiraBusy ? 'is-spinning' : undefined} />
+            <Icon name="refresh" size={16} className={jiraBusy ? 'is-spinning' : undefined} />
           </button>
         )}
         <button
@@ -241,7 +241,7 @@ export function Toolbar(props: ToolbarProps) {
           title={t('toolbar.inbox')}
           onClick={() => void saveSettings({ showInbox: !settings.showInbox })}
         >
-          <Icon name="inbox" size={13} />
+          <Icon name="inbox" size={16} />
         </button>
         {/*
           The pair at the far right is deliberately set apart from the others:
@@ -259,7 +259,7 @@ export function Toolbar(props: ToolbarProps) {
             disabled={!onPinActiveTab.enabled}
             onClick={onPinActiveTab.pin}
           >
-            <Icon name="pin" size={13} />
+            <Icon name="pin" size={16} />
           </button>
         </div>
         <div className="toolbar__menu-anchor toolbar__menu-anchor--end">
@@ -274,7 +274,7 @@ export function Toolbar(props: ToolbarProps) {
             aria-expanded={settingsOpen}
             onClick={() => setSettingsOpen((open) => !open)}
           >
-            <Icon name="settings" size={13} />
+            <Icon name="settings" size={16} />
           </button>
           {settingsOpen && (
             <SettingsMenu

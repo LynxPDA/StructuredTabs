@@ -127,12 +127,14 @@ const GROUPS: ReadonlyArray<
       run: (editor) => editor.chain().focus().setHorizontalRule().run(),
     },
   ],
-  [
-    // The table button lives outside this list: it opens a size picker rather
-    // than running a command, and it is the only button whose job depends on
-    // where the cursor is.
-  ],
 ];
+
+/*
+ * The table button is not in `GROUPS`: it opens a size picker rather than
+ * running a command, and it is the only control whose job depends on where the
+ * cursor is. It used to sit there as an empty array, which rendered as a group
+ * holding nothing but its separator — a stray double rule before the table.
+ */
 
 /** What the subscribed selection says about one toolbar button. */
 type ToolbarState = {
@@ -341,7 +343,7 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => run(item.run)}
               >
-                <Icon name={item.icon} size={13} />
+                <Icon name={item.icon} size={16} />
               </button>
             ))}
           </div>
@@ -375,7 +377,7 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
               }
             }}
           >
-            <Icon name="table" size={13} />
+            <Icon name="table" size={16} />
           </button>
           {tablePicker && (
             <TablePicker
@@ -404,7 +406,7 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
               setLinkDraft(typeof current === 'string' ? current : 'https://');
             }}
           >
-            <Icon name="link" size={13} />
+            <Icon name="link" size={16} />
           </button>
         </div>
       </div>
