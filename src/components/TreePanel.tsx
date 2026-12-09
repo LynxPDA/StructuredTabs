@@ -425,6 +425,22 @@ export function TreePanel(props: TreePanelProps) {
     return onTailDrop(tailRef.current);
   }, [onTailDrop, rows.length]);
 
+  /**
+   * A click on the empty column clears the selection.
+   *
+   * Without this there was no way to deselect: the selection stayed on the last
+   * folder forever, so every new row was created inside it and the tree could not
+   * grow a second branch at the root. Rows stop propagation themselves, so this
+   * only fires on the gaps, on the tail strip and below the last row.
+   */
+  const handleColumnClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget) return;
+      onClearSelection();
+    },
+    [onClearSelection],
+  );
+
   return (
     <DndStateContext.Provider value={drop}>
       {selectedCount > 1 && (
@@ -464,6 +480,7 @@ export function TreePanel(props: TreePanelProps) {
         className={`app__tree${rootOver ? ' is-root-over' : ''}`}
         role="tree"
         aria-label={t('tree.aria')}
+        onClick={handleColumnClick}
       >
         {rows.length === 0 ? (
           <div className="tree-empty">
@@ -517,7 +534,11 @@ export function TreePanel(props: TreePanelProps) {
               that used to be here lit up the whole panel and made a drop between
               two rows read as a drop into nothing.
             */}
-            <div ref={tailRef} className={`tree-tail${rootOver ? ' is-over' : ''}`} />
+            <div
+              ref={tailRef}
+              className={`tree-tail${rootOver ? ' is-over' : ''}`}
+              onClick={onClearSelection}
+            />
           </>
         )}
       </div>

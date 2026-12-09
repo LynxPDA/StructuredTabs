@@ -48,7 +48,6 @@ import {
   listAutoSnapshots,
   restoreBackupKeepingSnapshot,
   restoreFromSnapshot,
-  saveAutoSnapshot,
   type AutoSnapshot,
 } from '@/lib/snapshots';
 import {
@@ -64,6 +63,7 @@ import {
   useWorkspaces,
 } from '@/lib/useData';
 import { attachRestoredRows } from '@/lib/tab-sync';
+import { creationSpotFor } from '@/lib/placement';
 import { useLiveTabs } from '@/lib/useLiveTabs';
 import type { AccentKey } from '@/lib/colors';
 import { JiraModal } from './JiraModal';
@@ -565,27 +565,30 @@ export function App() {
    * active tab stands in when nothing is selected, so the common case of
    * filing work while reading a page needs no extra click.
    */
+  /**
+   * Where a new row goes: inside the selected folder, beside the selected row, or at the root.
+   *
+   * Only the selection counts — see `creationSpotFor`. A collapsed folder is opened
+   * first, because a row created into a closed branch would be invisible and read
+   * as "nothing happened".
+   */
   const creationSpot = useCallback(async (): Promise<{
     parentId: string | null;
     order?: string;
   }> => {
-    const selected = nodes.filter((node) => selection.ids.has(node.id));
-    const anchor =
-      selected.length === 1
-        ? selected[0]
-        : nodes.find((node) => node.id === activeTabNodeId);
-    if (!anchor) return { parentId: null };
-    if (anchor.type === 'folder') {
-      if (anchor.collapsed) await updateNode(anchor.id, { collapsed: false });
-      return { parentId: anchor.id };
+    const spot = creationSpotFor(nodes, selection.ids);
+    if (!spot.afterId) {
+      const anchor = nodes.find((node) => node.id === spot.parentId);
+      if (anchor?.collapsed) await updateNode(anchor.id, { collapsed: false });
+      return { parentId: spot.parentId };
     }
-    // A tab or a note: place the new row right after it, sharing its parent.
+    const after = nodes.find((node) => node.id === spot.afterId);
     const order =
-      workspaceId != null
-        ? await orderAfterNode(workspaceId, anchor.parentId, anchor.id)
+      workspaceId != null && after
+        ? await orderAfterNode(workspaceId, after.parentId, after.id)
         : undefined;
-    return { parentId: anchor.parentId, ...(order ? { order } : {}) };
-  }, [activeTabNodeId, nodes, selection.ids, workspaceId]);
+    return { parentId: spot.parentId, ...(order ? { order } : {}) };
+  }, [nodes, selection.ids, workspaceId]);
 
   const handleAddFolder = useCallback(async () => {
     if (!workspaceId) return;
@@ -838,14 +841,6 @@ export function App() {
     [dialog, notify, refreshSnapshots, selectOnly],
   );
 
-  // A manual snapshot is the user's own safety point, separate from the ones a
-  // window close writes automatically.
-  const handleManualSnapshot = useCallback(async () => {
-    await saveAutoSnapshot('manual');
-    refreshSnapshots();
-    notify(t('settings.snapshotSaved'));
-  }, [notify, refreshSnapshots]);
-
   const handleCollapseAll = useCallback(async () => {
     for (const node of nodes) {
       if (node.type === 'folder' && !node.collapsed) {
@@ -891,7 +886,6 @@ export function App() {
         onExportBackup={() => void handleExportBackup()}
         onExportBackupJson={() => void handleExportBackupJson()}
         onImportBackup={() => void handleImportBackup()}
-        onSnapshot={() => void handleManualSnapshot()}
         snapshots={autoSnapshots}
         onRestoreSnapshot={(id) => void handleRestoreSnapshot(id)}
         onPinActiveTab={pinActiveTab}

@@ -22,7 +22,7 @@ StructuredTabs keeps a tree instead. A folder can hold folders, tabs and notes t
 
 **Unsorted tabs are always in sight.** Every open tab that is not filed yet is listed at the bottom of the panel: drag one into the tree to file it, drag a row out to send it back. Browser and extension pages are never listed — a sidebar that lists itself is noise.
 
-**New tabs land where you expect.** The toolbar opens a browser tab exactly as the browser's own "+" would, and files it under the selected row in one step, so it never appears in the unsorted list first. Links opened from a structured tab follow their opener; the workspace menu switches that to "next to it" or "leave unsorted".
+**New tabs land where you expect.** The toolbar opens a browser tab exactly as the browser's own "+" would, and files it under the selected row in one step, so it never appears in the unsorted list first. The same rule places a new folder or note: inside a selected folder, beside a selected tab or note, and at the root when nothing is selected — clicking the empty area below the rows clears the selection. Links opened from a structured tab follow their opener; the workspace menu switches that to "next to it" or "leave unsorted".
 
 **Workspaces.** Independent trees — "Work", "Side project" — each with its own folders and notes.
 
