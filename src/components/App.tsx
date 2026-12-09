@@ -26,7 +26,7 @@ import {
   updateNode,
 } from '@/lib/actions';
 import { db, ensureInitialData, orderAfterNode, saveSettings } from '@/lib/db';
-import { detectLanguage, setLanguage, t, useLanguage, type Language } from '@/lib/i18n';
+import { resolveLanguage, setLanguage, t, useLanguage } from '@/lib/i18n';
 import {
   BACKUP_MANIFEST,
   backupZipFileName,
@@ -206,9 +206,7 @@ export function App() {
   // `auto` follows the browser, an explicit choice wins, and both are applied
   // to the live document so `lang` attributes and the spellchecker agree.
   useEffect(() => {
-    const wanted: Language =
-      !settings || settings.language === 'auto' ? detectLanguage() : settings.language;
-    setLanguage(wanted);
+    setLanguage(resolveLanguage(settings?.language));
   }, [settings]);
 
   /* ------------------------------- helpers ------------------------------ */

@@ -9,7 +9,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LANGUAGES, detectLanguage, getLanguage, setLanguage, t, useLanguage } from '@/lib/i18n';
+import { LANGUAGES, detectLanguage, getLanguage, resolveLanguage, setLanguage, t, useLanguage } from '@/lib/i18n';
 
 const sample = (language: 'en' | 'ru', key: Parameters<typeof t>[0]): string => {
   const before = getLanguage();
@@ -77,6 +77,36 @@ describe('detectLanguage', () => {
       vi.stubGlobal('navigator', { language });
       expect(detectLanguage()).toBe('en');
     }
+    vi.unstubAllGlobals();
+  });
+});
+
+describe('resolveLanguage', () => {
+  it('lets an explicit choice win over the browser locale', () => {
+    vi.stubGlobal('navigator', { language: 'ru-RU' });
+    expect(resolveLanguage('en')).toBe('en');
+    vi.stubGlobal('navigator', { language: 'en-US' });
+    expect(resolveLanguage('ru')).toBe('ru');
+    vi.unstubAllGlobals();
+  });
+
+  it('reads the browser only for `auto` and for a missing setting', () => {
+    vi.stubGlobal('navigator', { language: 'ru-RU' });
+    expect(resolveLanguage('auto')).toBe('ru');
+    expect(resolveLanguage(undefined)).toBe('ru');
+    vi.unstubAllGlobals();
+  });
+
+  /*
+   * The note page is a document of its own, so it resolves the setting rather
+   * than inheriting the panel's language. Reading the browser locale there meant
+   * that a panel set to English opened a Russian note, which is the bug this
+   * function exists to prevent; the page and the panel now call the same code.
+   */
+  it('is the one rule both documents follow', () => {
+    vi.stubGlobal('navigator', { language: 'ru-RU' });
+    setLanguage(resolveLanguage('en'));
+    expect(getLanguage()).toBe('en');
     vi.unstubAllGlobals();
   });
 });

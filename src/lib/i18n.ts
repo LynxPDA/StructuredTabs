@@ -11,6 +11,7 @@
  * the language changes would rename the user's own work.
  */
 import { useSyncExternalStore } from 'react';
+import type { LanguageSetting } from './types';
 
 export type Language = 'en' | 'ru';
 
@@ -632,6 +633,18 @@ export function detectLanguage(): Language {
     (typeof browser !== 'undefined' && browser.i18n?.getUILanguage?.()) ||
     '';
   return String(raw).toLowerCase().startsWith('ru') ? 'ru' : 'en';
+}
+
+/**
+ * The language a document should show, from the stored setting.
+ *
+ * Every document resolves this for itself rather than inheriting it: the panel
+ * and the note page are separate pages with their own `navigator.language`, so a
+ * page that only read the browser locale could disagree with the one that opened
+ * it. `auto` means the browser; an explicit choice wins everywhere.
+ */
+export function resolveLanguage(setting: LanguageSetting | undefined): Language {
+  return !setting || setting === 'auto' ? detectLanguage() : setting;
 }
 
 let current: Language | null = null;

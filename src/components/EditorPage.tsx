@@ -6,7 +6,7 @@ import { Icon } from './Icon';
 import { renameDoc, updateDocContent } from '@/lib/actions';
 import { useDoc, useSettings } from '@/lib/useData';
 import { db, saveSettings } from '@/lib/db';
-import { useLanguage, t } from '@/lib/i18n';
+import { resolveLanguage, setLanguage, useLanguage, t } from '@/lib/i18n';
 import type { EditorMode, TreeNode } from '@/lib/types';
 
 export interface EditorPageProps {
@@ -38,6 +38,15 @@ export function EditorPage({ docId }: EditorPageProps) {
   const settings = useSettings();
   // Subscribes this page to the language switch, like the panel does.
   useLanguage();
+  /*
+   * This page is its own document, so it resolves the language itself: a panel in
+   * one language must not hand a note page in another. Without this the note
+   * fell back to the browser locale while the panel followed the setting.
+   */
+  useEffect(() => {
+    if (!settings) return;
+    setLanguage(resolveLanguage(settings.language));
+  }, [settings]);
   const [mode, setMode] = useState<EditorMode>(settings?.editorMode ?? 'wysiwyg');
   const [draft, setDraft] = useState('');
   const [savedAt, setSavedAt] = useState<number | null>(null);
