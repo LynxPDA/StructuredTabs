@@ -282,8 +282,7 @@ export function toIssue(raw: unknown, baseUrl: string): JiraIssue {
  *
  * Must be called straight from a click, before any `await`: browsers reject
  * `permissions.request` without a user gesture, and a rejected request is
- * indistinguishable from the user saying no. `contains` is checked first because
- * both engines keep a granted origin across sessions.
+ * indistinguishable from the user saying no.
  *
  * The three outcomes are distinct on purpose: `granted`, `denied` (the user
  * said no) and `error` (the pattern was rejected, the API is missing, or the
@@ -292,6 +291,16 @@ export function toIssue(raw: unknown, baseUrl: string): JiraIssue {
  */
 export type PermissionOutcome = 'granted' | 'denied' | 'error';
 
+/**
+ * Asks for host access to one Jira installation.
+ *
+ * The first statement must stay a synchronous `api.request` call. Firefox drops
+ * the user-input flag on the first `await` inside the handler, so an `contains()`
+ * check before the request used to make every prompt fail with
+ * `permissions.request may only be called from a user input handler` — which the
+ * catch below then reported as a refusal. Both engines answer `true` silently
+ * when the origin is already granted, so the check bought nothing.
+ */
 export async function ensureHostPermission(baseUrl: string): Promise<PermissionOutcome> {
   const api = permissionsApi();
   if (!api) return 'error';
@@ -301,10 +310,33 @@ export async function ensureHostPermission(baseUrl: string): Promise<PermissionO
   } catch {
     return 'error';
   }
+  let request: Promise<boolean>;
   try {
-    if (await api.contains({ origins: [origin] })) return 'granted';
-    return (await api.request({ origins: [origin] })) ? 'granted' : 'denied';
+    // Synchronously, in the click that started this call.
+    request = api.request({ origins: [origin] });
   } catch {
     return 'error';
+  }
+  try {
+    return (await request) ? 'granted' : 'denied';
+  } catch {
+    return 'error';
+  }
+}
+
+/**
+ * Whether access to an installation is already granted, without asking.
+ *
+ * Only for places that are not a click — a dialog opening, a status line. Never
+ * put this in front of `ensureHostPermission`: awaiting it there spends the user
+ * gesture Firefox needs for the prompt.
+ */
+export async function hasHostPermission(baseUrl: string): Promise<boolean> {
+  const api = permissionsApi();
+  if (!api) return false;
+  try {
+    return await api.contains({ origins: [hostPermissionPattern(baseUrl)] });
+  } catch {
+    return false;
   }
 }
