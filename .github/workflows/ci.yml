@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: ['develop', 'main']
+  pull_request:
+    branches: ['develop', 'main']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # `deploy` compiles types, runs unit tests, builds both Firefox and Chrome,
+      # creates both archives, and asserts none of them is older than `src/`.
+      - name: Check types, tests, builds and archives
+        run: npm run deploy
+
+      # Vendor bundles produce 6 known warnings; any error or warning growth fails.
+      - name: Lint Firefox manifest and bundle
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const raw = execFileSync(
+              "npx",
+              ["web-ext", "lint", "--source-dir", ".output/firefox-mv3", "--output", "json"],
+              { encoding: "utf8" }
+            );
+            const { errors = 0, warnings = 0 } = JSON.parse(raw).summary ?? {};
+            console.log(`web-ext lint: ${errors} error(s), ${warnings} warning(s)`);
+            if (errors > 0 || warnings > 6) process.exit(1);
+          '
