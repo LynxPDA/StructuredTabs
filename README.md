@@ -94,6 +94,20 @@ A backup stores workspaces, rows and notes, but not the `bindings` table: browse
 
 If the pages they name happen to be open already (importing a backup from another profile, say), pressing a row focuses that existing tab instead of opening a second one, and the row turns live. Rows are matched by exact address, and only when that address belongs to exactly one row; two rows sharing an address are paired by tab position instead.
 
+### Releases
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which builds both browsers, signs the Firefox build through AMO and publishes a release. The signing keys are repository secrets: `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET`, from <https://addons.mozilla.org/developers/addon/api/key/>.
+
+Asset names carry no version, because GitHub already puts the tag in the path. That makes these permanent links to the newest build:
+
+```text
+https://github.com/LynxPDA/StructuredTabs/releases/latest/download/structuredtabs-firefox.xpi
+https://github.com/LynxPDA/StructuredTabs/releases/latest/download/structuredtabs-chrome.zip
+https://github.com/LynxPDA/StructuredTabs/releases/latest/download/structuredtabs-sources.zip
+```
+
+Every earlier release keeps its own files, so nothing is lost, and the version stays readable inside each archive's `manifest.json`.
+
 ### Visual and end-to-end checks
 
 ```bash

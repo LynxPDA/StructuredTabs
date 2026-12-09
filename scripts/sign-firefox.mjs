@@ -38,6 +38,13 @@ const ARTIFACTS = path.join(ROOT, '.output/signed');
 
 const args = new Set(process.argv.slice(2));
 const dryRun = args.has('--dry-run');
+/*
+ * CI builds the artifacts in an earlier step and signs the result. Running
+ * `deploy` again there would rebuild the same code twice and, worse, let a
+ * failure in the second build go unnoticed while the first one is what gets
+ * signed.
+ */
+const skipDeploy = args.has('--no-deploy');
 
 /*
  * Unlisted signing is usually automatic and returns in seconds, but a build with
@@ -67,7 +74,7 @@ console.log(`\nStructuredTabs ${pkg.version} — Firefox signing (unlisted)\n`);
 
 // The build is rebuilt first: signing a stale archive signs the wrong code, and
 // the signature then looks valid while the shipped behaviour is old.
-if (!dryRun) {
+if (!dryRun && !skipDeploy) {
   console.log('  deploy       ... (types, tests, both builds, both zips)');
   execFileSync('npm', ['run', 'deploy'], { cwd: ROOT, stdio: 'inherit' });
 }

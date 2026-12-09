@@ -1,0 +1,72 @@
+name: Release
+
+# Runs on a tag, not on every push: releasing is a decision the user makes after
+# testing the dev build by hand, and signing costs a submission to AMO that cannot
+# be taken back.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # The job never pushes, and the token does not need to sit in .git/config
+          # while third-party code runs.
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # The same commands the developer runs locally, so a release cannot be built
+      # by a different recipe than the one that was tested.
+      - name: Build both targets and the source archive
+        run: |
+          npx wxt zip --sources
+          npx wxt zip -b chrome
+          npx wxt zip -b firefox
+
+      # Signing is the only step that talks to AMO. The keys live in repository
+      # secrets (Settings -> Secrets and variables -> Actions) and are never
+      # printed; a missing pair fails here rather than producing an unsigned xpi
+      # that silently refuses to install.
+      - name: Sign for Firefox (unlisted)
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
+        run: npm run sign:firefox -- --no-deploy
+
+      # Asset names carry no version on purpose. GitHub puts the tag in the path,
+      # so a stable file name under /releases/latest/download/ is a permanent
+      # update link: opening it always fetches the newest build, while the release
+      # page keeps every earlier file.
+      - name: Collect assets under stable names
+        run: |
+          set -eu
+          mkdir -p dist
+          cp .output/signed/*.xpi dist/structuredtabs-firefox.xpi
+          cp .output/*-chrome.zip dist/structuredtabs-chrome.zip
+          cp .output/*-sources.zip dist/structuredtabs-sources.zip
+          ls -l dist
+
+      - name: Publish release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
+        with:
+          files: dist/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true
