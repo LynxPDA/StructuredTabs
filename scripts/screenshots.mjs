@@ -128,11 +128,23 @@ try {
     console.log('saved', path.relative(ROOT, path.join(OUT, '03-editor.png')));
 
     /*
-     * The note toolbar at panel width, then a table with its commands open. The
-     * toolbar was two rows with a separator dividing nothing, and a table could
-     * not be resized or extended at all; both are visible at a glance here.
+     * The note toolbar, then a table with its commands open. The toolbar was two
+     * rows with a separator dividing nothing, and a table could not be resized or
+     * extended at all; both are visible at a glance here.
+     *
+     * The width is the bar's own content width. At a narrow panel the bar scrolls
+     * sideways, which is right for a panel and wrong for a showcase: the last two
+     * groups were cut off by the frame.
      */
-    await editorPage.setViewport({ width: 380, height: 760, deviceScaleFactor: 2 });
+    const barWidth = await editorPage.evaluate(() => {
+      const bar = document.querySelector('.wysiwyg__bar');
+      return bar ? Math.ceil(bar.scrollWidth) + 2 : 560;
+    });
+    await editorPage.setViewport({
+      width: Math.max(380, Math.min(barWidth, 620)),
+      height: 760,
+      deviceScaleFactor: 2,
+    });
     await new Promise((r) => setTimeout(r, 400));
     await editorPage.screenshot({ path: path.join(OUT, '09-toolbar.png') });
     console.log('saved', path.relative(ROOT, path.join(OUT, '09-toolbar.png')));
@@ -184,6 +196,19 @@ try {
     await page.keyboard.press('Escape');
     await new Promise((r) => setTimeout(r, 200));
   }
+
+  /*
+   * Drop the focus ring before the shot.
+   *
+   * The gear was opened by script, so the browser still marks it as focused and
+   * `:focus-visible` draws a ring around it — an artefact of the screenshot run,
+   * not of the interface a person sees after a mouse click. The ring is left in
+   * place everywhere else, because it is what a keyboard user navigates by.
+   */
+  await page.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
+  await new Promise((r) => setTimeout(r, 150));
 
   // Hover a row with a long title so the action overlay and the ellipsis show.
   const longRow = await page.$$('.tree-row');
