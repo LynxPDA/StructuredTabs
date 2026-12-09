@@ -33,6 +33,10 @@ jobs:
 
       - run: npm ci
 
+      - name: Read the version
+        id: pkg
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
       # The same commands the developer runs locally, so a release cannot be built
       # by a different recipe than the one that was tested.
       - name: Build both targets and the source archive
@@ -56,12 +60,18 @@ jobs:
       # update link: opening it always fetches the newest build, while the release
       # page keeps every earlier file.
       - name: Collect assets under stable names
+        env:
+          VERSION: ${{ steps.pkg.outputs.version }}
         run: |
           set -eu
           mkdir -p dist
-          cp .output/signed/*.xpi dist/structuredtabs-firefox.xpi
-          cp .output/*-chrome.zip dist/structuredtabs-chrome.zip
-          cp .output/*-sources.zip dist/structuredtabs-sources.zip
+          cp .output/signed/*.xpi "dist/structuredtabs-firefox.xpi"
+          # Version-qualified paths on purpose: `.output` accumulates the archives
+          # of every build that ran in this workspace, so a wildcard would copy
+          # several versions into one name and `cp` would refuse or, worse, pick
+          # one at random.
+          cp ".output/structured-tabs-${VERSION}-chrome.zip" dist/structuredtabs-chrome.zip
+          cp ".output/structured-tabs-${VERSION}-sources.zip" dist/structuredtabs-sources.zip
           ls -l dist
 
       - name: Publish release

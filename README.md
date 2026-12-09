@@ -86,7 +86,7 @@ The signed `.xpi` comes from AMO, not from the browser: `web-ext sign` uploads t
 
 Note that `--approval-timeout=0` does not speed signing up — in that mode web-ext skips the download and returns without a file, so waiting *is* the step that fetches the `.xpi`. A version sent to manual review exceeds the wait and has to be downloaded from the AMO version page; re-running the script would resubmit a version that already exists.
 
-Without an `update_url` in the manifest Firefox does not auto-update an unlisted build: a new version is installed by downloading and opening the file.
+An unlisted build cannot update itself, and `update_url` is not an option: AMO rejects any manifest that declares one (`web-ext lint` reports `MANIFEST_UPDATE_URL`, "not allowed for Mozilla-hosted add-ons"), and without it Firefox only looks for updates among *listed* versions. A new version is therefore installed by downloading the `.xpi` from the release page and opening it — Firefox replaces the code and keeps the stored tree, because the add-on ID, which the data is filed under, does not change.
 
 ### Rows imported from a backup
 
