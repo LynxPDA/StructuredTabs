@@ -83,6 +83,52 @@ async function jiraFolder(): Promise<string> {
   return folder.id;
 }
 
+describe('saveFolderJira', () => {
+  /*
+   * The dialog sends only the fields it shows. A plain overwrite therefore
+   * dropped everything the previous runs had written, so visiting the settings
+   * un-hid every issue the user had deleted by hand — silently, and only
+   * noticeable on the next refresh, when the deleted rows came back.
+   */
+  it('keeps the hidden issues when the query is saved unchanged', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+    await sync.dismissIssueKeys(folderId, ['AT-1']);
+    await db.nodes.update(folderId, {
+      jira: { ...(await db.nodes.get(folderId))!.jira!, lastError: 'boom' },
+    });
+
+    await actions.saveFolderJira(folderId, {
+      connectionId: CONNECTION.id,
+      jql: 'project = ATLAS',
+      maxResults: 50,
+    });
+
+    const saved = (await db.nodes.get(folderId))!.jira!;
+    expect(saved.dismissedKeys).toEqual(['AT-1']);
+    // The last error describes the connection, not the query, so it survives.
+    expect(saved.lastError).toBe('boom');
+  });
+
+  it('forgets hidden issues when the query itself changes', async () => {
+    const folderId = await jiraFolder();
+    await sync.dismissIssueKeys(folderId, ['AT-1']);
+
+    await actions.saveFolderJira(folderId, {
+      connectionId: CONNECTION.id,
+      jql: 'project = OTHER',
+      maxResults: 50,
+    });
+
+    // A new query describes a different set of issues; the old decisions are
+    // about rows the user may never see again.
+    expect((await db.nodes.get(folderId))!.jira!.dismissedKeys).toBeUndefined();
+  });
+});
+
 describe('normalizeBaseUrl', () => {
   it('strips trailing slashes and surrounding spaces', () => {
     expect(client.normalizeBaseUrl('  https://jira.example.com// ')).toBe(

@@ -10,7 +10,7 @@ import {
   uid,
 } from './db';
 import { t, type TranslationKey } from './i18n';
-import type { DocRecord, NodeStatus, NodeType, TreeNode, Workspace } from './types';
+import type { DocRecord, JiraFolderConfig, NodeStatus, NodeType, TreeNode, Workspace } from './types';
 import { isContainerId, sessionsTabValues } from './browser-api';
 import { broadcastChange } from './sync-channel';
 import { dismissIssueKeys } from './jira-sync';
@@ -155,6 +155,32 @@ export async function updateNode(id: string, patch: Partial<TreeNode>): Promise<
   if (!node) return;
   const next = withPinnedMetadata(node, patch);
   await db.nodes.update(id, { ...next, updatedAt: Date.now() });
+}
+
+/**
+ * Saves a folder's query, keeping the state that belongs to earlier runs.
+ *
+ * The dialog sends the fields it edits and nothing else, so a plain overwrite
+ * dropped `dismissedKeys` and `lastError` on every save — hiding an issue by
+ * hand was undone by the next visit to the settings, without a word. Reading
+ * the stored row here, rather than trusting the panel's copy, also keeps the
+ * merge correct when two documents disagree.
+ */
+export async function saveFolderJira(folderId: string, config: JiraFolderConfig): Promise<void> {
+  const folder = await db.nodes.get(folderId);
+  if (!folder) return;
+  const existing = folder.jira;
+  // A different query describes a different set of issues, so decisions about
+  // the old set no longer apply.
+  const sameQuery = existing?.jql === config.jql;
+  await db.nodes.update(folderId, {
+    jira: {
+      ...config,
+      lastError: existing?.lastError,
+      dismissedKeys: sameQuery ? existing?.dismissedKeys : undefined,
+    },
+    updatedAt: Date.now(),
+  });
 }
 
 /** Fields only the user fills in: they mark a row as work, not as a live tab. */

@@ -240,6 +240,40 @@ describe('workspace archive round trip', () => {
     expect(tab.lockUrl).toBe(true);
   });
 
+  it('brings every tab row back asleep, whatever the archive claimed', async () => {
+    const { workspaceId } = await seedWorkspace();
+    const zip = await buildWorkspaceZip(workspaceId);
+    const entries = unzipSync(zip.data);
+    const manifest = JSON.parse(decoder.decode(entries[WORKSPACE_MANIFEST])) as {
+      nodes: { type: string; tabState?: string; cookieStoreId?: string }[];
+    };
+    // An archive from Firefox carries `active` rows and its default store.
+    for (const row of manifest.nodes) {
+      if (row.type !== 'tab') continue;
+      row.tabState = 'active';
+      row.cookieStoreId = 'firefox-default';
+    }
+    const files = [
+      { path: WORKSPACE_MANIFEST, content: JSON.stringify(manifest) },
+      ...Object.keys(entries)
+        .filter((name) => name !== WORKSPACE_MANIFEST)
+        .map((name) => ({ path: name, content: decoder.decode(entries[name]) })),
+    ];
+
+    const result = await importWorkspaceFromZip(files);
+    const tabs = (
+      await db.nodes.where('workspaceId').equals(result.workspaceId).toArray()
+    ).filter((node) => node.type === 'tab');
+
+    expect(tabs.length).toBeGreaterThan(0);
+    // A barrel that claims a live tab in a browser the archive never ran in
+    // cannot be opened, cannot be closed and blocks the real tab on its address.
+    for (const tab of tabs) {
+      expect(tab.tabState).toBe('saved');
+      expect(tab.cookieStoreId).toBeUndefined();
+    }
+  });
+
   it('adds a workspace instead of replacing the existing ones', async () => {
     const { workspaceId } = await seedWorkspace();
     const zip = await buildWorkspaceZip(workspaceId);

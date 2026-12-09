@@ -13,6 +13,7 @@ import {
   deleteWorkspace,
   moveNode,
   moveNodes,
+  saveFolderJira,
   openNewTabInTree,
   openNodeTab,
   openSubtree,
@@ -413,8 +414,10 @@ export function App() {
 
   const handleSaveJiraFolder = useCallback(
     async (folderId: string, config: JiraFolderConfig) => {
+      // The merge lives in `saveFolderJira`: it reads the stored row, so a
+      // closed dialog cannot resurrect a stale `dismissedKeys` list.
+      await saveFolderJira(folderId, config);
       // The first save of a query triggers a sync, so the folder is not empty.
-      await updateNode(folderId, { jira: config });
       await runJiraSync(folderId);
     },
     [runJiraSync],
