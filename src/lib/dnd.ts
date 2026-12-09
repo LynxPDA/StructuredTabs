@@ -3,7 +3,19 @@ import { createContext, useContext } from 'react';
 export type DropPosition = 'before' | 'inside' | 'after';
 
 export type DragSource =
-  | { kind: 'node'; nodeId: string; workspaceId: string }
+  | {
+      kind: 'node';
+      nodeId: string;
+      workspaceId: string;
+      /**
+       * Every row that travels with the grabbed one.
+       *
+       * Dragging a row of a multi-row selection moves the whole selection, so the
+       * payload carries it: the drop handler only sees the source, and asking the
+       * panel for "what was selected a moment ago" would race the pointer.
+       */
+      nodeIds?: string[];
+    }
   | { kind: 'inbox'; tabId: number; title: string; url: string };
 
 export interface DropState {

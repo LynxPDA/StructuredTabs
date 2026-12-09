@@ -74,6 +74,43 @@ try {
   const initialRows = await panel.evaluate(
     () => document.querySelectorAll('.tree-row').length,
   );
+  /*
+   * A modified click only selects.
+   *
+   * It used to arm the same open timer as a plain click, so two Ctrl-clicks on
+   * sleeping rows opened both of them 250ms later — and a Ctrl-click on a folder
+   * collapsed it, which changed the row count in the middle of a selection.
+   */
+  await clickRow('Проект Atlas', ['ctrl']);
+  await new Promise((r) => setTimeout(r, 500));
+  const rowsAfterFolderPick = await panel.evaluate(
+    () => document.querySelectorAll('.tree-row').length,
+  );
+  check(
+    'ctrl-click on a folder does not collapse it',
+    rowsAfterFolderPick === initialRows,
+    `rows=${rowsAfterFolderPick} of ${initialRows}`,
+  );
+  await panel.evaluate(() => {
+    document.querySelector('.batch-bar__close')?.click();
+  });
+  await new Promise((r) => setTimeout(r, 150));
+
+  await clickRow('MDN — tabs API', ['ctrl']);
+  await new Promise((r) => setTimeout(r, 500));
+  // A sleeping row stays asleep: opening it would bind a tab and rename the row.
+  const stillSleeping = await panel.evaluate(() => {
+    const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+      r.textContent.includes('MDN'),
+    );
+    return row?.className.includes('---') || !row?.className.includes('is-active-tab');
+  });
+  check('ctrl-click on a sleeping tab does not open it', stillSleeping);
+  await panel.evaluate(() => {
+    document.querySelector('.batch-bar__close')?.click();
+  });
+  await new Promise((r) => setTimeout(r, 150));
+
   // Leaf rows are used for the selection checks: clicking a folder row also
   // toggles its collapse, which would change the row count mid-test.
   check('found a tab row', await clickRow('Atlas — тех. задание'));
@@ -182,6 +219,52 @@ try {
   const afterDelete = await panel.evaluate(() => document.querySelectorAll('.tree-row').length);
   check('deleting a batch removes both subtrees', afterDelete < restored,
     `rows=${afterDelete} of ${restored}`);
+
+  /*
+   * Dragging one row of a selection moves the whole selection.
+   *
+   * A synthetic DragEvent never reaches Pragmatic DnD, so this is a real mouse
+   * drag: press on the grabbed row, travel to the last row's "after" band, drop.
+   */
+  // Both rows must still exist: the delete check above removed two subtrees.
+  await clickRow('Исследования', []);
+  await clickRow('Почитать позже', ['ctrl']);
+  await new Promise((r) => setTimeout(r, 250));
+  const geometry = await panel.evaluate(() => {
+    const rows = [...document.querySelectorAll('.tree-row')];
+    const grabbed = rows.find((r) => r.textContent.includes('Исследования'));
+    const last = rows[rows.length - 1];
+    const a = grabbed?.getBoundingClientRect();
+    const b = last?.getBoundingClientRect();
+    if (!a || !b) return null;
+    return {
+      from: { x: a.x + a.width / 2, y: a.y + a.height / 2 },
+      // The bottom band of the last row is "after", which is a reorder, not a nest.
+      to: { x: b.x + b.width / 2, y: b.y + b.height * 0.9 },
+    };
+  });
+  let batchMoved = false;
+  if (geometry) {
+    await panel.mouse.move(geometry.from.x, geometry.from.y);
+    await panel.mouse.down();
+    for (let step = 1; step <= 16; step += 1) {
+      await panel.mouse.move(
+        geometry.from.x + ((geometry.to.x - geometry.from.x) * step) / 16,
+        geometry.from.y + ((geometry.to.y - geometry.from.y) * step) / 16,
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    await panel.mouse.up();
+    await new Promise((r) => setTimeout(r, 700));
+    batchMoved = await panel.evaluate(() => {
+      const all = [...document.querySelectorAll('.tree-row')];
+      // Both rows of the selection must now sit at the end of the tree.
+      const tail = all.slice(-2).map((r) => r.textContent.trim().slice(0, 18));
+      return tail.some((text) => text.includes('Исследования')) &&
+        tail.some((text) => text.includes('Почитать'));
+    });
+  }
+  check('dragging a selected row moves the whole selection', batchMoved);
 
   check('no page errors in panel', errors.length === 0, errors.join('; '));
 } finally {

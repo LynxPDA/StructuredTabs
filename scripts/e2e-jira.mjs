@@ -196,6 +196,79 @@ try {
     configured.join(' | '),
   );
 
+  /*
+   * An attached folder must show a drawn icon and keep both entry points.
+   *
+   * Two bugs lived here: `Icon` accepted any string (`IconName` had widened to
+   * `string` through a `Record<string, string>` annotation), so `name="refresh"`
+   * rendered an empty `<path>`; and the single button turned from "attach" into
+   * "refresh", which made the query impossible to edit afterwards.
+   */
+  await panel.evaluate(() => {
+    const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+      r.textContent.includes('Проект Atlas'),
+    );
+    row?.setAttribute('data-probe', 'jira-folder');
+  });
+  await panel.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const request = indexedDB.open('structuredtabs');
+        request.onsuccess = () => {
+          const tx = request.result.transaction('nodes', 'readwrite');
+          const store = tx.objectStore('nodes');
+          const all = store.getAll();
+          all.onsuccess = () => {
+            const folder = all.result.find((n) => n.title.includes('Проект Atlas'));
+            if (!folder) return resolve(false);
+            folder.jira = { connectionId: 'jira-1', jql: 'project = ATLAS', maxResults: 50 };
+            store.put(folder);
+            tx.oncomplete = () => resolve(true);
+          };
+        };
+      }),
+  );
+  await panel.reload({ waitUntil: 'networkidle2' });
+  await panel.waitForSelector('.tree-row');
+  await new Promise((r) => setTimeout(r, 400));
+
+  // Hover, then read the buttons and whether the refresh glyph has a path.
+  const probe = await panel.evaluate(() => {
+    const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+      r.textContent.includes('Проект Atlas'),
+    );
+    if (!row) return null;
+    const box = row.getBoundingClientRect();
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  });
+  if (probe) {
+    await panel.mouse.move(probe.x - 20, probe.y + 30);
+    await panel.mouse.move(probe.x, probe.y);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  const attached = await panel.evaluate(() => {
+    const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+      r.textContent.includes('Проект Atlas'),
+    );
+    const buttons = [...(row?.querySelectorAll('.row-actions button') ?? [])];
+    return {
+      titles: buttons.map((b) => b.title),
+      paths: buttons.map((b) => b.querySelector('path')?.getAttribute('d') ?? ''),
+    };
+  });
+  check(
+    'an attached folder offers both refresh and settings',
+    attached.titles.includes('Обновить из Jira') &&
+      attached.titles.includes('Настройки запроса Jira'),
+    attached.titles.join(' | '),
+  );
+  const refreshIndex = attached.titles.indexOf('Обновить из Jira');
+  check(
+    'the refresh icon is actually drawn',
+    refreshIndex >= 0 && (attached.paths[refreshIndex] ?? '').length > 10,
+    JSON.stringify(attached.paths[refreshIndex]?.slice(0, 20)),
+  );
+
   check('no page errors in panel', errors.length === 0, errors.join('; '));
 } finally {
   await browser.close();
