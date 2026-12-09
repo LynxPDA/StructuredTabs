@@ -1,0 +1,131 @@
+# Architecture
+
+How StructuredTabs is put together and why. Intended for anyone changing the code; the product itself is described in `README.md`, and the rules an AI agent must follow live in `AGENTS.md`.
+
+## Shape of the extension
+
+StructuredTabs is a WebExtension built with WXT, React 19 and TypeScript, producing MV3 builds for Firefox and Chromium from one source tree. There is no backend: the whole product is a database, a sidebar panel and a note page.
+
+```text
+┌──────────────── browser ────────────────┐
+│  side panel (native, ours)              │
+│    React tree  ←→  IndexedDB            │
+│  tabs  ──────────→  background worker    │
+│                    (tab events → data)  │
+│  note page (own tab, /editor.html)      │
+│    TipTap  ←→  IndexedDB                │
+└─────────────────────────────────────────┘
+```
+
+Three entry points:
+
+| Entry point | Role |
+| --- | --- |
+| `entrypoints/background.ts` | Listens to `tabs.*` and `windows.*` and keeps the database in step with the browser. Holds no UI. |
+| `entrypoints/sidepanel/` | The tree, toolbar, Inbox, properties cards and dialogs. |
+| `entrypoints/editor/` | One note as a full page, opened in its own browser tab. |
+
+The panel is the browser's **native** sidebar (`sidebar_action` on Firefox, `side_panel` on Chromium). Extensions cannot resize it, so the panel is responsive inside whatever width the user drags to. No content-script overlay is used: that would break on `X-Frame-Options`, CSP and internal browser pages.
+
+The workspace's own origin means the note page, the panel and the background worker all talk to the same IndexedDB database, named `structuredtabs`. No messages carry data between them; they read and write the same tables. `lib/sync-channel.ts` only broadcasts "something changed" so a live query re-reads.
+
+## Data model
+
+Dexie (IndexedDB) with six tables:
+
+| Table | Key | Contents |
+| --- | --- | --- |
+| `workspaces` | `id` | Independent trees: "Work", "Side project", and the container preference. |
+| `nodes` | `id` | The tree: folders, tab rows and note rows, in one table with a `type` discriminant. |
+| `docs` | `id` | Note bodies. Separate from `nodes` so the tree query never loads markdown. |
+| `bindings` | `tabId` | Which browser tab a node currently is. Derived data, always rebuildable. |
+| `meta` | `key` | Settings and the automatic snapshots. |
+| `jiraConnections` | `id` | Jira credentials. Deliberately outside the backup. |
+
+Invariants that the schema cannot express and the code must maintain:
+
+- **Order is a fractional index.** `order` is a base62 key from `fractional-indexing`, so moving a row rewrites one key instead of renumbering its siblings. Keys are compared by code unit (`compareOrder`), never with `localeCompare`: locale collation interleaves `A`/`a` and corrupts the tree.
+- **`tabState` is the source of truth for "is it open".** `saved` means no browser tab is bound; `active` and `discarded` mean one is.
+- **One node ↔ one live tab.** The invariant lives in `bindTab()` rather than in a unique index: re-binding inserts the new row before removing the old one, so a `&nodeId` index would reject a legal sequence.
+- **A node may exist without a tab, a tab never without a node.** Rows are created by filing an existing tab or by opening one from the tree.
+- **`backupVersion` is not the extension version.** It tracks the JSON archive format only, and rises when a stored field is removed or renamed.
+
+## Tab lifecycle
+
+The background worker is the only place that writes in response to browser events. `lib/actions.ts` holds the same rules for the UI, so both paths go through one set of mutations.
+
+**Tab created.** `tabs.onCreated` may not know the URL yet: both engines can report `about:blank` and deliver the real address in a later `onUpdated`. The opener id is parked in a `pendingCreate` map and the row is built when the URL arrives. Placement follows `settings.newTabPlacement`, read per event so switching the mode needs no restart.
+
+**Tab updated.** Title, address and favicon follow the live tab for every row of type `tab`, pinned or not. `favIconUrl` arrives on its own event after the page loads, and `changeInfo` does not carry it reliably, so the code reads `tab.favIconUrl` — state, not a diff. A pinned row keeps `binding.lastKnownUrl` up to date so it can reopen where the user left off, but never freezes `node.url` or the title: the pin keeps the row, not the page. Only `customTitle`, typed by a human, outranks the tab.
+
+**Tab removed.** A row resolves in one of three ways:
+
+- Pinned (`lockUrl`) or carrying user metadata (`inlineNote`, `customTitle`, `labels`, dates, status) — the row stays, greyed out, at the last known address.
+- Otherwise — the row is deleted and its children are lifted to its parent.
+- Node types `doc` and `folder` are never deleted by a tab closing. The note page is a real tab bound to its row, so this distinction is load-bearing.
+
+Deleting from the tree closes the tab, and `deleteNode` removes the binding **before** calling `tabs.remove`: the removal event then arrives for a row that is already gone.
+
+**Restart.** Every tab gets a new id. Firefox restores the mapping through `sessions.setTabValue`; Chromium falls back to matching open tabs by normalised URL, resolving duplicates by `lastKnownIndex`. Unmatched live rows become closed rows; nothing is dropped.
+
+**Tab activated.** The note page is a reading surface, not storage: `closeStaleNoteTabs` closes it when the user moves to another tab, and the node and `docs` row survive.
+
+## Notes
+
+A note is a row of type `doc` plus a `docs` record holding markdown. The tree stores only the title and denormalised task counters (`tasksTotal`, `tasksDone`) so it can render a `3/5` badge without parsing bodies.
+
+Clicking a note opens `/editor.html?docId=…` in a new browser tab, or focuses the one already open. The editor offers Visual, Markdown and Split modes and serialises back to plain `.md`, so the database never holds editor-specific JSON. TipTap lives only in the editor entry point: importing it into the panel would grow that bundle from ~90 kB to ~1.5 MB.
+
+The page writes a draft on `flush()` at `pagehide`, `beforeunload` and `visibilitychange`, because the background closes the page without warning when the user moves on; without that, the last paragraph was lost.
+
+GFM tables are the storage format, so merged cells are deliberately absent: Tiptap can render `colspan`, but the markdown serialiser writes `| AAA<br>BBB |` and the merge is gone after a reload. A feature that silently loses its result is worse than a missing one.
+
+## UI structure
+
+`App.tsx` holds the state that spans components (selection, filter, dialogs, the properties card) and passes actions down. `TreePanel` renders rows, `TreeRow` is one row and its expanded card, `InboxPanel` lists unfiled tabs. Everything else is a popover, menu or dialog.
+
+- **Drag and drop** uses Pragmatic DnD. Dropping in the middle third of a row re-parents, the outer thirds reorder. Between the panel and the note page there is no shared DnD state, so a native `dataTransfer` payload carries the node id.
+- **Popovers** are rendered through `createPortal` into `document.body` with coordinates from the anchor's `getBoundingClientRect`, flipping left and up when space runs out. Positioning them in flow with CSS ties them to the wrong box and they get clipped by ancestors.
+- **Dialogs** are ours (`useDialog`), never `window.confirm`: Firefox remembers "never ask again" for native dialogs forever, so one tick would break every deletion.
+- **Theming** is `color-scheme: light dark` plus one `@media (prefers-color-scheme: dark)` block that only redefines variables. There are no separate themes to maintain, and no literal colours in components — only the variables in `:root`.
+- **Strings** go through `t()` from `lib/i18n.ts`. Both dictionaries are typed by one `TranslationKey` union, so a key present in one language only is a compile error rather than a blank label at runtime. Manifest strings use `_locales/{en,ru}/messages.json` instead, because Chrome substitutes them before any script runs.
+- **Each document resolves the language itself.** The panel and the note page are separate documents with separate `navigator.language` values, so a choice stored in `settings.language` is applied by both, not inherited from whoever opened the other. `'auto'` reads the browser locale; an explicit choice wins on every page.
+
+## Jira
+
+A folder can mirror a JQL query. Connection details live in `jiraConnections`, which is excluded from backups because it holds tokens. Host access is optional (`optional_host_permissions`) and requested when a connection is saved, since an on-premise instance has an address only the user knows.
+
+Sync matches issues by key, so a refresh updates rows instead of duplicating them. Local edits win: `customTitle`, `inlineNote`, a locally set `blocked` status and the row's position are the user's and are never overwritten. Issues that drop out of the query are marked stale rather than deleted, because a row may carry notes that exist nowhere else.
+
+## Exchange formats
+
+Two different operations, often confused:
+
+| Action | File | Effect |
+| --- | --- | --- |
+| Export workspace | ZIP with `structuredtabs-workspace.json` plus `.md` files | Obsidian-friendly; importing always creates a **new** workspace next to the existing ones. |
+| Full backup | ZIP or JSON with `structuredtabs-backup.json` | Replaces the whole database after writing a safety snapshot. |
+
+Neither carries `bindings` (tab ids are meaningless after a restart or on another machine) or `jiraConnections` (tokens). A restore validates the entire file with `parseBackup` before writing the first row, and marks every restored tab row `saved`.
+
+Import and export change in the same commit. A field written to the archive but not read back is a silent data loss: `frontMatter` once wrote `start`, `due`, `status` and `labels` while `planImport` ignored them.
+
+## Build and release
+
+WXT generates the manifest and drives Vite. `scripts/deploy.mjs` is the canonical way to produce what a user installs: it compiles, runs the tests, builds both targets and writes both archives, then fails if any artefact is older than `src/`. The version lives in three places (`package.json`, `wxt.config.ts`, both root fields of `package-lock.json`) and archive names are derived from it rather than written literally, so a stale build cannot pass verification.
+
+Signing is an AMO round trip: `scripts/sign-firefox.mjs` uploads the archive with its sources, waits for the signed file and reads the id and version back **out of it**, failing if either disagrees with the build. `--approval-timeout=0` must not be used — in that mode web-ext skips the download and returns without a file.
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which repeats the build on a clean checkout, signs through AMO with repository secrets and publishes a release. Asset names carry no version so that `/releases/latest/download/…` is a stable address; the version stays inside each `manifest.json` and in the tag.
+
+An unlisted build cannot update itself. AMO rejects any manifest declaring `update_url` (`MANIFEST_UPDATE_URL`, "not allowed for Mozilla-hosted add-ons"), and without it Firefox only looks for updates among listed versions, which an unlisted add-on does not have. A new version is installed by opening its `.xpi`; the stored tree survives because the add-on id, which the data is filed under, does not change.
+
+## Testing
+
+Three layers, each covering something the others cannot:
+
+- **Unit tests** (vitest) run against a real IndexedDB implementation (`fake-indexeddb`) and an in-memory browser shim, so tab lifecycle, restart reconciliation and binding invariants are exercised as written rather than mocked away.
+- **Chrome end-to-end** (Puppeteer, real extension) covers placement, Inbox, notes, selection, properties, calendar, Jira against a local stub and close semantics. Gestures are replayed with `page.mouse`: a synthetic `DragEvent` never reaches Pragmatic DnD.
+- **Firefox end-to-end** (geckodriver) is the only place the native sidebar, containers and the MV3 event page are real. It also catches bugs Chromium hides — a text input inside a `draggable` ancestor cannot be selected in Firefox but can in Chrome.
+
+Screenshots are generated, never hand-made: `npm run screens` loads the built extension into headless Chrome, seeds a demo tree and captures the panel at sidebar width. They are a visual smoke test, so they are meant to be looked at, not just produced. Screenshots under `docs/screens/` are prose in the default language and are ignored by git; the four on the README are the English set, produced by `npm run screens -- --lang=en --out=docs/img`. A language flag exists because the seed also writes `settings.language`: a panel in one language next to a note page in another was a real bug, and the note page now resolves the setting itself.
