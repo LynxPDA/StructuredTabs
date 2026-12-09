@@ -89,6 +89,52 @@ describe('normalizeBaseUrl', () => {
       'https://jira.example.com',
     );
   });
+
+  /*
+   * An on-prem address is normally typed as `jira.company.com`. Without a scheme,
+   * both `fetch` and the permission pattern fail, and the failure used to be
+   * reported as "no permission to reach this server".
+   */
+  it('adds https to a bare host', () => {
+    expect(client.normalizeBaseUrl('jira.company.com')).toBe('https://jira.company.com');
+    expect(client.normalizeBaseUrl('jira.company.com/jira')).toBe('https://jira.company.com/jira');
+  });
+
+  it('assumes http for localhost and loopback, which on-prem runs on plain HTTP', () => {
+    expect(client.normalizeBaseUrl('localhost:8080')).toBe('http://localhost:8080');
+    expect(client.normalizeBaseUrl('127.0.0.1:2990/jira')).toBe('http://127.0.0.1:2990/jira');
+  });
+
+  it('keeps a scheme the user typed', () => {
+    expect(client.normalizeBaseUrl('http://jira.internal/')).toBe('http://jira.internal');
+    expect(client.normalizeBaseUrl('https://jira.internal:8443/jira/')).toBe(
+      'https://jira.internal:8443/jira',
+    );
+  });
+});
+
+describe('hostPermissionPattern', () => {
+  /*
+   * The pattern is matched against the request's origin, so a Jira Server behind
+   * `/jira` must still grant the whole origin. A path in the pattern grants
+   * nothing at all.
+   */
+  it('drops the path but keeps the port', () => {
+    expect(client.hostPermissionPattern('https://company.com/jira')).toBe(
+      'https://company.com/*',
+    );
+    expect(client.hostPermissionPattern('http://jira.internal:8080/jira')).toBe(
+      'http://jira.internal:8080/*',
+    );
+  });
+
+  it('normalizes a bare host before building the pattern', () => {
+    expect(client.hostPermissionPattern('jira.company.com')).toBe('https://jira.company.com/*');
+  });
+
+  it('refuses an empty or unusable address instead of building a broken pattern', () => {
+    expect(() => client.hostPermissionPattern('   ')).toThrow();
+  });
 });
 
 describe('describeFailure', () => {

@@ -57,7 +57,30 @@ const FIELDS = [
 ];
 
 export function normalizeBaseUrl(raw: string): string {
-  return raw.trim().replace(/\/+$/, '');
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  // A Scheme is not optional: an on-prem address is often typed as
+  // `jira.company.com`, and every consumer here (fetch and the permission
+  // pattern) needs one. `localhost` and bare IPs are the on-prem default, and
+  // they usually run over plain HTTP.
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return trimmed;
+  const hostOnly = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(trimmed);
+  return `${hostOnly ? 'http' : 'https'}://${trimmed}`;
+}
+
+/**
+ * Builds the `optional_host_permissions` pattern for one installation.
+ *
+ * Chrome and Firefox match a host permission against the request's origin, so
+ * the pattern must be an origin: a Jira Server behind `/jira` would get
+ * `https://host/jira/*`, which grants nothing because the pattern's path is not
+ * matched against real requests. The port, however, is part of the origin and
+ * has to be kept: `http://host:8080` and `http://host` are different grants.
+ */
+export function hostPermissionPattern(baseUrl: string): string {
+  const normalized = normalizeBaseUrl(baseUrl);
+  if (!normalized) throw new Error('empty Jira address');
+  return `${new URL(normalized).origin}/*`;
 }
 
 /** Builds the auth header for a connection, if its mode uses one. */
@@ -255,21 +278,33 @@ export function toIssue(raw: unknown, baseUrl: string): JiraIssue {
 }
 
 /**
- * Asks for host access to one Jira instance.
+ * Asks for host access to one Jira installation.
  *
- * Must be called from a user gesture: browsers reject `permissions.request`
- * outside a click handler, and a rejected request looks identical to a denial.
- * Firefox grants the origin without a prompt in some configurations, so `true`
- * from `contains` short-circuits the call.
+ * Must be called straight from a click, before any `await`: browsers reject
+ * `permissions.request` without a user gesture, and a rejected request is
+ * indistinguishable from the user saying no. `contains` is checked first because
+ * both engines keep a granted origin across sessions.
+ *
+ * The three outcomes are distinct on purpose: `granted`, `denied` (the user
+ * said no) and `error` (the pattern was rejected, the API is missing, or the
+ * call threw). Collapsing them into `false` is what made a malformed address
+ * read as "no permission to reach this server".
  */
-export async function ensureHostPermission(baseUrl: string): Promise<boolean> {
-  const origin = `${normalizeBaseUrl(baseUrl)}/*`;
+export type PermissionOutcome = 'granted' | 'denied' | 'error';
+
+export async function ensureHostPermission(baseUrl: string): Promise<PermissionOutcome> {
   const api = permissionsApi();
-  if (!api) return false;
+  if (!api) return 'error';
+  let origin: string;
   try {
-    if (await api.contains({ origins: [origin] })) return true;
-    return await api.request({ origins: [origin] });
+    origin = hostPermissionPattern(baseUrl);
   } catch {
-    return false;
+    return 'error';
+  }
+  try {
+    if (await api.contains({ origins: [origin] })) return 'granted';
+    return (await api.request({ origins: [origin] })) ? 'granted' : 'denied';
+  } catch {
+    return 'error';
   }
 }

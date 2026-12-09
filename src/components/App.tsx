@@ -971,6 +971,7 @@ export function App() {
               : undefined
           }
           onSaveConnection={handleSaveJiraConnection}
+          onNotice={notify}
           onSaveFolder={handleSaveJiraFolder}
           onClose={() => setJiraDialog(null)}
         />

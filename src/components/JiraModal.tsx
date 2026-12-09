@@ -12,6 +12,7 @@ import {
   jiraMyself,
   normalizeBaseUrl,
   type JiraConnection,
+  type PermissionOutcome,
 } from '@/lib/jira-client';
 import { t } from '@/lib/i18n';
 import type { JiraFolderConfig } from '@/lib/types';
@@ -31,12 +32,14 @@ export interface JiraModalProps {
   /** Folder being configured, when the dialog is about a query. */
   folder?: { id: string; title: string; config?: JiraFolderConfig };
   onSaveConnection: (connection: JiraConnection) => Promise<void>;
+  /** Shown by the panel once the dialog is gone; the modal cannot report it itself. */
+  onNotice: (message: string) => void;
   onSaveFolder: (folderId: string, config: JiraFolderConfig) => Promise<void>;
   onClose: () => void;
 }
 
 export function JiraModal(props: JiraModalProps) {
-  const { connection, folder, onSaveConnection, onSaveFolder, onClose } = props;
+  const { connection, folder, onSaveConnection, onSaveFolder, onNotice, onClose } = props;
   const [baseUrl, setBaseUrl] = useState(connection?.baseUrl ?? '');
   const [authMode, setAuthMode] = useState<JiraConnection['authMode']>(
     connection?.authMode ?? 'session',
@@ -67,15 +70,27 @@ export function JiraModal(props: JiraModalProps) {
     basicSecret: authMode === 'basic' ? basicSecret || undefined : undefined,
   });
 
+  /** Maps a permission outcome onto the message the user should see. */
+  const permissionMessage = (outcome: PermissionOutcome): string | null => {
+    if (outcome === 'granted') return null;
+    return outcome === 'error' ? t('jira.badAddress') : t('jira.noPermission');
+  };
+
   const testConnection = async () => {
     setBusy(true);
     setStatus(t('jira.testing'));
     const target = current();
-    // The permission prompt needs the click that started this call.
-    const granted = await ensureHostPermission(target.baseUrl);
-    if (!granted) {
+    /*
+     * The prompt needs the click that started this call, and an `await` before
+     * the request consumes the gesture: Chrome then resolves it to `false`
+     * without ever showing a prompt. Nothing may run between the click and
+     * here — not a state update, not a save.
+     */
+    const outcome = await ensureHostPermission(target.baseUrl);
+    const denied = permissionMessage(outcome);
+    if (denied) {
       setBusy(false);
-      setStatus(t('jira.noPermission'));
+      setStatus(denied);
       return;
     }
     const result = await jiraMyself(target);
@@ -88,9 +103,14 @@ export function JiraModal(props: JiraModalProps) {
   const save = async () => {
     setBusy(true);
     const target = current();
-    // Stored first, then the permission: the prompt can stay unanswered for a
-    // long time (or never resolve at all), and the typed address is still work
-    // the user must not lose to a dialog.
+    /*
+     * The request has to start inside the click, before any `await`, or the
+     * gesture is consumed and Chrome answers `false` without a prompt. It must
+     * not be awaited before saving either: the prompt can stay open for minutes
+     * or never be answered, and the address the user typed is work that must
+     * not depend on a dialog being dismissed.
+     */
+    const permission = ensureHostPermission(target.baseUrl);
     await onSaveConnection(target);
     if (folder) {
       await onSaveFolder(folder.id, {
@@ -103,9 +123,9 @@ export function JiraModal(props: JiraModalProps) {
     }
     setBusy(false);
     onClose();
-    // Asking last keeps a stalled prompt from blocking the save.
-    const granted = await ensureHostPermission(target.baseUrl);
-    if (!granted) setStatus(t('jira.savedNoAccess'));
+    // The dialog is gone by now, so a refusal has to be reported by the panel.
+    const denied = permissionMessage(await permission);
+    if (denied) onNotice(denied);
   };
 
   return (
