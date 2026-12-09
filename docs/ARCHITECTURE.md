@@ -95,7 +95,11 @@ GFM tables are the storage format, so merged cells are deliberately absent: Tipt
 
 A folder can mirror a JQL query. Connection details live in `jiraConnections`, which is excluded from backups because it holds tokens. Host access is optional (`optional_host_permissions`) and requested when a connection is saved, since an on-premise instance has an address only the user knows.
 
-Sync matches issues by key, so a refresh updates rows instead of duplicating them. Local edits win: `customTitle`, `inlineNote`, a locally set `blocked` status and the row's position are the user's and are never overwritten. Issues that drop out of the query are marked stale rather than deleted, because a row may carry notes that exist nowhere else.
+`ensureHostPermission` calls `permissions.request` as its first statement. Firefox drops the user-input flag on the first `await` inside a click handler, so a `contains` check before the request made every prompt fail with `permissions.request may only be called from a user input handler`; both engines answer `true` silently when the origin is already granted, so the check bought nothing. `hasHostPermission` exists for places that are not a click.
+
+Sync matches issues by key across the whole workspace, not just among the folder's direct children: filing an issue into a subfolder must not produce a second copy at the folder root. A folder remembers the keys it was told to forget (`dismissedKeys`), so a row deleted by hand stays deleted until the folder's settings bring it back; without that, every refresh resurrected every deletion. New issues are appended after the last child, so a hand-made order survives a refresh, and a refresh already running for a folder is shared instead of started twice.
+
+Derived fields follow Jira in both directions: a due date or a label removed there is removed here, and a changed `statusCategory` wins over the local status — a `done → new` reopen used to stay `done` forever. A local `blocked` survives while the remote category is unchanged. The address is rewritten only while it still points at `/browse/<key>` and the row is asleep, so a row the user pointed at a pull request keeps that destination.
 
 ## Exchange formats
 
