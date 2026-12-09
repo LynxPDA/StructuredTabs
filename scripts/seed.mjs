@@ -5,9 +5,16 @@
  * version number avoids fighting Dexie's own version counter. Kept in its own
  * module so the screenshot and e2e scripts can share it without executing the
  * screenshot pipeline as an import side effect.
+ *
+ * `language` decides the titles, note bodies and the stored interface language,
+ * because the screenshots are published on the README next to English prose.
+ * Omitted (the e2e suites pass nothing), nothing about the language is written
+ * and the browser locale decides, which is what those tests assert against.
  */
-export async function seed(page) {
-  return page.evaluate(async () => {
+export async function seed(page, language) {
+  const demo = language === 'en' ? ENGLISH : RUSSIAN;
+
+  return page.evaluate(async ({ demo, language }) => {
     const open = () =>
       new Promise((resolve, reject) => {
         const req = indexedDB.open('structuredtabs');
@@ -37,7 +44,7 @@ export async function seed(page) {
     const now = Date.now();
     const ws = {
       id: 'ws-demo',
-      name: 'Работа',
+      name: demo.workspace,
       icon: '💼',
       order: 'a0',
       createdAt: now,
@@ -66,46 +73,130 @@ export async function seed(page) {
       lastAccessedAt: now,
     });
 
+    const id = demo.ids;
     const nodes = [
-      node({ id: 'n-proj', type: 'folder', order: 'a0', title: 'Проект Atlas', status: 'in_progress', color: 'blue' }),
-      node({ id: 'n-spec', type: 'tab', parentId: 'n-proj', order: 'a0', title: 'Atlas — тех. задание', url: 'https://example.com/atlas/spec', tabState: 'active' }),
-      node({ id: 'n-repo', type: 'tab', parentId: 'n-proj', order: 'a1', title: 'atlas/core — GitHub', url: 'https://github.com/example/atlas', tabState: 'active', lockUrl: true }),
-      node({ id: 'n-plan', type: 'doc', parentId: 'n-proj', order: 'a2', title: 'План спринта', docId: 'd-plan', tasksTotal: 4, tasksDone: 2 }),
-      node({ id: 'n-research', type: 'folder', parentId: 'n-proj', order: 'a3', title: 'Исследования', collapsed: false }),
-      node({ id: 'n-mdn', type: 'tab', parentId: 'n-research', order: 'a0', title: 'MDN — tabs API', url: 'https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/API/tabs', tabState: 'saved' }),
-      node({ id: 'n-figma', type: 'tab', parentId: 'n-research', order: 'a1', title: 'Figma — структура дерева', url: 'https://figma.com/file/demo', tabState: 'saved' }),
-      node({ id: 'n-later', type: 'folder', order: 'a1', title: 'Почитать позже', status: 'todo' }),
-      node({ id: 'n-article', type: 'tab', parentId: 'n-later', order: 'a0', title: 'IndexedDB в расширениях', url: 'https://example.com/idb', tabState: 'discarded' }),
-      node({ id: 'n-doc2', type: 'doc', order: 'a2', title: 'Идеи', docId: 'd-ideas', tasksTotal: 1, tasksDone: 0, color: 'amber' }),
+      node({ id: id.project, type: 'folder', order: 'a0', title: demo.titles.project, status: 'in_progress', color: 'blue' }),
+      node({ id: id.spec, type: 'tab', parentId: id.project, order: 'a0', title: demo.titles.spec, url: 'https://example.com/atlas/spec', tabState: 'active' }),
+      node({ id: id.repo, type: 'tab', parentId: id.project, order: 'a1', title: demo.titles.repo, url: 'https://github.com/example/atlas', tabState: 'active', lockUrl: true }),
+      node({ id: id.plan, type: 'doc', parentId: id.project, order: 'a2', title: demo.titles.plan, docId: 'd-plan', tasksTotal: 4, tasksDone: 2 }),
+      node({ id: id.research, type: 'folder', parentId: id.project, order: 'a3', title: demo.titles.research, collapsed: false }),
+      node({ id: id.mdn, type: 'tab', parentId: id.research, order: 'a0', title: demo.titles.mdn, url: 'https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/API/tabs', tabState: 'saved' }),
+      node({ id: id.figma, type: 'tab', parentId: id.research, order: 'a1', title: demo.titles.figma, url: 'https://figma.com/file/demo', tabState: 'saved' }),
+      node({ id: id.later, type: 'folder', order: 'a1', title: demo.titles.later, status: 'todo' }),
+      node({ id: id.article, type: 'tab', parentId: id.later, order: 'a0', title: demo.titles.article, url: 'https://example.com/idb', tabState: 'discarded' }),
+      node({ id: id.ideas, type: 'doc', order: 'a2', title: demo.titles.ideas, docId: 'd-ideas', tasksTotal: 1, tasksDone: 0, color: 'amber' }),
     ];
 
-    const content = [
-      '# План спринта',
-      '',
-      'Собрать MVP структуры вкладок и проверить на реальном браузере.',
-      '',
-      '## Задачи',
-      '',
-      '- [x] Модель данных в IndexedDB',
-      '- [x] Дерево с drag and drop',
-      '- [ ] Синхронизация с полосой вкладок',
-      '- [ ] Проверка на Firefox',
-      '',
-      '> Заметка открывается в шторке снизу и в отдельной вкладке.',
-      '',
-    ].join('\n');
-
-    const ideas = ['# Идеи', '', '- [ ] Экспорт папки в ZIP', ''].join('\n');
-
     const docs = [
-      { id: 'd-plan', workspaceId: 'ws-demo', title: 'План спринта', content, updatedAt: now },
-      { id: 'd-ideas', workspaceId: 'ws-demo', title: 'Идеи', content: ideas, updatedAt: now },
+      { id: 'd-plan', workspaceId: 'ws-demo', title: demo.titles.plan, content: demo.planNote, updatedAt: now },
+      { id: 'd-ideas', workspaceId: 'ws-demo', title: demo.titles.ideas, content: demo.ideasNote, updatedAt: now },
     ];
 
     await put(db, 'workspaces', [ws]);
     await put(db, 'nodes', nodes);
     await put(db, 'docs', docs);
+
+    /*
+     * The panel resolves `auto` from the browser locale and an explicit choice
+     * from here, so writing it is what makes a screenshot run independent of the
+     * machine it ran on — and it is also the path a user takes by picking a
+     * language in the menu.
+     */
+    if (language) {
+      const read = () =>
+        new Promise((resolve, reject) => {
+          const req = db.transaction('meta').objectStore('meta').get('settings');
+          req.onsuccess = () => resolve(req.result?.value ?? {});
+          req.onerror = () => reject(req.error);
+        });
+      const settings = await read();
+      await put(db, 'meta', [{ key: 'settings', value: { ...settings, language } }]);
+    }
+
     db.close();
     return nodes.length;
-  });
+  }, { demo, language });
 }
+
+/**
+ * The two sets differ in prose only. Node ids are shared so that e2e scripts can
+ * address rows by id regardless of which language produced them.
+ */
+const IDS = {
+  project: 'n-proj',
+  spec: 'n-spec',
+  repo: 'n-repo',
+  plan: 'n-plan',
+  research: 'n-research',
+  mdn: 'n-mdn',
+  figma: 'n-figma',
+  later: 'n-later',
+  article: 'n-article',
+  ideas: 'n-doc2',
+};
+
+const RUSSIAN = {
+  workspace: 'Работа',
+  ids: IDS,
+  titles: {
+    project: 'Проект Atlas',
+    spec: 'Atlas — тех. задание',
+    repo: 'atlas/core — GitHub',
+    plan: 'План спринта',
+    research: 'Исследования',
+    mdn: 'MDN — tabs API',
+    figma: 'Figma — структура дерева',
+    later: 'Почитать позже',
+    article: 'IndexedDB в расширениях',
+    ideas: 'Идеи',
+  },
+  planNote: [
+    '# План спринта',
+    '',
+    'Собрать MVP структуры вкладок и проверить на реальном браузере.',
+    '',
+    '## Задачи',
+    '',
+    '- [x] Модель данных в IndexedDB',
+    '- [x] Дерево с drag and drop',
+    '- [ ] Синхронизация с полосой вкладок',
+    '- [ ] Проверка на Firefox',
+    '',
+    '> Заметка открывается в шторке снизу и в отдельной вкладке.',
+    '',
+  ].join('\n'),
+  ideasNote: ['# Идеи', '', '- [ ] Экспорт папки в ZIP', ''].join('\n'),
+};
+
+const ENGLISH = {
+  workspace: 'Work',
+  ids: IDS,
+  titles: {
+    project: 'Project Atlas',
+    spec: 'Atlas — technical brief',
+    repo: 'atlas/core — GitHub',
+    plan: 'Sprint plan',
+    research: 'Research',
+    mdn: 'MDN — tabs API',
+    figma: 'Figma — tree layout',
+    later: 'Read later',
+    article: 'IndexedDB in extensions',
+    ideas: 'Ideas',
+  },
+  planNote: [
+    '# Sprint plan',
+    '',
+    'Ship the tab tree and try it in a real browser.',
+    '',
+    '## Tasks',
+    '',
+    '- [x] Data model on IndexedDB',
+    '- [x] Drag-and-drop tree',
+    '- [ ] Keep the tab strip in order',
+    '- [ ] Try it in Firefox',
+    '',
+    '> A note opens beside the page and in a tab of its own.',
+    '',
+  ].join('\n'),
+  ideasNote: ['# Ideas', '', '- [ ] Export a folder to ZIP', ''].join('\n'),
+};

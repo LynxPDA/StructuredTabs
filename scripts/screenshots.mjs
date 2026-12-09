@@ -7,6 +7,11 @@
  * CSS render, which is what we want to inspect. Run with:
  *
  *   npm run build:chrome && node scripts/screenshots.mjs
+ *
+ * `--lang=en` captures the same states in English, which is the set the README
+ * shows: the published screenshots sit next to English prose. `--out=<dir>`
+ * decides where they land, so the Italian-style "all of them again" run does
+ * not overwrite the reference set.
  */
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -15,7 +20,11 @@ import { seed } from './seed.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const EXT = path.join(ROOT, '.output/chrome-mv3');
-const OUT = path.join(ROOT, 'docs/screens');
+
+const argValue = (prefix) =>
+  process.argv.find((a) => a.startsWith(prefix))?.slice(prefix.length) ?? null;
+const LANGUAGE = argValue('--lang=') === 'en' ? 'en' : 'ru';
+const OUT = path.resolve(ROOT, argValue('--out=') ?? 'docs/screens');
 
 /** Panel viewport mirrors a docked sidebar. */
 const PANEL = { width: 380, height: 760 };
@@ -55,6 +64,9 @@ try {
 
   const page = await browser.newPage();
   await page.setViewport({ ...PANEL, deviceScaleFactor: 2 });
+  await page.evaluateOnNewDocument((value) => {
+    Object.defineProperty(navigator, 'language', { get: () => value });
+  }, LANGUAGE === 'en' ? 'en-US' : 'ru-RU');
   const errors = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => {
@@ -72,7 +84,7 @@ try {
   await new Promise((r) => setTimeout(r, 800));
   await shot('01-empty');
 
-  const count = await seed(page);
+  const count = await seed(page, LANGUAGE);
   console.log('seeded nodes:', count);
 
   await page.reload({ waitUntil: 'networkidle2' });
@@ -83,7 +95,7 @@ try {
   // Clicking a note opens it as a page on the right, in its own tab.
   const pagesBefore = (await browser.pages()).length;
   const docRow = await page.$$eval('.tree-row', (rows) => {
-    const target = rows.find((r) => r.textContent?.includes('План спринта'));
+    const target = rows.find((r) => r.textContent?.includes('Sprint plan') || r.textContent?.includes('План спринта'));
     if (!target) return false;
     target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     return true;
@@ -105,7 +117,7 @@ try {
     await editorPage.waitForSelector('.editor-page', { timeout: 20000 });
     await new Promise((r) => setTimeout(r, 900));
     await editorPage.screenshot({ path: path.join(OUT, '03-editor.png') });
-    console.log('saved docs/screens/03-editor.png');
+    console.log('saved', path.relative(ROOT, path.join(OUT, '03-editor.png')));
 
     /*
      * The note toolbar at panel width, then a table with its commands open. The
@@ -115,11 +127,13 @@ try {
     await editorPage.setViewport({ width: 380, height: 760, deviceScaleFactor: 2 });
     await new Promise((r) => setTimeout(r, 400));
     await editorPage.screenshot({ path: path.join(OUT, '09-toolbar.png') });
-    console.log('saved docs/screens/09-toolbar.png');
+    console.log('saved', path.relative(ROOT, path.join(OUT, '09-toolbar.png')));
 
     await editorPage.evaluate(() => {
       const button = [...document.querySelectorAll('.wysiwyg__button')].find(
-        (b) => (b.getAttribute('title') ?? '').startsWith('Вставить таблицу'),
+        (b) =>
+          (b.getAttribute('title') ?? '').startsWith('Insert a table') ||
+          (b.getAttribute('title') ?? '').startsWith('Вставить таблицу'),
       );
       button?.click();
     });
@@ -130,7 +144,7 @@ try {
     });
     await new Promise((r) => setTimeout(r, 200));
     await editorPage.screenshot({ path: path.join(OUT, '10-table-picker.png') });
-    console.log('saved docs/screens/10-table-picker.png');
+    console.log('saved', path.relative(ROOT, path.join(OUT, '10-table-picker.png')));
 
     await editorPage.setViewport({ width: 1100, height: 760, deviceScaleFactor: 2 });
     await new Promise((r) => setTimeout(r, 300));
@@ -206,7 +220,9 @@ try {
   // A second click must focus the existing note page, not open another one.
   const pagesAfterFirst = (await browser.pages()).length;
   await page.$$eval('.tree-row', (rows) => {
-    const target = rows.find((r) => r.textContent?.includes('План спринта'));
+    const target = rows.find(
+      (r) => r.textContent?.includes('Sprint plan') || r.textContent?.includes('План спринта'),
+    );
     target?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   });
   await new Promise((r) => setTimeout(r, 800));
