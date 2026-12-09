@@ -13,7 +13,7 @@ export default defineConfig({
       // English string is the same one bundled in `public/_locales/en`.
       default_locale: 'en',
       description: '__MSG_ext_description__',
-      version: '0.2.0',
+      version: '0.2.1',
       permissions: [
         'tabs',
         'storage',
