@@ -20,7 +20,7 @@ StructuredTabs keeps a tree instead. A folder can hold folders, tabs and notes t
 
 **Rows carry properties.** Status, start and due dates, a short note and an accent colour, in a card that expands from the row. Dates are typed and shown day first (`31.12.2026`) and stored as `YYYY-MM-DD`, so they compare and match Jira's `duedate`.
 
-**Unsorted tabs are always in sight.** Every open tab that is not filed yet is listed at the bottom of the panel: drag one into the tree to file it, drag a row out to send it back. Browser and extension pages are never listed — a sidebar that lists itself is noise.
+**Unsorted tabs are always in sight.** Every open tab that is not filed yet is listed at the bottom of the panel: drag one into the tree to file it, drag a row out to send it back. A folder goes with its contents — its tabs return to Unsorted and its notes go with it. Browser and extension pages are never listed — a sidebar that lists itself is noise.
 
 **New tabs land where you expect.** The toolbar opens a browser tab exactly as the browser's own "+" would, and files it under the selected row in one step, so it never appears in the unsorted list first. The same rule places a new folder or note: inside a selected folder, beside a selected tab or note, and at the root when nothing is selected — clicking the empty area below the rows clears the selection. Links opened from a structured tab follow their opener; the workspace menu switches that to "next to it" or "leave unsorted".
 

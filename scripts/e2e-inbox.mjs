@@ -101,11 +101,26 @@ try {
       };
       t.onerror = () => rej(t.error);
     });
+    // A folder holding the tab, plus a note inside it: dropping the folder into
+    // the Inbox must take both with it, not leave them behind in the tree.
+    await run('nodes', (s) =>
+      s.put({
+        id: 'filed-folder',
+        workspaceId: wsId,
+        parentId: null,
+        type: 'folder',
+        order: 'a0',
+        title: 'Filed folder',
+        collapsed: false,
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
     await run('nodes', (s) =>
       s.put({
         id: 'filed-node',
         workspaceId: wsId,
-        parentId: null,
+        parentId: 'filed-folder',
         type: 'tab',
         order: 'a1',
         title: 'example.com',
@@ -183,22 +198,28 @@ try {
           req.onerror = () => rej(req.error);
         });
       const db = await open();
-      const node = await new Promise((res) => {
-        const t = db.transaction('nodes').objectStore('nodes').get('filed-node');
-        t.onsuccess = () => res(t.result);
-      });
+      const read = (key) =>
+        new Promise((res) => {
+          const t = db.transaction('nodes').objectStore('nodes').get(key);
+          t.onsuccess = () => res(t.result ?? null);
+        });
+      const folder = await read('filed-folder');
+      const node = await read('filed-node');
       const binding = await new Promise((res) => {
         const t = db.transaction('bindings').objectStore('bindings').getAll();
         t.onsuccess = () => res(t.result.filter((b) => b.nodeId === 'filed-node'));
       });
       db.close();
-      return { node: node ?? null, bindings: binding.length };
+      return { folder, node, bindings: binding.length };
     });
-    if (!gone.node && gone.bindings === 0) {
-      check('node removed and unbound', true);
+    // The folder was the row dragged in, so its child has to leave with it.
+    if (!gone.folder && !gone.node && gone.bindings === 0) {
+      check('folder and its child left the tree, tab unbound', true);
       break;
     }
-    if (i === 49) check('node removed and unbound', false, JSON.stringify(gone));
+    if (i === 49) {
+      check('folder and its child left the tree, tab unbound', false, JSON.stringify(gone));
+    }
     await new Promise((r) => setTimeout(r, 100));
   }
 

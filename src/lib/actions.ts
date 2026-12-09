@@ -660,23 +660,25 @@ export async function setLockUrl(nodeId: string, locked: boolean): Promise<void>
 /** ---------- Inbox ---------- */
 
 /**
- * Removes a tab node from the structure and puts its browser tab back in the
- * Inbox: the tab stays open, but the node (and its children) leave the tree.
+ * Takes a node and its whole subtree out of the tree and puts their browser tabs
+ * back in the Inbox.
  *
- * Children are lifted one level instead of deleted, so sending a folder to the
- * Inbox never destroys tabs the user still has open.
+ * A folder is a unit here. Sending it to the Inbox used to lift its children one
+ * level and leave them in the tree, which read as "the folder went away, the
+ * contents stayed" — the opposite of what dropping the folder asked for. Every
+ * tab in the subtree is unbound instead, so all of them reappear under Unsorted,
+ * folders at any depth disappear with them, and notes go with their folder
+ * because a note has no browser tab to return.
  */
 export async function returnNodeToInbox(nodeId: string): Promise<void> {
   const node = await db.nodes.get(nodeId);
   if (!node) return;
   const all = await db.nodes.where('workspaceId').equals(node.workspaceId).toArray();
+  const doomed = subtreeIds(nodeId, all).filter((id) => all.some((n) => n.id === id));
+  const doomedSet = new Set(doomed);
+  if (!doomedSet.has(nodeId)) doomed.push(nodeId);
 
-  // Detach the children before the node disappears so nothing is orphaned.
-  for (const child of all.filter((n) => n.parentId === nodeId)) {
-    await db.nodes.update(child.id, { parentId: node.parentId, updatedAt: Date.now() });
-  }
-
-  const bindings = await db.bindings.where('nodeId').anyOf([nodeId]).toArray();
+  const bindings = await db.bindings.where('nodeId').anyOf(doomed).toArray();
   for (const binding of bindings) {
     await db.bindings.delete(binding.tabId);
     // Firefox stores the mapping in the session; clear it or the reconcile pass
@@ -688,9 +690,11 @@ export async function returnNodeToInbox(nodeId: string): Promise<void> {
     }
   }
 
+  const rows = all.filter((n) => doomedSet.has(n.id));
+  const docIds = rows.filter((n) => n.docId).map((n) => n.docId as string);
   await db.transaction('rw', db.nodes, db.docs, async () => {
-    await db.nodes.delete(nodeId);
-    if (node.docId) await db.docs.delete(node.docId);
+    if (docIds.length > 0) await db.docs.bulkDelete(docIds);
+    await db.nodes.bulkDelete(rows.map((n) => n.id));
   });
   broadcastChange();
 }

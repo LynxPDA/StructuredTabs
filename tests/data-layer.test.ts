@@ -200,7 +200,7 @@ describe('returning a node to the Inbox', () => {
     expect(await db.bindings.get(77)).toBeUndefined();
   });
 
-  it('lifts children instead of destroying them', async () => {
+  it('sends a folder with its whole subtree to the Inbox', async () => {
     const workspaceId = await makeWorkspace();
     const folder = await addNode({ workspaceId, parentId: null, type: 'folder', title: 'Folder' });
     const tab = await addNode({
@@ -216,13 +216,45 @@ describe('returning a node to the Inbox', () => {
       type: 'folder',
       title: 'Nested',
     });
+    const deepTab = await addNode({
+      workspaceId,
+      parentId: nested.id,
+      type: 'tab',
+      title: 'Deep tab',
+      url: 'https://deep.example/',
+    });
+    await db.bindings.put({ tabId: 501, windowId: 1, nodeId: folder.id, lastKnownUrl: '' });
+    await db.bindings.put({ tabId: 502, windowId: 1, nodeId: tab.id, lastKnownUrl: '' });
+    await db.bindings.put({ tabId: 503, windowId: 1, nodeId: deepTab.id, lastKnownUrl: '' });
 
     await returnNodeToInbox(folder.id);
 
-    expect(await db.nodes.get(folder.id)).toBeUndefined();
-    // Children survive and move up to the folder's own parent (the root).
-    expect((await db.nodes.get(tab.id))?.parentId).toBeNull();
-    expect((await db.nodes.get(nested.id))?.parentId).toBe(tab.id);
+    // A folder is a unit: dropping it into the Inbox takes the contents with it,
+    // rather than leaving them in the tree where the folder used to be.
+    for (const id of [folder.id, tab.id, nested.id, deepTab.id]) {
+      expect(await db.nodes.get(id)).toBeUndefined();
+    }
+    for (const tabId of [501, 502, 503]) {
+      expect(await db.bindings.get(tabId)).toBeUndefined();
+    }
+  });
+
+  it('takes notes of a folder with the folder', async () => {
+    const workspaceId = await makeWorkspace();
+    const folder = await addNode({ workspaceId, parentId: null, type: 'folder', title: 'Docs' });
+    const note = await createNode({
+      workspaceId,
+      parentId: folder.id,
+      type: 'doc',
+      title: 'Plan',
+    });
+    const docId = note.docId as string;
+    expect(await db.docs.get(docId)).toBeTruthy();
+
+    await returnNodeToInbox(folder.id);
+
+    expect(await db.nodes.get(note.id)).toBeUndefined();
+    expect(await db.docs.get(docId)).toBeUndefined();
   });
 
   it('returns the tab to the Inbox only once, even if the node is already gone', async () => {
