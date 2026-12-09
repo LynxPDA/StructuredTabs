@@ -24,6 +24,8 @@ const EXT = path.join(ROOT, '.output/chrome-mv3');
 const argValue = (prefix) =>
   process.argv.find((a) => a.startsWith(prefix))?.slice(prefix.length) ?? null;
 const LANGUAGE = argValue('--lang=') === 'en' ? 'en' : 'ru';
+/** The `ru_RU` shape the engines expect, derived from the flag above. */
+const LOCALE = LANGUAGE === 'en' ? 'en_US.UTF-8' : 'ru_RU.UTF-8';
 const OUT = path.resolve(ROOT, argValue('--out=') ?? 'docs/screens');
 
 /** Panel viewport mirrors a docked sidebar. */
@@ -48,12 +50,21 @@ async function extensionIdOf(browser) {
 
 const browser = await puppeteer.launch({
   headless: true,
+  /*
+   * The locale must reach the whole browser, not just the page. The first-run
+   * workspace is named by whichever context boots first, usually the background
+   * worker, and that context reads its own `navigator.language`. `--lang` and
+   * `evaluateOnNewDocument` only reach pages, so a Russian machine produced an
+   * English panel whose workspace was still called «Работа».
+   */
+  env: { ...process.env, LANG: LOCALE, LANGUAGE: LOCALE },
   args: [
     `--disable-extensions-except=${EXT}`,
     `--load-extension=${EXT}`,
     '--no-sandbox',
     '--disable-dev-shm-usage',
     '--font-render-hinting=none',
+    `--lang=${LOCALE}`,
   ],
 });
 
@@ -64,9 +75,6 @@ try {
 
   const page = await browser.newPage();
   await page.setViewport({ ...PANEL, deviceScaleFactor: 2 });
-  await page.evaluateOnNewDocument((value) => {
-    Object.defineProperty(navigator, 'language', { get: () => value });
-  }, LANGUAGE === 'en' ? 'en-US' : 'ru-RU');
   const errors = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => {
