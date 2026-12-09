@@ -18,17 +18,9 @@ StructuredTabs keeps a tree instead. A folder can hold folders, tabs and notes t
 
 **Two kinds of tab row.** Pinned rows are bookmarks: closing the browser tab leaves the row in the tree, greyed out, reopening the last address it was on. Unpinned rows are just live tabs — closing one drops the row and lifts its children. One lock glyph per row both shows and toggles the state.
 
-**Notes that are plain Markdown.** Any folder can hold notes. A note opens as its own page beside the site you are reading, in Visual, Markdown or Split mode, with clickable checkboxes and autosave.
-
-![A note opened as a page beside the site](docs/img/03-editor.png)
-
-**Tables are asked for by size.** A grid picks the small ones, two fields cover anything larger, and afterwards the same button — or a right click inside the table — adds and removes rows and columns, toggles the header and deletes the table.
-
-![Asking for a table by size](docs/img/10-table-picker.png)
+**Notes that are plain Markdown.** Any folder can hold notes. A note opens as its own page beside the site you are reading, in Visual, Markdown or Split mode, with clickable checkboxes and autosave. Tables are asked for by size: a grid picks the small ones, two fields cover anything larger, and afterwards the same button — or a right click inside the table — adds and removes rows and columns, toggles the header and deletes the table.
 
 **Rows carry properties.** Status, start and due dates, a short note and an accent colour, in a card that expands from the row. Dates are typed and shown day first (`31.12.2026`) and stored as `YYYY-MM-DD`, so they compare and match Jira's `duedate`.
-
-![The properties card with its date picker](docs/img/08-calendar.png)
 
 **Unsorted tabs are always in sight.** Every open tab that is not filed yet is listed at the bottom of the panel: drag one into the tree to file it, drag a row out to send it back. Browser and extension pages are never listed — a sidebar that lists itself is noise.
 
@@ -45,6 +37,16 @@ StructuredTabs keeps a tree instead. A folder can hold folders, tabs and notes t
 **Backup and exchange.** One JSON file holds every workspace, row and note. A folder exports as an Obsidian-ready ZIP, and a folder of `.md` files imports as a new workspace. A restore validates the file first and asks before replacing anything.
 
 **English and Russian.** Follows the browser's language on first run and switches from the workspace menu.
+
+## Screens
+
+Click any screenshot to open it full size.
+
+| | | |
+| --- | --- | --- |
+| [![The tree in the sidebar](docs/img/02-tree.png)](docs/img/02-tree.png)<br>The tree | [![An empty first run](docs/img/01-empty.png)](docs/img/01-empty.png)<br>First run | [![A note beside the page](docs/img/03-editor.png)](docs/img/03-editor.png)<br>A note |
+| [![The properties card with its date picker](docs/img/08-calendar.png)](docs/img/08-calendar.png)<br>Properties | [![Asking for a table by size](docs/img/10-table-picker.png)](docs/img/10-table-picker.png)<br>Tables | [![The workspace menu](docs/img/04-menu.png)](docs/img/04-menu.png)<br>Workspaces |
+| [![The settings menu](docs/img/05-settings.png)](docs/img/05-settings.png)<br>Settings | [![Row actions on hover](docs/img/06-row-actions.png)](docs/img/06-row-actions.png)<br>Row actions | [![The note toolbar at panel width](docs/img/09-toolbar.png)](docs/img/09-toolbar.png)<br>Toolbar |
 
 ## Install
 
@@ -88,11 +90,11 @@ npm run check        # types, tests, both builds
 npm run deploy       # what a user installs: tests, both builds, both archives
 ```
 
-Building, signing and releasing are described in [`ARCHITECTURE.md`](ARCHITECTURE.md#build-and-release); the rules an agent must follow when changing the code are in [`AGENTS.md`](AGENTS.md).
+Building, signing and releasing are described in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#build-and-release); the rules an agent must follow when changing the code are in [`AGENTS.md`](AGENTS.md).
 
 ## More
 
-- [`ARCHITECTURE.md`](ARCHITECTURE.md) — how it is built and why: data model, tab lifecycle, notes, exchange formats, testing.
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — how it is built and why: data model, tab lifecycle, notes, exchange formats, testing.
 - [`AGENTS.md`](AGENTS.md) — the working agreement: commands, layer rules, forbidden shortcuts, traps already hit.
 - [`todo.md`](todo.md) — the current plan and what came out of it.
 
