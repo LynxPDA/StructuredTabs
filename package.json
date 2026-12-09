@@ -30,6 +30,7 @@
     "icons": "node scripts/make-icons.mjs",
     "postinstall": "wxt prepare",
     "screens": "node scripts/screenshots.mjs",
+    "sign:check": "node scripts/check-amo-credentials.mjs",
     "sign:firefox": "node scripts/sign-firefox.mjs",
     "test": "vitest run",
     "zip": "wxt zip",
