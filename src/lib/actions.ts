@@ -183,6 +183,30 @@ export async function saveFolderJira(folderId: string, config: JiraFolderConfig)
   });
 }
 
+/**
+ * Detaches a folder from its query, keeping every row it created.
+ *
+ * One transaction, because a detached folder with half its rows still marked as
+ * synced is worse than either end state: those rows would show a Jira badge for
+ * a query that no longer exists, and a refresh could never clear it. Reading the
+ * rows from the database also means a stale panel copy cannot miss rows created
+ * by a refresh a moment earlier.
+ */
+export async function detachFolderJira(folderId: string): Promise<void> {
+  const folder = await db.nodes.get(folderId);
+  if (!folder?.jira) return;
+  const rows = await db.nodes.where('workspaceId').equals(folder.workspaceId).toArray();
+  const synced = rows.filter((node) => node.jiraIssue?.folderNodeId === folderId);
+  const now = Date.now();
+  await db.transaction('rw', db.nodes, async () => {
+    await db.nodes.update(folderId, { jira: undefined, updatedAt: now });
+    for (const node of synced) {
+      await db.nodes.update(node.id, { jiraIssue: undefined, updatedAt: now });
+    }
+  });
+  broadcastChange();
+}
+
 /** Fields only the user fills in: they mark a row as work, not as a live tab. */
 const METADATA_KEYS = [
   'customTitle',

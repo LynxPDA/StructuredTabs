@@ -113,6 +113,28 @@ describe('saveFolderJira', () => {
     expect(saved.lastError).toBe('boom');
   });
 
+  /*
+   * Detaching is the escape hatch from a query, so it must not take the user's
+   * work with it. The rows stay as ordinary bookmarks; only the borrowed Jira
+   * metadata goes away, and it goes in one transaction.
+   */
+  it('detaches a folder and leaves its rows as plain bookmarks', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1'), issue('AT-2')] })) as never,
+    );
+
+    await actions.detachFolderJira(folderId);
+
+    expect((await db.nodes.get(folderId))?.jira).toBeUndefined();
+    const rows = await db.nodes.where('parentId').equals(folderId).toArray();
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.jiraIssue).toBeUndefined();
+    // The rows are still rows, not deleted scaffolding.
+    expect(rows.every((row) => row.type === 'tab')).toBe(true);
+  });
+
   it('forgets hidden issues when the query itself changes', async () => {
     const folderId = await jiraFolder();
     await sync.dismissIssueKeys(folderId, ['AT-1']);

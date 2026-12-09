@@ -10,6 +10,7 @@ import {
   createNode,
   createWorkspace,
   deleteNode,
+  detachFolderJira,
   deleteWorkspace,
   moveNode,
   moveNodes,
@@ -469,27 +470,19 @@ export function App() {
   /** Detaches a folder from its query, keeping the rows it created. */
   const handleDetachJira = useCallback(
     async (folderId: string) => {
-      const folder = nodes.find((node) => node.id === folderId);
-      const jira = folder?.jira;
       const ok = await dialog.confirm({
         title: t('jira.detachTitle'),
         message: t('jira.detachMessage'),
         confirmLabel: t('jira.detachConfirm'),
       });
       if (!ok) return;
-      await updateNode(folderId, { jira: undefined });
       // The rows stay as ordinary bookmarks: the query was a way to fill the
       // folder, not a claim of ownership over what is already in it.
-      if (jira) {
-        for (const node of nodes) {
-          if (node.jiraIssue?.folderNodeId !== folderId) continue;
-          await updateNode(node.id, { jiraIssue: undefined });
-        }
-      }
+      await detachFolderJira(folderId);
       setJiraDialog(null);
       notify(t('jira.detached'));
     },
-    [dialog, nodes, notify],
+    [dialog, notify],
   );
 
   const handleRemoveJiraConnection = useCallback(async () => {
