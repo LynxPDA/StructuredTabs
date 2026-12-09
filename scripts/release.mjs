@@ -17,6 +17,12 @@
  *     Updates package.json + package-lock.json on `develop`, runs `deploy` and
  *     `web-ext lint`, verifies built manifests, and commits `chore(release): X.Y.Z`.
  *
+ *   node scripts/release.mjs ship [patch|minor|major|X.Y.Z] [--yes] [--no-push]
+ *     The one command a release normally needs: prints the plan, asks for
+ *     confirmation, then prepares and publishes in a single run. `--yes` skips
+ *     the prompt for scripted use; without a terminal and without `--yes` it
+ *     refuses rather than guessing.
+ *
  *   node scripts/release.mjs publish [--no-push]
  *     Fast-forwards `main` to `develop`, creates annotated tag `vX.Y.Z`, pushes
  *     `develop`, `main` and the tag to `origin`, and switches back to `develop`.
@@ -24,6 +30,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { createInterface } from 'node:readline/promises';
 import { pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -288,45 +295,59 @@ function runPlan(override) {
   }
 }
 
-function runPrepare(override) {
-  ensureBranch('develop');
-  ensureCleanWorktree();
-  ensureMainIsAncestorOfDevelop();
-
+/**
+ * Everything a release needs to decide before touching a file: the commits that
+ * would ship and the version they imply.
+ */
+function describePlan(override) {
   const pkg = readJson('package.json');
   const baseRef = findBaselineRef();
   const commits = commitsSince(baseRef);
-  const { version: nextVersion, reason } = resolveTargetVersion({
+  const target = resolveTargetVersion({
     currentVersion: pkg.version,
     subjects: commits.map((c) => c.subject),
     override,
   });
-  const tag = `v${nextVersion}`;
-  ensureTagFree(tag);
-
-  console.log(`\nPreparing StructuredTabs ${nextVersion} (${reason})\n`);
-
-  writeVersionFiles(nextVersion);
-  console.log(`  updated        package.json, package-lock.json -> ${nextVersion}`);
-
-  execFileSync('npm', ['run', 'deploy'], { cwd: ROOT, stdio: 'inherit' });
-  verifyBuiltManifests(nextVersion);
-  verifyWebExtLint();
-  console.log(`  verified       built manifests (${nextVersion}) and web-ext lint`);
-
-  git('add', 'package.json', 'package-lock.json');
-  git('commit', '-m', `chore(release): ${nextVersion}`);
-
-  console.log(`\nCommitted chore(release): ${nextVersion} on develop.`);
-  console.log(`Review with \`git show\`, then run \`npm run release:publish\` to fast-forward main, tag ${tag} and push.\n`);
+  return { currentVersion: pkg.version, baseRef, commits, ...target, tag: `v${target.version}` };
 }
 
-function runPublish(flags) {
-  const noPush = flags.has('--no-push');
+function checkReleasePreconditions() {
   ensureBranch('develop');
   ensureCleanWorktree();
   ensureMainIsAncestorOfDevelop();
+}
 
+function printPlan(plan) {
+  console.log(`\nStructuredTabs ${plan.currentVersion} → ${plan.version} (${plan.reason})`);
+  console.log(`  tag            ${plan.tag}`);
+  console.log(`  commits        ${plan.commits.length}\n`);
+  if (plan.commits.length > 0) {
+    console.log(formatReleaseNotes(plan.commits));
+    console.log('');
+  }
+}
+
+/**
+ * Writes the version, rebuilds through `deploy`, verifies the result and commits.
+ * Preconditions are checked by the caller so `ship` can ask before mutating.
+ */
+function prepareRelease(plan) {
+  ensureTagFree(plan.tag);
+
+  writeVersionFiles(plan.version);
+  console.log(`  updated        package.json, package-lock.json -> ${plan.version}`);
+
+  execFileSync('npm', ['run', 'deploy'], { cwd: ROOT, stdio: 'inherit' });
+  verifyBuiltManifests(plan.version);
+  verifyWebExtLint();
+  console.log(`  verified       built manifests (${plan.version}) and web-ext lint`);
+
+  git('add', 'package.json', 'package-lock.json');
+  git('commit', '-m', `chore(release): ${plan.version}`);
+  console.log(`  committed      chore(release): ${plan.version}`);
+}
+
+function publishRelease({ noPush }) {
   const pkg = readJson('package.json');
   const headSubject = git('log', '-1', '--pretty=%s');
   const expectedSubject = `chore(release): ${pkg.version}`;
@@ -365,7 +386,61 @@ function runPublish(flags) {
   }
 }
 
-function main() {
+function runPrepare(override) {
+  checkReleasePreconditions();
+  const plan = describePlan(override);
+  printPlan(plan);
+  prepareRelease(plan);
+  console.log(
+    `\nRun \`npm run release:publish\` to fast-forward main, tag ${plan.tag} and push.\n`,
+  );
+}
+
+function runPublish(flags) {
+  checkReleasePreconditions();
+  publishRelease({ noPush: flags.has('--no-push') });
+}
+
+async function confirm(question) {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await rl.question(question);
+    return /^y(es)?$/i.test(answer.trim());
+  } finally {
+    rl.close();
+  }
+}
+
+/**
+ * The whole release in one command.
+ *
+ * The confirmation step is not ceremony: the version number is spent on AMO the
+ * moment the tag is pushed, so the plan is printed before anything is written.
+ * In a non-interactive shell only `--yes` proceeds — never an assumed answer.
+ */
+async function runShip(override, flags) {
+  checkReleasePreconditions();
+  const plan = describePlan(override);
+  printPlan(plan);
+
+  if (!flags.has('--yes')) {
+    if (!process.stdin.isTTY) {
+      throw new Error(
+        'Refusing to release without confirmation in a non-interactive shell. Re-run with --yes once the plan above is what you want.',
+      );
+    }
+    const ok = await confirm(`Release ${plan.version}? This pushes tag ${plan.tag} and signs on AMO. [y/N] `);
+    if (!ok) {
+      console.log('\nAborted before writing anything.\n');
+      return;
+    }
+  }
+
+  prepareRelease(plan);
+  publishRelease({ noPush: flags.has('--no-push') });
+}
+
+async function main() {
   const [subcommand = 'plan', ...rest] = process.argv.slice(2);
   const flags = new Set(rest.filter((arg) => arg.startsWith('--')));
   const positional = rest.filter((arg) => !arg.startsWith('--'));
@@ -382,12 +457,16 @@ function main() {
     runPublish(flags);
     return;
   }
-  throw new Error(`Unknown subcommand "${subcommand}". Use: plan | prepare | publish.`);
+  if (subcommand === 'ship' || subcommand === 'release') {
+    await runShip(positional[0], flags);
+    return;
+  }
+  throw new Error(`Unknown subcommand "${subcommand}". Use: plan | prepare | ship | publish.`);
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   try {
-    main();
+    await main();
   } catch (error) {
     console.error(`\n✗ ${error.message}\n`);
     process.exit(1);

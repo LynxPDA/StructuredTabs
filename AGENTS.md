@@ -32,9 +32,11 @@ npm run screens          # скриншоты в docs/screens (артефакт�
 npm run screens -- --lang=en --out=docs/img  # английский комплект витрины, он в git
 npm run e2e              # 12 наборов в настоящем Chrome
 npm run e2e:firefox      # настоящий Firefox через geckodriver
-npm run release:plan     # расчёт следующей версии и список коммитов с прошлого тега
-npm run release:prepare  # бамп версии на develop + deploy + web-ext lint + коммит релиза
-npm run release:publish  # ff-merge develop → main + тег vX.Y.Z + push веток и тега
+npm run release          # весь выпуск: план → версия → deploy → lint → ff-merge → тег → push
+npm run release:plan     # только расчёт версии и список коммитов, ничего не меняет
+npm run release -- --yes  # без вопроса (для скриптов); без TTY и без --yes отказывается
+npm run release:prepare  # только bump + сборка + коммит релиза (оставляет на develop)
+npm run release:publish  # только ff-merge → тег → push (после prepare)
 npm run sign:check       # проверить пару ключей AMO, ничего не загружая
 npm run sign:firefox     # deploy → подпись → .output/signed/*.xpi
 ```
@@ -127,7 +129,7 @@ Node 22+, npm 10+. Lock-файл в git обязателен.
 
 1. **Автопроверки на `develop`:** локально `npm run check`, `npm run e2e`, `npm run e2e:firefox` и `web-ext lint`; в облаке — `.github/workflows/ci.yml` на каждый пуш без доступа к секретам AMO.
 2. **Ручная приёмка пользователем до бампа версии:** `npm run deploy:install` (или `npm run dev`) собирает расширение для живой проверки в браузере; замечания дорабатываются в `develop` без расхода версий в AMO.
-3. **Релиз только по команде пользователя после ручной проверки:** `npm run release:plan` показывает накопленные коммиты и расчёт версии → `npm run release:prepare` обновляет `package.json` и `package-lock.json`, прогоняет `deploy` и `web-ext lint` и создаёт коммит `chore(release): X.Y.Z` на `develop` → `npm run release:publish` делает `--ff-only` в `main`, ставит аннотированный тег `vX.Y.Z` и пушит `develop`, `main` и тег.
+3. **Релиз одной командой после ручной проверки:** `npm run release` печатает коммиты с прошлого тега и рассчитанную версию, спрашивает подтверждение, затем поднимает `package.json` и `package-lock.json`, прогоняет `deploy` и `web-ext lint`, коммитит `chore(release): X.Y.Z` на `develop`, делает `--ff-only` в `main`, ставит тег `vX.Y.Z` и пушит `develop`, `main` и тег. В неинтерактивной оболочке без `--yes` команда отказывается работать, а не угадывает ответ. Шаги доступны и по отдельности (`release:plan`, `release:prepare`, `release:publish`).
 
 Workflow `.github/workflows/release.yml` проверяет, что тег совпадает с `package.json` и стоит на коммите из `main`, прогоняет типы, тесты и `web-ext lint` до обращения к AMO, затем подписывает с `--no-deploy` (иначе подпишется вторая сборка, а не проверенная), переименовывает в стабильные имена и публикует. Секреты — Repository secrets `WEB_EXT_API_KEY` и `WEB_EXT_API_SECRET`. Имена ассетов без версии намеренно: `/releases/latest/download/structuredtabs-firefox.xpi` — постоянный адрес.
 
