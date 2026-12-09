@@ -48,6 +48,7 @@ import {
   listAutoSnapshots,
   restoreBackupKeepingSnapshot,
   restoreFromSnapshot,
+  saveAutoSnapshot,
   type AutoSnapshot,
 } from '@/lib/snapshots';
 import {
@@ -841,6 +842,14 @@ export function App() {
     [dialog, notify, refreshSnapshots, selectOnly],
   );
 
+  // A manual snapshot is the user's own safety point, separate from the ones a
+  // window close writes automatically.
+  const handleManualSnapshot = useCallback(async () => {
+    await saveAutoSnapshot('manual');
+    refreshSnapshots();
+    notify(t('settings.snapshotSaved'));
+  }, [notify, refreshSnapshots]);
+
   const handleCollapseAll = useCallback(async () => {
     for (const node of nodes) {
       if (node.type === 'folder' && !node.collapsed) {
@@ -886,6 +895,7 @@ export function App() {
         onExportBackup={() => void handleExportBackup()}
         onExportBackupJson={() => void handleExportBackupJson()}
         onImportBackup={() => void handleImportBackup()}
+        onSnapshot={() => void handleManualSnapshot()}
         snapshots={autoSnapshots}
         onRestoreSnapshot={(id) => void handleRestoreSnapshot(id)}
         onPinActiveTab={pinActiveTab}
