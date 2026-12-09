@@ -10,7 +10,6 @@
     "check": "npm run compile && npm run test && npm run build:firefox && npm run build:chrome",
     "compile": "tsc --noEmit",
     "deploy": "node scripts/deploy.mjs",
-    "deploy:install": "node scripts/deploy.mjs --install",
     "deploy:quick": "node scripts/deploy.mjs --quick",
     "deploy:verify": "node scripts/deploy.mjs --verify",
     "dev": "wxt",

@@ -13,10 +13,9 @@
  *
  *   node scripts/deploy.mjs              full: types, tests, both builds, both zips
  *   node scripts/deploy.mjs --quick      builds and zips, skipping types and tests
- *   node scripts/deploy.mjs --install    also copies into the browser profiles
  */
 import { execSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -36,9 +35,21 @@ const BROWSERS = [
 
 const args = new Set(process.argv.slice(2));
 const quick = args.has('--quick');
-const install = args.has('--install');
 /** Check the artifacts without rebuilding, so the guard itself is testable. */
 const verifyOnly = args.has('--verify');
+
+/*
+ * An unknown flag is a mistake, not a no-op: `--install` used to copy the build
+ * into a browser profile, and silently doing nothing would let a stale profile
+ * pass for a fresh build.
+ */
+const KNOWN_FLAGS = new Set(['--quick', '--verify', '--help']);
+const unknown = [...args].filter((arg) => !KNOWN_FLAGS.has(arg));
+if (unknown.length > 0) {
+  console.error(`\nUnknown flag: ${unknown.join(', ')}\n`);
+  console.error('Usage: node scripts/deploy.mjs [--quick] [--verify]\n');
+  process.exit(1);
+}
 
 const started = Date.now();
 const steps = [];
@@ -102,27 +113,6 @@ function verifyFreshness() {
   return { failures, newestSource };
 }
 
-/** Copies each build into the profile a developer would load it from. */
-function installIntoProfiles() {
-  const profiles = [
-    {
-      label: 'Firefox (about:debugging → temporary add-on)',
-      source: path.join(OUTPUT, 'firefox-mv3', 'manifest.json'),
-      targets: [path.join(process.env.HOME ?? '', 'snap/firefox/common/structuredtabs-dev')],
-    },
-  ];
-  for (const profile of profiles) {
-    if (!existsSync(profile.source)) continue;
-    for (const target of profile.targets) {
-      if (!target) continue;
-      rmSync(target, { recursive: true, force: true });
-      mkdirSync(path.dirname(target), { recursive: true });
-      execSync(`cp -r "${path.dirname(profile.source)}" "${target}"`);
-      console.log(`  installed → ${target}`);
-    }
-  }
-}
-
 try {
   if (verifyOnly) {
     const { failures, newestSource } = verifyFreshness();
@@ -154,8 +144,6 @@ try {
     for (const line of failures) console.error(`  - ${line}`);
     process.exit(1);
   }
-
-  if (install) installIntoProfiles();
 
   console.log('\nArtifacts:\n');
   for (const browser of BROWSERS) {

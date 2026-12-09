@@ -27,7 +27,6 @@ npm run compile          # tsc --noEmit
 npm run test             # vitest + fake-indexeddb
 npm run check            # compile + test + обе сборки — обязательно перед коммитом
 npm run deploy           # то, что ставит пользователь: типы, тесты, сборки, оба zip
-npm run deploy:install   # deploy + копирование Firefox-сборки в dev-профиль для ручной проверки
 npm run screens          # скриншоты в docs/screens (артефакты, не в git)
 npm run screens -- --lang=en --out=docs/img  # английский комплект витрины, он в git
 npm run e2e              # 12 наборов в настоящем Chrome
@@ -128,7 +127,7 @@ Node 22+, npm 10+. Lock-файл в git обязателен.
 **Двухэтапная приёмка и выпуск.** Каждая отправка в AMO необратимо расходует номер версии, поэтому ни один пуш в ветку сам не поднимает версию и не ставит тег:
 
 1. **Автопроверки на `develop`:** локально `npm run check`, `npm run e2e`, `npm run e2e:firefox` и `web-ext lint`; в облаке — `.github/workflows/ci.yml` на каждый пуш без доступа к секретам AMO.
-2. **Ручная приёмка пользователем до бампа версии:** `npm run deploy:install` (или `npm run dev`) собирает расширение для живой проверки в браузере; замечания дорабатываются в `develop` без расхода версий в AMO.
+2. **Ручная приёмка пользователем до бампа версии:** `npm run deploy` собирает обе папки и оба архива в `.output/`, пользователь забирает их и проверяет на своей машине; замечания дорабатываются в `develop` без расхода версий в AMO.
 3. **Релиз одной командой после ручной проверки:** `npm run release` печатает коммиты с прошлого тега и рассчитанную версию, спрашивает подтверждение, затем поднимает `package.json` и `package-lock.json`, прогоняет `deploy` и `web-ext lint`, коммитит `chore(release): X.Y.Z` на `develop`, делает `--ff-only` в `main`, ставит тег `vX.Y.Z` и пушит `develop`, `main` и тег. В неинтерактивной оболочке без `--yes` команда отказывается работать, а не угадывает ответ. Шаги доступны и по отдельности (`release:plan`, `release:prepare`, `release:publish`).
 
 Workflow `.github/workflows/release.yml` проверяет, что тег совпадает с `package.json` и стоит на коммите из `main`, прогоняет типы, тесты и `web-ext lint` до обращения к AMO, затем подписывает с `--no-deploy` (иначе подпишется вторая сборка, а не проверенная), переименовывает в стабильные имена и публикует. Секреты — Repository secrets `WEB_EXT_API_KEY` и `WEB_EXT_API_SECRET`. Имена ассетов без версии намеренно: `/releases/latest/download/structuredtabs-firefox.xpi` — постоянный адрес.
