@@ -1,6 +1,7 @@
 import { browser } from 'wxt/browser';
 import {
   childrenOf,
+  compareOrder,
   db,
   getSettings,
   isDescendant,
@@ -10,8 +11,9 @@ import {
 } from './db';
 import { t, type TranslationKey } from './i18n';
 import type { DocRecord, NodeStatus, NodeType, TreeNode, Workspace } from './types';
-import { sessionsTabValues } from './browser-api';
+import { isContainerId, sessionsTabValues } from './browser-api';
 import { broadcastChange } from './sync-channel';
+import { dismissIssueKeys } from './jira-sync';
 
 export interface BrowserTab {
   id?: number;
@@ -238,7 +240,32 @@ export async function deleteNode(id: string, cascade: boolean): Promise<void> {
       /* tab already closed */
     }
   }
+  await rememberDismissed(collected);
   broadcastChange();
+}
+
+/**
+ * Records issues the user deleted from a Jira folder.
+ *
+ * Deleting a synced row is a decision — "this issue is not part of my work" —
+ * and the next refresh used to undo it by recreating the row. The keys are kept
+ * on the folder so the decision survives, and `restoreDismissedIssues` makes it
+ * reversible from the folder's Jira settings.
+ */
+async function rememberDismissed(nodes: TreeNode[]): Promise<void> {
+  const byFolder = new Map<string, string[]>();
+  for (const node of nodes) {
+    const key = node.jiraIssue?.key;
+    if (!key) continue;
+    const folderId = node.jiraIssue?.folderNodeId;
+    if (!folderId) continue;
+    const bucket = byFolder.get(folderId) ?? [];
+    bucket.push(key);
+    byFolder.set(folderId, bucket);
+  }
+  for (const [folderId, keys] of byFolder) {
+    await dismissIssueKeys(folderId, keys);
+  }
 }
 
 /** Moves a node to a new parent / position. */
@@ -277,6 +304,104 @@ export async function moveNode(
 
   const order = newOrder(prev, next);
   await db.nodes.update(nodeId, { parentId: newParentId, order, updatedAt: Date.now() });
+}
+
+/**
+ * Moves a whole selection in one transaction.
+ *
+ * A selection is not a list of independent rows: dragging a folder takes its
+ * subtree with it, so rows nested inside another selected row are dropped from
+ * the batch instead of being moved twice. What remains keeps the tree order of
+ * the selection, so the batch does not arrive shuffled, and each row gets a
+ * fresh fractional index in that order.
+ *
+ * A batch that would land inside itself is refused outright: a folder cannot
+ * become its own grandchild, and half-applying it would strand the rest.
+ */
+export async function moveNodes(
+  nodeIds: readonly string[],
+  newParentId: string | null,
+  beforeId?: string | null,
+  afterId?: string | null,
+): Promise<number> {
+  const ids = [...new Set(nodeIds)];
+  if (!ids.length) return 0;
+  const rows = (await db.nodes.where('id').anyOf(ids).toArray()).sort((a, b) =>
+    compareOrder(a.order, b.order),
+  );
+  const first = rows[0];
+  if (!first) return 0;
+  const picked = new Set(rows.map((row) => row.id));
+
+  // Drop rows whose ancestor is also moving: they travel inside it.
+  const workspaceId = first.workspaceId;
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const all = await db.nodes.where('workspaceId').equals(workspaceId).toArray();
+  for (const row of all) byId.set(row.id, row);
+  const parentOf = (id: string) => byId.get(id)?.parentId ?? null;
+  const nested = new Set<string>();
+  for (const row of rows) {
+    let parent = parentOf(row.id);
+    while (parent) {
+      if (picked.has(parent)) {
+        nested.add(row.id);
+        break;
+      }
+      parent = parentOf(parent);
+    }
+  }
+  const roots = rows.filter((row) => !nested.has(row.id));
+  if (!roots.length) return 0;
+
+  // A drop into any moving branch would put the branch inside itself.
+  for (const row of roots) {
+    if (newParentId === row.id) return 0;
+    if (newParentId && (await isDescendant(newParentId, row.id))) return 0;
+  }
+
+  const siblings = (await childrenOf(workspaceId, newParentId)).filter(
+    (node) => !picked.has(node.id),
+  );
+  let prev: string | null = null;
+  let next: string | null = null;
+  if (afterId) {
+    const idx = siblings.findIndex((node) => node.id === afterId);
+    const anchor = idx >= 0 ? siblings[idx] : undefined;
+    if (anchor) {
+      prev = anchor.order;
+      next = siblings[idx + 1]?.order ?? null;
+    }
+  } else if (beforeId) {
+    const idx = siblings.findIndex((node) => node.id === beforeId);
+    const anchor = idx >= 0 ? siblings[idx] : undefined;
+    if (anchor) {
+      prev = siblings[idx - 1]?.order ?? null;
+      next = anchor.order;
+    }
+  } else {
+    prev = siblings.at(-1)?.order ?? null;
+  }
+
+  const orders: string[] = [];
+  let cursor = prev;
+  for (let index = 0; index < roots.length; index += 1) {
+    const last = index === roots.length - 1;
+    const order = newOrder(cursor, last ? next : null);
+    orders.push(order);
+    cursor = order;
+  }
+
+  await db.transaction('rw', db.nodes, async () => {
+    for (const [index, row] of roots.entries()) {
+      await db.nodes.update(row.id, {
+        parentId: newParentId,
+        order: orders[index],
+        updatedAt: Date.now(),
+      });
+    }
+  });
+  broadcastChange();
+  return roots.length;
 }
 
 /** ---------- Docs ---------- */
@@ -328,8 +453,10 @@ function nodeFieldsForTab(node: TreeNode, info: BrowserTab | null): Partial<Tree
   return {
     ...(node.type === 'tab' ? { tabState: 'active' as const } : {}),
     // Remember the container so a sleeping tab reopens in the same identity.
-    ...(info && 'cookieStoreId' in info && typeof info.cookieStoreId === 'string'
-      ? { cookieStoreId: info.cookieStoreId }
+    // The default store is not a container: keeping it would put
+    // `firefox-default` into every export and break the tab in Chromium.
+    ...(info && 'cookieStoreId' in info && isContainerId(String(info.cookieStoreId))
+      ? { cookieStoreId: String(info.cookieStoreId) }
       : {}),
     // The address is the tab's, pinned or not: a pin keeps the row alive, not the
     // page it was pointing at when the user pressed the lock.
@@ -399,13 +526,33 @@ export async function saveOrderForNode(nodeId: string): Promise<void> {
 /**
  * Adds `cookieStoreId` to a `tabs.create` payload.
  *
- * Chromium rejects the unknown property, so it is only attached when a
- * container was actually chosen — on Chromium that is never the case, because
- * containers cannot be queried there in the first place.
+ * Only a real container is attached, and only where containers exist: Firefox
+ * reports `firefox-default` on every ordinary tab, and Chromium has no
+ * containers at all. See `isContainerId` for why the check cannot be skipped.
  */
 function withContainer<T extends object>(payload: T, cookieStoreId?: string): T {
-  if (!cookieStoreId) return payload;
+  if (!isContainerId(cookieStoreId)) return payload;
   return { ...payload, cookieStoreId };
+}
+
+/**
+ * Creates a tab without letting the engine's validation error escape.
+ *
+ * Chromium rejects a payload it does not recognise by throwing *synchronously*
+ * from `tabs.create`, before a promise exists — so `.catch()` on the result never
+ * runs and the caller loses the fallback it had prepared. `await` inside `try`
+ * covers both shapes.
+ */
+async function createTab(payload: {
+  url: string;
+  active: boolean;
+  windowId?: number;
+}): Promise<BrowserTab | null> {
+  try {
+    return (await browser.tabs.create(payload)) as BrowserTab;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -432,7 +579,6 @@ export async function openNodeTab(nodeId: string, options?: { active?: boolean }
   const node = await db.nodes.get(nodeId);
   if (!node || node.type !== 'tab' || !node.url) return null;
   const active = options?.active ?? true;
-
   const binding = await db.bindings.where('nodeId').equals(nodeId).first();
   if (binding) {
     // Ask the browser whether the tab still exists instead of trusting the row.
@@ -484,18 +630,19 @@ export async function openNodeTab(nodeId: string, options?: { active?: boolean }
   const workspace = await db.workspaces.get(node.workspaceId);
   // A node remembers the container it was captured from; the workspace default
   // applies to nodes that never had one (imported, or created in Chromium).
+  // `isContainerId` decides whether either is a container this engine can open.
   const cookieStoreId = node.cookieStoreId ?? workspace?.cookieStoreId;
   // `windowId: undefined` fails schema validation in Firefox, so the key is
   // only present when the browser actually reported a window.
   const base = { url: node.url, active, ...(windowId != null ? { windowId } : {}) };
 
-  let tab = await browser.tabs
-    .create(withContainer(base, cookieStoreId))
-    .catch(() => null);
-  if (!tab && cookieStoreId) {
-    // A container can be deleted while a node still points at it.
+  const container = isContainerId(cookieStoreId) ? cookieStoreId : undefined;
+  let tab = await createTab(withContainer(base, container));
+  if (!tab && container) {
+    // A container can be deleted while a node still points at it, and a node
+    // exported from Firefox carries the id it was captured with.
     await db.nodes.update(nodeId, { cookieStoreId: undefined, updatedAt: Date.now() });
-    tab = await browser.tabs.create(base).catch(() => null);
+    tab = await createTab(base);
   }
   if (tab?.id != null) {
     await bindTab(tab.id, nodeId, tab as BrowserTab);

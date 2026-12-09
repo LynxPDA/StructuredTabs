@@ -211,3 +211,77 @@ describe('restoring a backup into a window that already has those pages', () => 
     expect((await db.nodes.get(nodeId))?.tabState).toBe('saved');
   });
 });
+
+/**
+ * A workspace that travels between browsers.
+ *
+ * Firefox stamps `firefox-default` onto every tab it captures, so a node exported
+ * there carries that id. Chromium rejects `cookieStoreId` by throwing
+ * synchronously from `tabs.create` — before a promise exists — which left every
+ * row pressed after such a move doing nothing at all.
+ */
+describe('a container id that came from another browser', () => {
+  /*
+   * Firefox stamps `firefox-default` onto every tab it captures, so an exported
+   * node carries that id. It names no container, and handing it to `tabs.create`
+   * in Chromium throws synchronously — before a promise exists — which is why
+   * pressing such a row there did nothing at all.
+   */
+  it('ignores the default store instead of passing it on', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'From Firefox',
+      url: 'https://example.com/container',
+    });
+    await db.nodes.update(node.id, {
+      tabState: 'saved',
+      lockUrl: true,
+      cookieStoreId: 'firefox-default',
+    });
+
+    const tabId = await actions.openNodeTab(node.id);
+
+    expect(tabId).not.toBeNull();
+    expect(fake.tabs.get(tabId!)?.url).toBe('https://example.com/container');
+  });
+
+  /*
+   * The engine that does throw is the one Chromium-side: validation fails
+   * synchronously, so `.catch()` on the returned value never runs and the
+   * fallback prepared in the caller is skipped.
+   */
+  it('falls back when the engine throws synchronously on the payload', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Strict engine',
+      url: 'https://example.com/strict',
+    });
+    await db.nodes.update(node.id, { tabState: 'saved', cookieStoreId: 'firefox-container-1' });
+
+    const create = fake.api.tabs.create;
+    // Containers exist here, so the id is attached; the create call then rejects it.
+    const withContainers = fake.api as { contextualIdentities?: unknown };
+    withContainers.contextualIdentities = { query: async () => [] };
+    let calls = 0;
+    fake.api.tabs.create = ((props: Record<string, unknown>) => {
+      calls += 1;
+      if ('cookieStoreId' in props) throw new Error('Unexpected property: cookieStoreId');
+      return create(props as never);
+    }) as typeof create;
+    try {
+      const tabId = await actions.openNodeTab(node.id);
+      expect(tabId).not.toBeNull();
+      expect(calls).toBe(2);
+      expect(fake.tabs.get(tabId!)?.url).toBe('https://example.com/strict');
+      // The dead container is dropped, so the next open does not retry it.
+      expect((await db.nodes.get(node.id))?.cookieStoreId).toBeUndefined();
+    } finally {
+      fake.api.tabs.create = create;
+      delete withContainers.contextualIdentities;
+    }
+  });
+});

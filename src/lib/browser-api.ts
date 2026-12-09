@@ -63,6 +63,19 @@ export function contextualIdentities(): ContextualIdentitiesApi | undefined {
 }
 
 /**
+ * Whether an id names a container this engine can actually open.
+ *
+ * Firefox stamps `firefox-default` on every ordinary tab, and that string travels
+ * with a node through an export; handing it to `tabs.create` in Chromium throws
+ * before a promise exists. Only the `firefox-container-N` form is a container,
+ * and only where the API is present at all.
+ */
+export function isContainerId(id: string | undefined): id is string {
+  if (!id) return false;
+  return contextualIdentities() !== undefined && /^firefox-container-\d+$/.test(id);
+}
+
+/**
  * SAFETY: `sidebarAction` is Firefox-only and absent from the generated types.
  */
 export function sidebarAction(): SidebarActionApi | undefined {
