@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 
-const paths: Record<string, string> = {
+const paths = {
   folder:
     'M3 6.75A1.75 1.75 0 0 1 4.75 5h3.4c.46 0 .9.18 1.23.5l.87.75h5.05A1.75 1.75 0 0 1 17 8v8.25A1.75 1.75 0 0 1 15.25 18H4.75A1.75 1.75 0 0 1 3 16.25z',
   doc: 'M5.5 2.75A1.75 1.75 0 0 1 7.25 1h4.19c.46 0 .9.18 1.23.51l3.32 3.32c.33.33.51.77.51 1.23v9.19A1.75 1.75 0 0 1 14.75 17H7.25a1.75 1.75 0 0 1-1.75-1.75zM11 1.75V5.5c0 .41.34.75.75.75h3.5',
@@ -66,7 +66,14 @@ const paths: Record<string, string> = {
   'folder-open':
     'M3 6.75A1.75 1.75 0 0 1 4.75 5h3.4c.46 0 .9.18 1.23.5l.87.75h4.05A1.75 1.75 0 0 1 16 8v.5M3 16.25V6.75M3.4 16.25h11.2a1 1 0 0 0 .96-.72l1.3-4.56a.75.75 0 0 0-.72-.97H6.22a1 1 0 0 0-.96.72L3.4 16.25Z',
   pin: 'M7.5 3h5M10 3v5.5M10 8.5 6.5 12v1.5h7V12L10 8.5ZM10 13.5V17',
-};
+  /*
+   * A circular arrow: the refresh button carries no label of its own, so the
+   * glyph has to read as "run this again". Kept inside the 20px box with an
+   * arrowhead at the top right, where the eye expects the turn to finish.
+   */
+  refresh:
+    'M16.5 10a6.5 6.5 0 1 1-1.9-4.6M16.6 3.2v4.4h-4.4',
+} satisfies Record<string, string>;
 
 /**
  * Icon names are checked at compile time on purpose: a typo used to fall back to

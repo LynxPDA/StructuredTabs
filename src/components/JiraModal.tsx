@@ -35,11 +35,30 @@ export interface JiraModalProps {
   /** Shown by the panel once the dialog is gone; the modal cannot report it itself. */
   onNotice: (message: string) => void;
   onSaveFolder: (folderId: string, config: JiraFolderConfig) => Promise<void>;
+  /** Detaches an attached folder; omitted when there is nothing to detach. */
+  onDetach?: () => Promise<void>;
+  /** Deletes the stored server connection; omitted when none exists. */
+  onRemoveConnection?: () => Promise<void>;
+  /** Brings back issues the user deleted by hand. */
+  onRestoreDismissed?: () => Promise<void>;
+  /** How many issues are currently hidden by hand. */
+  dismissedCount?: number;
   onClose: () => void;
 }
 
 export function JiraModal(props: JiraModalProps) {
-  const { connection, folder, onSaveConnection, onSaveFolder, onNotice, onClose } = props;
+  const {
+    connection,
+    folder,
+    onSaveConnection,
+    onSaveFolder,
+    onNotice,
+    onDetach,
+    onRemoveConnection,
+    onRestoreDismissed,
+    dismissedCount,
+    onClose,
+  } = props;
   const [baseUrl, setBaseUrl] = useState(connection?.baseUrl ?? '');
   const [authMode, setAuthMode] = useState<JiraConnection['authMode']>(
     connection?.authMode ?? 'session',
@@ -232,6 +251,24 @@ export function JiraModal(props: JiraModalProps) {
 
         {status && <div className="modal__status">{status}</div>}
 
+        {dismissedCount ? (
+          <div className="modal__status">
+            {t('tree.jiraDismissed', { count: dismissedCount })}
+            {onRestoreDismissed && (
+              <button
+                type="button"
+                className="props-action"
+                onClick={() => {
+                  void onRestoreDismissed();
+                  onClose();
+                }}
+              >
+                {t('tree.jiraRestoreDismissed')}
+              </button>
+            )}
+          </div>
+        ) : null}
+
         <div className="modal__actions">
           <button type="button" className="props-action" onClick={() => void testConnection()}>
             {t('jira.test')}
@@ -244,6 +281,28 @@ export function JiraModal(props: JiraModalProps) {
           >
             {t('common.save')}
           </button>
+          {onDetach && (
+            <button
+              type="button"
+              className="props-action"
+              onClick={() => {
+                void onDetach();
+              }}
+            >
+              {t('jira.detach')}
+            </button>
+          )}
+          {onRemoveConnection && (
+            <button
+              type="button"
+              className="props-action props-action--danger"
+              onClick={() => {
+                void onRemoveConnection();
+              }}
+            >
+              {t('jira.removeConnection')}
+            </button>
+          )}
           <button type="button" className="props-action" onClick={onClose}>
             {t('common.cancel')}
           </button>

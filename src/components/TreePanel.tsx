@@ -56,10 +56,13 @@ export interface TreePanelProps {
   onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
   onRefreshJira: (node: TreeNode) => void;
   onConfigureJira: (node: TreeNode) => void;
+  /** Folder ids whose Jira refresh is running right now. */
+  syncingJiraIds: ReadonlySet<string>;
   /** Wakes every sleeping tab of a branch; folders only. */
   onOpenSubtree: (node: TreeNode) => void;
   onMoveNode: (input: {
-    nodeId: string;
+    /** One row, or the whole selection when a selected row was grabbed. */
+    nodeIds: string[];
     parentId: string | null;
     beforeId?: string | null;
     afterId?: string | null;
@@ -148,6 +151,7 @@ export function TreePanel(props: TreePanelProps) {
     onPatchNode,
     onRefreshJira,
     onConfigureJira,
+    syncingJiraIds,
     onMoveNode,
     onAdoptTab,
     onAddTab,
@@ -242,24 +246,30 @@ export function TreePanel(props: TreePanelProps) {
         }
 
         if (data.kind !== 'node') return;
+        /*
+         * A dragged row of a multi-row selection carries the whole selection.
+         * The panel does not fall back to "what is selected right now": the
+         * payload is built at drag start, so it is the state the user grabbed.
+         */
+        const moving = data.nodeIds?.length ? data.nodeIds : [data.nodeId];
         if (isRoot) {
-          onMoveNode({ nodeId: data.nodeId, parentId: null });
+          onMoveNode({ nodeIds: moving, parentId: null });
           return;
         }
-        if (!targetId || targetId === data.nodeId) return;
+        if (!targetId || moving.includes(targetId)) return;
 
         const targetNode = nodes.find((n) => n.id === targetId);
         if (!targetNode) return;
 
         if (position === 'inside' && targetNode.type !== 'doc') {
-          onMoveNode({ nodeId: data.nodeId, parentId: targetId });
+          onMoveNode({ nodeIds: moving, parentId: targetId });
           return;
         }
         const parentId = targetNode.parentId;
         if (position === 'before') {
-          onMoveNode({ nodeId: data.nodeId, parentId, beforeId: targetId });
+          onMoveNode({ nodeIds: moving, parentId, beforeId: targetId });
         } else {
-          onMoveNode({ nodeId: data.nodeId, parentId, afterId: targetId });
+          onMoveNode({ nodeIds: moving, parentId, afterId: targetId });
         }
       },
     });
@@ -394,7 +404,11 @@ export function TreePanel(props: TreePanelProps) {
         onPatchNode={onPatchNode}
         onRefreshJira={onRefreshJira}
         onConfigureJira={onConfigureJira}
+        isJiraSyncing={syncingJiraIds.has(node.id)}
         onNavigate={handleNavigate}
+        onClearSelection={onClearSelection}
+        onDeleteSelected={onDeleteSelected}
+        dragNodeIds={selectedIds.has(node.id) && selectedIds.size > 1 ? [...selectedIds] : undefined}
       />,
     );
 

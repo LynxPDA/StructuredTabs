@@ -19,7 +19,7 @@ import Link from '@tiptap/extension-link';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { Markdown } from '@tiptap/markdown';
 import type { Editor } from '@tiptap/react';
-import { Icon } from './Icon';
+import { Icon, type IconName } from './Icon';
 import { TableMenu, TablePicker } from './TableTools';
 import { NODE_DRAG_TYPE, markdownForPayload, parseDragPayload } from '@/lib/markdown-insert';
 import { t, type TranslationKey } from '@/lib/i18n';
@@ -37,7 +37,7 @@ const GROUPS: ReadonlyArray<
   ReadonlyArray<{
     id: string;
     label: TranslationKey;
-    icon: string;
+    icon: IconName;
     run: (editor: Editor) => void;
   }>
 > = [

@@ -61,6 +61,12 @@ export interface ToolbarProps {
   onPinActiveTab: PinActiveTab;
   /** Shows or hides the search row and the filter chips. */
   onToggleShowFilter: () => void;
+  /** Refreshes every Jira folder of the workspace; hidden when there are none. */
+  onRefreshAllJira: () => void;
+  /** How many folders mirror a JQL query right now. */
+  jiraFolderCount: number;
+  /** True while any of those refreshes is running. */
+  jiraBusy: boolean;
 }
 
 export function Toolbar(props: ToolbarProps) {
@@ -96,6 +102,9 @@ export function Toolbar(props: ToolbarProps) {
     onSnapshot,
     onPinActiveTab,
     onToggleShowFilter,
+    onRefreshAllJira,
+    jiraFolderCount,
+    jiraBusy,
   } = props;
 
   const [menuOpen, setMenuOpen] = useState(false);
@@ -206,6 +215,26 @@ export function Toolbar(props: ToolbarProps) {
         >
           <Icon name="search" size={13} />
         </button>
+        {/*
+          One refresh for every Jira folder.
+
+          The button only exists when the workspace actually mirrors a query:
+          a permanently disabled icon would read as a broken feature, and the
+          row is tight enough at 280px. It sits next to the filter rather than in
+          the far-right pair because it acts on the tree, not on the panel.
+        */}
+        {jiraFolderCount > 0 && (
+          <button
+            type="button"
+            className="icon-button"
+            title={t('tree.jiraAll')}
+            aria-label={t('tree.jiraAll')}
+            disabled={jiraBusy}
+            onClick={onRefreshAllJira}
+          >
+            <Icon name="refresh" size={13} className={jiraBusy ? 'is-spinning' : undefined} />
+          </button>
+        )}
         <button
           type="button"
           className={`icon-button${settings.showInbox ? ' is-active' : ''}`}

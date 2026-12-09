@@ -72,8 +72,21 @@ export interface TreeRowProps {
   onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
   onRefreshJira: (node: TreeNode) => void;
   onConfigureJira: (node: TreeNode) => void;
+  /** True while a refresh for this folder is in flight. */
+  isJiraSyncing?: boolean;
   /** Arrow-key movement; the panel owns the flattened order it walks. */
   onNavigate: (node: TreeNode, action: 'prev' | 'next' | 'expand' | 'collapse') => void;
+  /** Drops the whole selection; Escape in the tree. */
+  onClearSelection: () => void;
+  /**
+   * Rows that travel with this one when it is dragged.
+   *
+   * Empty for a row outside the selection: dragging an unselected row moves that
+   * row alone, which is what makes dragging a row out of a batch predictable.
+   */
+  dragNodeIds?: readonly string[];
+  /** Deletes the whole selection; the panel owns the single confirmation. */
+  onDeleteSelected?: () => void;
 }
 
 function Favicon({ node, isActive }: { node: TreeNode; isActive: boolean }) {
@@ -142,7 +155,11 @@ export function TreeRow(props: TreeRowProps) {
     onPatchNode,
     onRefreshJira,
     onConfigureJira,
+    isJiraSyncing,
     onNavigate,
+    onClearSelection,
+    dragNodeIds,
+    onDeleteSelected,
   } = props;
 
   const rowRef = useRef<HTMLDivElement>(null);
@@ -200,11 +217,12 @@ export function TreeRow(props: TreeRowProps) {
         kind: 'node',
         nodeId: node.id,
         workspaceId: node.workspaceId,
+        ...(dragNodeIds && dragNodeIds.length > 1 ? { nodeIds: [...dragNodeIds] } : {}),
       }),
       onDragStart: () => setDragging(true),
       onDrop: () => setDragging(false),
     });
-  }, [editing, node.id, node.workspaceId]);
+  }, [dragNodeIds, editing, node.id, node.workspaceId]);
 
   /**
    * While this row is being renamed it must not be draggable at all.
@@ -358,11 +376,20 @@ export function TreeRow(props: TreeRowProps) {
             cancelOpen();
             return;
           }
-          onSelect(node, {
-            additive: event.ctrlKey || event.metaKey,
-            range: event.shiftKey,
-          });
+          /*
+           * A modified click selects and nothing else.
+           *
+           * It used to arm the same open timer as a plain click, so building a
+           * selection opened every sleeping tab on the way: Ctrl-click a bookmark
+           * and 250ms later the browser switched to it, which also collapsed the
+           * folder under the pointer when that was a folder row. Selecting is a
+           * different intent from opening and must not inherit the delay.
+           */
+          const additive = event.ctrlKey || event.metaKey;
+          const range = event.shiftKey;
+          onSelect(node, { additive, range });
           cancelOpen();
+          if (additive || range) return;
           openTimer.current = setTimeout(() => {
             onOpen(node);
           }, DOUBLE_CLICK_MS);
@@ -381,7 +408,18 @@ export function TreeRow(props: TreeRowProps) {
             setDraft(node.customTitle ?? node.title);
             setEditing(true);
           }
-          if (event.key === 'Delete') onDelete(node);
+          /*
+           * Delete acts on the selection, not on the focused row.
+           *
+           * A user who selected five rows and pressed Delete removed one of them
+           * and kept four, which is the opposite of what the batch bar offered
+           * for the same five rows.
+           */
+          if (event.key === 'Delete') {
+            if (dragNodeIds && dragNodeIds.length > 1) onDeleteSelected?.();
+            else onDelete(node);
+          }
+          if (event.key === 'Escape') onClearSelection();
           // The arrow keys follow the ARIA tree pattern: up/down walk the visible
           // rows, left/right collapse, expand or step to the parent.
           if (event.key === 'ArrowUp') {
@@ -605,18 +643,42 @@ export function TreeRow(props: TreeRowProps) {
                   <Icon name="folder-open" size={12} />
                 </button>
               )}
+              {/*
+                Two buttons once a query is attached, one before.
+
+                They used to be the same button: attaching a query turned the
+                `link` icon into a `refresh` and there was no way back into the
+                settings, so a typo in the JQL could not be corrected at all.
+              */}
+              {node.type === 'folder' && node.jira && (
+                <button
+                  type="button"
+                  className="row-action"
+                  title={t('tree.jiraRefresh')}
+                  disabled={isJiraSyncing}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onRefreshJira(node);
+                  }}
+                >
+                  <Icon
+                    name="refresh"
+                    size={12}
+                    className={isJiraSyncing ? 'is-spinning' : undefined}
+                  />
+                </button>
+              )}
               {node.type === 'folder' && (
                 <button
                   type="button"
                   className="row-action"
-                  title={node.jira ? t('tree.jiraRefresh') : t('tree.jiraConfigure')}
+                  title={node.jira ? t('tree.jiraSettings') : t('tree.jiraConfigure')}
                   onClick={(event) => {
                     event.stopPropagation();
-                    if (node.jira) onRefreshJira(node);
-                    else onConfigureJira(node);
+                    onConfigureJira(node);
                   }}
                 >
-                  <Icon name={node.jira ? 'refresh' : 'link'} size={12} />
+                  <Icon name={node.jira ? 'sliders' : 'link'} size={12} />
                 </button>
               )}
               {node.type !== 'tab' && (

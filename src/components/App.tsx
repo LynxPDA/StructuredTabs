@@ -12,6 +12,7 @@ import {
   deleteNode,
   deleteWorkspace,
   moveNode,
+  moveNodes,
   openNewTabInTree,
   openNodeTab,
   openSubtree,
@@ -69,7 +70,7 @@ import { useLiveTabs } from '@/lib/useLiveTabs';
 import type { AccentKey } from '@/lib/colors';
 import { JiraModal } from './JiraModal';
 import { Dialog, Notice, useDialog } from './Dialog';
-import { syncJiraFolder } from '@/lib/jira-sync';
+import { restoreDismissedIssues, syncJiraFolder, type SyncOutcome } from '@/lib/jira-sync';
 import type { JiraConnection } from '@/lib/jira-client';
 import type { JiraFolderConfig } from '@/lib/types';
 import { canPinActiveTab } from '@/lib/types';
@@ -302,14 +303,25 @@ export function App() {
     await updateNode(node.id, { title });
   }, []);
 
+  /**
+   * Moves one row, or the whole selection when a selected row was dragged.
+   *
+   * `moveNodes` keeps the batch in tree order and drops rows nested inside
+   * another moving row, so a folder and one of its children travel as the folder.
+   */
   const handleMoveNode = useCallback(
     (input: {
-      nodeId: string;
+      nodeIds: string[];
       parentId: string | null;
       beforeId?: string | null;
       afterId?: string | null;
     }) => {
-      void moveNode(input.nodeId, input.parentId, input.beforeId, input.afterId);
+      if (input.nodeIds.length <= 1) {
+        const only = input.nodeIds[0];
+        if (only) void moveNode(only, input.parentId, input.beforeId, input.afterId);
+        return;
+      }
+      void moveNodes(input.nodeIds, input.parentId, input.beforeId, input.afterId);
     },
     [],
   );
@@ -352,26 +364,151 @@ export function App() {
     await db.jiraConnections.put(connection);
   }, []);
 
-  const handleSaveJiraFolder = useCallback(
-    async (folderId: string, config: JiraFolderConfig) => {
-      // The first save of a query triggers a sync, so the folder is not empty.
-      await updateNode(folderId, { jira: config });
-      await syncJiraFolder(folderId);
+  /**
+   * Folder ids whose Jira refresh is in flight.
+   *
+   * A refresh is a network round trip, so the button has to show that the click
+   * landed — otherwise the natural reaction is to click again, and the second
+   * click used to start a second search that created every issue twice.
+   */
+  const [syncingJiraIds, setSyncingJiraIds] = useState<ReadonlySet<string>>(new Set());
+
+  const syncOneJiraFolder = useCallback(
+    async (folderId: string): Promise<SyncOutcome> => {
+      setSyncingJiraIds((current) => new Set(current).add(folderId));
+      try {
+        return await syncJiraFolder(folderId);
+      } finally {
+        setSyncingJiraIds((current) => {
+          const next = new Set(current);
+          next.delete(folderId);
+          return next;
+        });
+      }
     },
     [],
   );
 
-  const handleRefreshJira = useCallback(
-    async (node: TreeNode) => {
-      const outcome = await syncJiraFolder(node.id);
-      if (!outcome.ok && outcome.message) notify(outcome.message);
+  /** Refreshes one folder and reports the outcome in one settled message. */
+  const runJiraSync = useCallback(
+    async (folderId: string) => {
+      const outcome = await syncOneJiraFolder(folderId);
+      if (!outcome.ok) {
+        if (outcome.message) notify(outcome.message);
+        return outcome;
+      }
+      notify(
+        outcome.created || outcome.updated
+          ? t('tree.jiraSummary', {
+              total: outcome.total,
+              created: outcome.created,
+              updated: outcome.updated,
+            })
+          : t('tree.jiraSummarySame', { total: outcome.total }),
+      );
+      return outcome;
     },
-    [notify],
+    [notify, syncOneJiraFolder],
+  );
+
+  const handleSaveJiraFolder = useCallback(
+    async (folderId: string, config: JiraFolderConfig) => {
+      // The first save of a query triggers a sync, so the folder is not empty.
+      await updateNode(folderId, { jira: config });
+      await runJiraSync(folderId);
+    },
+    [runJiraSync],
+  );
+
+  const handleRefreshJira = useCallback(
+    (node: TreeNode) => {
+      void runJiraSync(node.id);
+    },
+    [runJiraSync],
   );
 
   const handleConfigureJira = useCallback((node: TreeNode) => {
     setJiraDialog({ kind: 'folder', node });
   }, []);
+
+  /**
+   * Refreshes every Jira folder of the active workspace.
+   *
+   * Sequentially rather than in parallel: an on-prem Jira is often behind a
+   * single slow proxy, and ten concurrent searches there are slower than ten in
+   * a row — besides, each refresh repaints the tree.
+   */
+  const handleRefreshAllJira = useCallback(async () => {
+    const folders = nodes.filter((node) => node.jira);
+    if (!folders.length) {
+      notify(t('tree.jiraAllNone'));
+      return;
+    }
+    let created = 0;
+    let done = 0;
+    const failures: string[] = [];
+    for (const folder of folders) {
+      const outcome = await syncOneJiraFolder(folder.id);
+      if (outcome.ok) {
+        done += 1;
+        created += outcome.created;
+      } else if (outcome.message) {
+        failures.push(`${folder.title}: ${outcome.message}`);
+      }
+    }
+    notify(
+      failures.length
+        ? failures.join(' · ')
+        : t('tree.jiraAllSummary', { folders: done, created }),
+    );
+  }, [nodes, notify, syncOneJiraFolder]);
+
+  /** Detaches a folder from its query, keeping the rows it created. */
+  const handleDetachJira = useCallback(
+    async (folderId: string) => {
+      const folder = nodes.find((node) => node.id === folderId);
+      const jira = folder?.jira;
+      const ok = await dialog.confirm({
+        title: t('jira.detachTitle'),
+        message: t('jira.detachMessage'),
+        confirmLabel: t('jira.detachConfirm'),
+      });
+      if (!ok) return;
+      await updateNode(folderId, { jira: undefined });
+      // The rows stay as ordinary bookmarks: the query was a way to fill the
+      // folder, not a claim of ownership over what is already in it.
+      if (jira) {
+        for (const node of nodes) {
+          if (node.jiraIssue?.folderNodeId !== folderId) continue;
+          await updateNode(node.id, { jiraIssue: undefined });
+        }
+      }
+      setJiraDialog(null);
+      notify(t('jira.detached'));
+    },
+    [dialog, nodes, notify],
+  );
+
+  const handleRemoveJiraConnection = useCallback(async () => {
+    const ok = await dialog.confirm({
+      title: t('jira.removeConnectionTitle'),
+      message: t('jira.removeConnectionMessage'),
+      confirmLabel: t('common.delete'),
+      danger: true,
+    });
+    if (!ok) return;
+    const [first] = await db.jiraConnections.toArray();
+    if (first) await db.jiraConnections.delete(first.id);
+    setJiraDialog(null);
+  }, [dialog]);
+
+  const handleRestoreDismissedIssues = useCallback(
+    async (folderId: string) => {
+      await restoreDismissedIssues(folderId);
+      await runJiraSync(folderId);
+    },
+    [runJiraSync],
+  );
 
   /** Which row has its properties card open; only one at a time. */
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -878,6 +1015,9 @@ export function App() {
         onDeleteWorkspace={(ws) => void handleDeleteWorkspace(ws)}
         onCloseWorkspaceTabs={() => void handleCloseWorkspaceTabs()}
         onToggleShowFilter={() => void patchSettings({ showFilter: !settings.showFilter })}
+        onRefreshAllJira={() => void handleRefreshAllJira()}
+        jiraFolderCount={nodes.filter((node) => node.jira).length}
+        jiraBusy={syncingJiraIds.size > 0}
         onAddTab={() => void handleAddTab()}
         onAddFolder={() => void handleAddFolder()}
         onAddDoc={() => void handleAddDoc()}
@@ -939,8 +1079,9 @@ export function App() {
           renameId={renameId}
           onRenameHandled={() => setRenameId(null)}
           onPatchNode={(node, patch) => void handlePatchNode(node, patch)}
-          onRefreshJira={(node) => void handleRefreshJira(node)}
+          onRefreshJira={handleRefreshJira}
           onConfigureJira={handleConfigureJira}
+          syncingJiraIds={syncingJiraIds}
         />
 
         {settings.showInbox && (
@@ -973,6 +1114,18 @@ export function App() {
           onSaveConnection={handleSaveJiraConnection}
           onNotice={notify}
           onSaveFolder={handleSaveJiraFolder}
+          onDetach={
+            jiraDialog.kind === 'folder' && jiraDialog.node.jira
+              ? () => handleDetachJira(jiraDialog.node.id)
+              : undefined
+          }
+          onRemoveConnection={jiraConnections.length ? handleRemoveJiraConnection : undefined}
+          onRestoreDismissed={
+            jiraDialog.kind === 'folder' && jiraDialog.node.jira?.dismissedKeys?.length
+              ? () => handleRestoreDismissedIssues(jiraDialog.node.id)
+              : undefined
+          }
+          dismissedCount={jiraDialog.kind === 'folder' ? jiraDialog.node.jira?.dismissedKeys?.length : undefined}
           onClose={() => setJiraDialog(null)}
         />
       )}

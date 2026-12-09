@@ -563,6 +563,31 @@ button {
 }
 
 /*
+ * A refresh in flight.
+ *
+ * The click has to answer immediately even though the answer arrives from the
+ * server: a still glyph reads as "nothing happened" and invites a second click,
+ * which is how one folder used to end up with two copies of every issue.
+ */
+@keyframes spin-once {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.is-spinning {
+  animation: spin-once 1s linear infinite;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-spinning {
+    animation: none;
+    opacity: 0.55;
+  }
+}
+
+/*
  * Status dot, right after the accent stripe.
  * It used to be a pill at the far right, where the hover actions covered it; it
  * now lives where the row starts and is the only always-visible mark of a
