@@ -112,8 +112,6 @@ const en = {
   'settings.snapshot.before_restore': 'Before a restore',
   'settings.snapshot.manual': 'Manual snapshot',
   'settings.exportBackupJson': 'Save a full copy (.json)',
-  'settings.snapshotNow': 'Take a snapshot now',
-  'settings.snapshotSaved': 'Snapshot saved.',
   'settings.restoreSnapshotTitle': 'Restore a snapshot',
   'settings.restoreSnapshotMessage':
     'Replace the whole database with this snapshot? The current state is saved first.',
@@ -413,8 +411,6 @@ const ru: Record<TranslationKey, string> = {
   'settings.snapshot.before_restore': 'Перед восстановлением',
   'settings.snapshot.manual': 'Ручной снимок',
   'settings.exportBackupJson': 'Сохранить полную копию (.json)',
-  'settings.snapshotNow': 'Сделать снимок сейчас',
-  'settings.snapshotSaved': 'Снимок сохранён.',
   'settings.restoreSnapshotTitle': 'Восстановить снимок',
   'settings.restoreSnapshotMessage':
     'Заменить всю базу этим снимком? Текущее состояние сначала сохранится.',
