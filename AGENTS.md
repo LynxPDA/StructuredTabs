@@ -9,8 +9,8 @@
 - **Firefox 140+** (`data_collection_permissions` для AMO), **Chromium 138+**.
 - Репозиторий: <https://github.com/LynxPDA/StructuredTabs>, лицензия Apache-2.0. Условия лицензии без явного запроса не менять.
 - **Push идёт через алиас `github-structuredtabs`**, а не `git@github.com`: ключ `~/.ssh/structuredtabs` привязан deploy key к одному этому репозиторию.
-- **Локальная ветка `master`, удалённая `main`.** Upstream настроен, поэтому `git push` достаточно. Переименование ветки сломает скрипты и инструкции.
-- **Историю в `main` не переписывать**: опубликованная ветка, только вперёд.
+- **Две ветки: `develop` (рабочая) и `main` (витрина и релизы).** Вся разработка идёт в `develop` (`origin/develop`). В `main` изменения попадают через `--ff-only` при выпуске релиза (или точечной правке витрины с немедленным подтягиванием обратно в `develop`).
+- **Историю опубликованных веток не переписывать**: ни `main`, ни общую `develop` — только вперёд.
 
 ## 2. Язык
 
@@ -27,10 +27,14 @@ npm run compile          # tsc --noEmit
 npm run test             # vitest + fake-indexeddb
 npm run check            # compile + test + обе сборки — обязательно перед коммитом
 npm run deploy           # то, что ставит пользователь: типы, тесты, сборки, оба zip
+npm run deploy:install   # deploy + копирование Firefox-сборки в dev-профиль для ручной проверки
 npm run screens          # скриншоты в docs/screens (артефакты, не в git)
 npm run screens -- --lang=en --out=docs/img  # английский комплект витрины, он в git
 npm run e2e              # 12 наборов в настоящем Chrome
 npm run e2e:firefox      # настоящий Firefox через geckodriver
+npm run release:plan     # расчёт следующей версии и список коммитов с прошлого тега
+npm run release:prepare  # бамп версии на develop + deploy + web-ext lint + коммит релиза
+npm run release:publish  # ff-merge develop → main + тег vX.Y.Z + push веток и тега
 npm run sign:check       # проверить пару ключей AMO, ничего не загружая
 npm run sign:firefox     # deploy → подпись → .output/signed/*.xpi
 ```
@@ -39,15 +43,9 @@ Node 22+, npm 10+. Lock-файл в git обязателен.
 
 ## 4. Версия
 
-Версия объявлена **в трёх местах** и они обязаны совпадать:
+Единственный источник версии — `package.json` (плюс два корневых поля `package-lock.json`, иначе `npm ci` упадёт); `wxt.config.ts` импортирует `pkg.version` напрямую, а `tests/manifest.test.ts` проверяет все три места и строгий формат `MAJOR.MINOR.PATCH` без пререлизных суффиксов (Chrome отвергает `-beta.1` в манифесте).
 
-| Файл | Что там |
-| --- | --- |
-| `package.json` → `version` | её печатает `deploy`, из неё строятся имена архивов |
-| `wxt.config.ts` → `manifest.version` | **её видит браузер** |
-| `package-lock.json` → корневые `version` (два поля) | `npm ci` перезапишет `package.json` из lock-файла |
-
-Порядок: правка двух файлов → `npm install --package-lock-only` → `npm run deploy` → удалить из `.output` архивы прошлой версии → проверить версию **внутри** каждого zip и обеих папок → коммит `chore: release X.Y.Z`.
+Правило именования: `feat` (или `!`) с прошлого тега поднимает `minor` (`0.2.1 → 0.3.0`), `fix` / `perf` — `patch` (`0.2.1 → 0.2.2`), переход на `1.0.0` — только явно. В ходе обычной работы в `develop` версию не трогать: её поднимает `npm run release:prepare` один раз после ручной приёмки перед выпуском.
 
 Имена архивов берутся из `package.json`, а не пишутся литералом: иначе проверка свежести `deploy.mjs --verify` смотрит на прошлый релиз и проходит вхолостую. Ловится так: удалить свежий zip, `--verify` обязан упасть и назвать файл.
 
@@ -125,13 +123,13 @@ Node 22+, npm 10+. Lock-файл в git обязателен.
 
 **Подписанный `.xpi` приходит с AMO**, а не из браузера: `web-ext sign` отправляет архив, AMO подписывает на сервере, скрипт скачивает файл. `--approval-timeout=0` **ломает скачивание** — web-ext печатает «download skipped» и возвращает управление без файла. Ждать обязательно (30 минут, переопределяется `WEB_EXT_APPROVAL_TIMEOUT`); ушедшую на ручную проверку версию перезапускать нельзя — она уже существует.
 
-**Релиз — по тегу** `v*` после того, как пользователь сказал «собирай релиз» и проверил dev-сборку. `gh` в окружении нет, поэтому только тег:
+**Двухэтапная приёмка и выпуск.** Каждая отправка в AMO необратимо расходует номер версии, поэтому ни один пуш в ветку сам не поднимает версию и не ставит тег:
 
-```bash
-git tag v0.2.2 && git push origin master:main --tags
-```
+1. **Автопроверки на `develop`:** локально `npm run check`, `npm run e2e`, `npm run e2e:firefox` и `web-ext lint`; в облаке — `.github/workflows/ci.yml` на каждый пуш без доступа к секретам AMO.
+2. **Ручная приёмка пользователем до бампа версии:** `npm run deploy:install` (или `npm run dev`) собирает расширение для живой проверки в браузере; замечания дорабатываются в `develop` без расхода версий в AMO.
+3. **Релиз только по команде пользователя после ручной проверки:** `npm run release:plan` показывает накопленные коммиты и расчёт версии → `npm run release:prepare` обновляет `package.json` и `package-lock.json`, прогоняет `deploy` и `web-ext lint` и создаёт коммит `chore(release): X.Y.Z` на `develop` → `npm run release:publish` делает `--ff-only` в `main`, ставит аннотированный тег `vX.Y.Z` и пушит `develop`, `main` и тег.
 
-Workflow `.github/workflows/release.yml` собирает на чистом checkout, подписывает с `--no-deploy` (иначе подпишется вторая сборка, а не проверенная), переименовывает в стабильные имена и публикует. Секреты — Repository secrets `WEB_EXT_API_KEY` и `WEB_EXT_API_SECRET`. Имена ассетов без версии намеренно: `/releases/latest/download/structuredtabs-firefox.xpi` — постоянный адрес.
+Workflow `.github/workflows/release.yml` проверяет, что тег совпадает с `package.json` и стоит на коммите из `main`, прогоняет типы, тесты и `web-ext lint` до обращения к AMO, затем подписывает с `--no-deploy` (иначе подпишется вторая сборка, а не проверенная), переименовывает в стабильные имена и публикует. Секреты — Repository secrets `WEB_EXT_API_KEY` и `WEB_EXT_API_SECRET`. Имена ассетов без версии намеренно: `/releases/latest/download/structuredtabs-firefox.xpi` — постоянный адрес.
 
 **Автообновления у unlisted-сборки нет, и это не исправить кодом.** Проверено на практике: `update_url` собирался, `updates.json` с корректным `sha256` генерировался, но `web-ext lint` выдал ошибку `MANIFEST_UPDATE_URL` — «not allowed for Mozilla-hosted add-ons», и сервер повторит то же. Без `update_url` Firefox ищет обновления только среди `listed` версий, которых у нас нет. Новая версия ставится вручную: скачать `.xpi` со страницы релиза и открыть — код заменяется, дерево сохраняется. Не пытаться снова, пока подпись идёт через AMO.
 

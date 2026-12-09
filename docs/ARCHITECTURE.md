@@ -112,11 +112,15 @@ Import and export change in the same commit. A field written to the archive but 
 
 ## Build and release
 
-WXT generates the manifest and drives Vite. `scripts/deploy.mjs` is the canonical way to produce what a user installs: it compiles, runs the tests, builds both targets and writes both archives, then fails if any artefact is older than `src/`. The version lives in three places (`package.json`, `wxt.config.ts`, both root fields of `package-lock.json`) and archive names are derived from it rather than written literally, so a stale build cannot pass verification.
+Development runs on `develop`; `main` holds shipped states and the project card. Because every AMO submission burns a version number permanently and Chrome rejects semver pre-release suffixes in `manifest.version`, no push bumps or tags on its own, and versions stay plain `MAJOR.MINOR.PATCH`.
+
+WXT generates the manifest and drives Vite, reading `manifest.version` directly from `package.json` (`tests/manifest.test.ts` keeps `package.json`, `package-lock.json` and the generated manifest aligned). `scripts/deploy.mjs` is the canonical way to produce what a user installs: it compiles, runs the tests, builds both targets and writes both archives, then fails if any artefact is older than `src/`. Every push to `develop` or `main` runs `.github/workflows/ci.yml` (`npm run deploy` plus `web-ext lint` with zero AMO secrets).
+
+Features go through two gates before a version is spent: automated checks on `develop`, then manual verification of the unpacked dev build (`npm run deploy:install` or `npm run dev`). Once approved by hand, `scripts/release.mjs` drives the cut: `release:plan` inspects Conventional Commits since the last tag (`feat` → minor, `fix`/`perf` → patch, `1.0.0` explicit only), `release:prepare` updates `package.json` and `package-lock.json`, runs `deploy` and `web-ext lint` and commits `chore(release): X.Y.Z` on `develop`, and `release:publish` fast-forwards `main`, creates annotated tag `vX.Y.Z` and pushes `develop`, `main` and the tag.
 
 Signing is an AMO round trip: `scripts/sign-firefox.mjs` uploads the archive with its sources, waits for the signed file and reads the id and version back **out of it**, failing if either disagrees with the build. `--approval-timeout=0` must not be used — in that mode web-ext skips the download and returns without a file.
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`, which repeats the build on a clean checkout, signs through AMO with repository secrets and publishes a release. Asset names carry no version so that `/releases/latest/download/…` is a stable address; the version stays inside each `manifest.json` and in the tag.
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which checks that the tag matches `package.json` and sits on `main`, runs typecheck, unit tests and `web-ext lint` before touching AMO, signs with repository secrets and publishes a release. Asset names carry no version so that `/releases/latest/download/…` is a stable address; the version stays inside each `manifest.json` and in the tag.
 
 An unlisted build cannot update itself. AMO rejects any manifest declaring `update_url` (`MANIFEST_UPDATE_URL`, "not allowed for Mozilla-hosted add-ons"), and without it Firefox only looks for updates among listed versions, which an unlisted add-on does not have. A new version is installed by opening its `.xpi`; the stored tree survives because the add-on id, which the data is filed under, does not change.
 
