@@ -24,6 +24,21 @@ export function useJiraConnections(): JiraConnection[] {
   return useLiveQuery<JiraConnection[]>(() => db.jiraConnections.toArray(), []) ?? [];
 }
 
+/**
+ * How many folders across every workspace mirror a JQL query.
+ *
+ * Shown when a connection is deleted: the address and token go away, and the
+ * count is what tells the user how much stops refreshing because of it.
+ */
+export function useJiraFolderCount(): number {
+  return (
+    useLiveQuery<number>(
+      async () => (await db.nodes.toArray()).filter((node) => node.jira).length,
+      [],
+    ) ?? 0
+  );
+}
+
 export function useWorkspaceNodes(workspaceId: string | null | undefined): TreeNode[] {
   const nodes = useLiveQuery<TreeNode[] | undefined>(
     async () =>

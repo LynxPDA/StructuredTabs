@@ -16,7 +16,21 @@ export type DragSource =
        */
       nodeIds?: string[];
     }
-  | { kind: 'inbox'; tabId: number; title: string; url: string };
+  | {
+      kind: 'inbox';
+      tabId: number;
+      title: string;
+      url: string;
+      /**
+       * Every tab that travels with the grabbed one.
+       *
+       * Dragging a row of a multi-row selection in the Inbox files the whole
+       * selection, in the order the Inbox lists it. The payload is built at drag
+       * start, so it is the state the user grabbed rather than whatever happens
+       * to be selected when the pointer is released.
+       */
+      tabIds?: number[];
+    };
 
 export interface DropState {
   targetId: string | null;

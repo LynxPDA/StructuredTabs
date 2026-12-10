@@ -89,3 +89,61 @@ describe('adopting the same tab twice', () => {
     expect(await db.bindings.get(tab.id)).toBeTruthy();
   });
 });
+
+/*
+ * A batch from the Inbox is one gesture, so it has to behave like one: the rows
+ * arrive in the order they were shown, land together at the target, and a tab
+ * that is already filed or already gone is skipped rather than breaking the run
+ * in the middle and leaving half the batch on the tree.
+ */
+describe('adoptInboxTabs', () => {
+  it('files a batch in order and keeps the grabbed position', async () => {
+    const folder = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'folder',
+      title: 'Gemini',
+    });
+    const first = fake.seedTab({ windowId: 1, url: 'https://a.example/', title: 'A', active: false });
+    const second = fake.seedTab({ windowId: 1, url: 'https://b.example/', title: 'B', active: false });
+    const third = fake.seedTab({ windowId: 1, url: 'https://c.example/', title: 'C', active: false });
+
+    const filed = await actions.adoptInboxTabs([first.id, second.id, third.id], workspaceId, {
+      parentId: folder.id,
+    });
+
+    expect(filed.map((node) => node.title)).toEqual(['A', 'B', 'C']);
+    const rows = await db.nodes.where('parentId').equals(folder.id).toArray();
+    expect(rows).toHaveLength(3);
+    // Same parent, strictly increasing order, and every tab bound exactly once.
+    expect(new Set(rows.map((row) => row.parentId))).toEqual(new Set([folder.id]));
+    const sorted = [...rows].sort((a, b) => (a.order < b.order ? -1 : 1));
+    expect(sorted.map((row) => row.title)).toEqual(['A', 'B', 'C']);
+    for (const tab of [first, second, third]) {
+      expect(await db.bindings.get(tab.id)).toBeDefined();
+    }
+  });
+
+  it('skips a tab that is already filed and one that no longer exists', async () => {
+    const folder = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'folder',
+      title: 'Gemini',
+    });
+    const filedTab = fake.seedTab({ windowId: 1, url: 'https://a.example/', title: 'A', active: false });
+    await actions.adoptInboxTabs([filedTab.id], workspaceId, { parentId: null });
+    const fresh = fake.seedTab({ windowId: 1, url: 'https://b.example/', title: 'B', active: false });
+
+    const filed = await actions.adoptInboxTabs([filedTab.id, 9999, fresh.id], workspaceId, {
+      parentId: folder.id,
+    });
+
+    // One row for the one tab that could be filed; the earlier row is untouched.
+    expect(filed.map((node) => node.title)).toEqual(['B']);
+    const inFolder = await db.nodes.where('parentId').equals(folder.id).toArray();
+    expect(inFolder).toHaveLength(1);
+    // The tab filed before the batch kept its original row and did not move.
+    expect(await db.nodes.where('parentId').equals(folder.id).count()).toBe(1);
+  });
+});

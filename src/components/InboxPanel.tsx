@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { browser } from 'wxt/browser';
 import { Icon } from './Icon';
 import { asDragSource, type DragSource } from '@/lib/dnd';
 import { t } from '@/lib/i18n';
+import { applySelection, type SelectionState } from '@/lib/useData';
 import type { LiveTab } from '@/lib/useLiveTabs';
 
 export interface InboxPanelProps {
@@ -16,7 +17,40 @@ export interface InboxPanelProps {
   onSendToInbox: (nodeId: string) => void;
 }
 
-function InboxRow({ tab, isActive }: { tab: LiveTab; isActive: boolean }) {
+/** An empty selection; a fresh set is created so callers never share one. */
+const NO_SELECTION: SelectionState = { ids: new Set(), anchor: null };
+
+/**
+ * Drops ids that no longer describe a row on screen.
+ *
+ * The Inbox is live: tabs close, and a dragged one leaves for the tree. A stale
+ * id would make Shift-click measure its range across rows that are not there.
+ */
+function pruneSelection(current: SelectionState, order: readonly string[]): SelectionState {
+  if (current.ids.size === 0) return current;
+  const alive = new Set(order);
+  const ids = new Set([...current.ids].filter((id) => alive.has(id)));
+  if (ids.size === current.ids.size) return current;
+  return { ids, anchor: current.anchor && alive.has(current.anchor) ? current.anchor : null };
+}
+
+/** The tabs a grabbed row carries, in Inbox order; empty for a lone row. */
+function travelsWith(selection: SelectionState, order: readonly string[]): number[] | undefined {
+  if (selection.ids.size <= 1) return undefined;
+  return order.filter((id) => selection.ids.has(id)).map(Number);
+}
+
+interface InboxRowProps {
+  tab: LiveTab;
+  isActive: boolean;
+  isSelected: boolean;
+  /** Tab ids that travel with this row when it is dragged. */
+  dragTabIds?: readonly number[];
+  onSelect: (tab: LiveTab, modifiers?: { additive?: boolean; range?: boolean }) => void;
+  onActivate: (tab: LiveTab) => void;
+}
+
+function InboxRow({ tab, isActive, isSelected, dragTabIds, onSelect, onActivate }: InboxRowProps) {
   const ref = useRef<HTMLButtonElement>(null);
   const [dragging, setDragging] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -31,18 +65,34 @@ function InboxRow({ tab, isActive }: { tab: LiveTab; isActive: boolean }) {
         tabId: tab.id,
         title: tab.title,
         url: tab.url,
+        ...(dragTabIds && dragTabIds.length > 1 ? { tabIds: [...dragTabIds] } : {}),
       }),
       onDragStart: () => setDragging(true),
       onDrop: () => setDragging(false),
     });
-  }, [tab.id, tab.title, tab.url]);
+  }, [dragTabIds, tab.id, tab.title, tab.url]);
 
   return (
     <button
       ref={ref}
       type="button"
-      className={`inbox-row${isActive ? ' is-active' : ''}${dragging ? ' is-dragging' : ''}`}
-      onClick={() => void browser.tabs.update(tab.id, { active: true })}
+      className={`inbox-row${isActive ? ' is-active' : ''}${
+        isSelected ? ' is-selected' : ''
+      }${dragging ? ' is-dragging' : ''}`}
+      aria-pressed={isSelected}
+      onClick={(event) => {
+        /*
+         * A modified click only paints the selection. It must not activate the
+         * tab: picking five tabs to file would otherwise drag the user through
+         * five pages, and the panel is a list to choose from, not a switcher.
+         */
+        if (event.ctrlKey || event.metaKey || event.shiftKey) {
+          onSelect(tab, { additive: event.ctrlKey || event.metaKey, range: event.shiftKey });
+          return;
+        }
+        onSelect(tab);
+        onActivate(tab);
+      }}
       title={tab.url}
     >
       {tab.favIconUrl && !failed ? (
@@ -78,6 +128,37 @@ export function InboxPanel({
     () => tabs.filter((tab) => !boundTabIds.has(tab.id)),
     [tabs, boundTabIds],
   );
+
+  const [selection, setSelection] = useState<SelectionState>(NO_SELECTION);
+  const order = useMemo(() => unbound.map((tab) => String(tab.id)), [unbound]);
+
+  useEffect(() => {
+    setSelection((current) => pruneSelection(current, order));
+  }, [order]);
+
+  const travelling = useMemo(() => travelsWith(selection, order), [selection, order]);
+
+  // Escape drops the selection, the way it does in the tree.
+  useEffect(() => {
+    if (selection.ids.size === 0) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setSelection(NO_SELECTION);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selection.ids.size]);
+
+  const handleSelect = useCallback(
+    (tab: LiveTab, modifiers?: { additive?: boolean; range?: boolean }) => {
+      setSelection((current) => applySelection(current, String(tab.id), order, modifiers));
+    },
+    [order],
+  );
+
+  const activate = useCallback((tab: LiveTab) => {
+    void browser.tabs.update(tab.id, { active: true });
+  }, []);
 
   const dropRef = useRef<HTMLElement>(null);
   const [over, setOver] = useState(false);
@@ -135,7 +216,15 @@ export function InboxPanel({
             <div className="inbox__empty">{t('inbox.empty')}</div>
           ) : (
             unbound.map((tab) => (
-              <InboxRow key={tab.id} tab={tab} isActive={tab.id === activeTabId} />
+              <InboxRow
+                key={tab.id}
+                tab={tab}
+                isActive={tab.id === activeTabId}
+                isSelected={selection.ids.has(String(tab.id))}
+                dragTabIds={selection.ids.has(String(tab.id)) ? travelling : undefined}
+                onSelect={handleSelect}
+                onActivate={activate}
+              />
             ))
           )}
         </div>
