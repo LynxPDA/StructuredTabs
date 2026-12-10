@@ -13,7 +13,7 @@
     "deploy:quick": "node scripts/deploy.mjs --quick",
     "deploy:verify": "node scripts/deploy.mjs --verify",
     "dev": "wxt",
-    "e2e": "npm run e2e:tabs && npm run e2e:inbox && npm run e2e:inbox-latency && npm run e2e:notes && npm run e2e:notes-ui && npm run e2e:select && npm run e2e:props && npm run e2e:calendar && npm run e2e:jira && npm run e2e:lifecycle && npm run e2e:row-gestures && npm run e2e:polish",
+    "e2e": "node scripts/e2e-all.mjs",
     "e2e:calendar": "node scripts/e2e-calendar.mjs",
     "e2e:firefox": "node scripts/e2e-firefox.mjs",
     "e2e:inbox": "node scripts/e2e-inbox.mjs",
@@ -39,7 +39,9 @@
     "test": "vitest run",
     "zip": "wxt zip",
     "zip:chrome": "wxt zip -b chrome",
-    "zip:firefox": "wxt zip -b firefox"
+    "zip:firefox": "wxt zip -b firefox",
+    "e2e:all": "node scripts/e2e-all.mjs",
+    "e2e:each": "node scripts/e2e-all.mjs --jobs=1"
   },
   "keywords": [],
   "author": "",
