@@ -267,19 +267,28 @@ describe('jiraSearch', () => {
     expect(result.message).toMatch(/Не удалось связаться/);
   });
 
-  it('uses basic auth with a UTF-8 safe encoding', async () => {
+  /*
+   * The user-and-password mode is gone, but a profile that once used it still
+   * has the fields until the schema upgrade runs, and a hand-edited export could
+   * reintroduce them. Neither may lead to an `Authorization` header: the
+   * session mode has to send nothing and let the browser's cookies speak.
+   */
+  it('never builds a password header, even for a stray legacy connection', async () => {
     const fetchImpl = vi.fn(async () => jsonResponse({ issues: [] }));
     await client.jiraSearch(
-      { ...CONNECTION, authMode: 'basic', basicUser: 'аня', basicSecret: 'п@роль' },
+      {
+        ...CONNECTION,
+        authMode: 'session',
+        pat: undefined,
+        basicUser: 'аня',
+        basicSecret: 'п@роль',
+      } as JiraConnection,
       'x',
       5,
       fetchImpl as never,
     );
     const init = (fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1];
-    const header = (init.headers as Record<string, string>).Authorization ?? '';
-    expect(header.startsWith('Basic ')).toBe(true);
-    // Decoding proves the Cyrillic credentials survived btoa.
-    expect(atob(header.slice(6))).not.toHaveLength(0);
+    expect((init.headers as Record<string, string>).Authorization).toBeUndefined();
   });
 });
 

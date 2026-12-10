@@ -19,11 +19,10 @@ import type { JiraFolderConfig } from '@/lib/types';
 
 const AUTH_MODES: ReadonlyArray<{
   value: JiraConnection['authMode'];
-  label: 'jira.auth.session' | 'jira.auth.pat' | 'jira.auth.basic';
+  label: 'jira.auth.session' | 'jira.auth.pat';
 }> = [
   { value: 'session', label: 'jira.auth.session' },
   { value: 'pat', label: 'jira.auth.pat' },
-  { value: 'basic', label: 'jira.auth.basic' },
 ];
 
 export interface JiraModalProps {
@@ -64,8 +63,6 @@ export function JiraModal(props: JiraModalProps) {
     connection?.authMode ?? 'session',
   );
   const [pat, setPat] = useState(connection?.pat ?? '');
-  const [basicUser, setBasicUser] = useState(connection?.basicUser ?? '');
-  const [basicSecret, setBasicSecret] = useState(connection?.basicSecret ?? '');
   const [jql, setJql] = useState(folder?.config?.jql ?? '');
   const [maxResults, setMaxResults] = useState(folder?.config?.maxResults ?? 50);
   const [status, setStatus] = useState<string | null>(null);
@@ -85,8 +82,6 @@ export function JiraModal(props: JiraModalProps) {
     baseUrl: normalizeBaseUrl(baseUrl),
     authMode,
     pat: authMode === 'pat' ? pat.trim() || undefined : undefined,
-    basicUser: authMode === 'basic' ? basicUser.trim() || undefined : undefined,
-    basicSecret: authMode === 'basic' ? basicSecret || undefined : undefined,
   });
 
   /** Maps a permission outcome onto the message the user should see. */
@@ -114,8 +109,12 @@ export function JiraModal(props: JiraModalProps) {
     }
     const result = await jiraMyself(target);
     setBusy(false);
+    // An endpoint that answers without naming the user is still a success; the
+    // address is what the person typed and can check at a glance.
     setStatus(
-      result.ok ? t('jira.connectedAs', { name: result.value || t('jira.user') }) : result.message,
+      result.ok
+        ? t('jira.connectedAs', { name: result.value || target.baseUrl })
+        : result.message,
     );
   };
 
@@ -197,28 +196,6 @@ export function JiraModal(props: JiraModalProps) {
               onChange={(event) => setPat(event.target.value)}
             />
           </label>
-        )}
-
-        {authMode === 'basic' && (
-          <>
-            <label className="modal__field">
-              <span>{t('jira.user')}</span>
-              <input
-                className="props-input"
-                value={basicUser}
-                onChange={(event) => setBasicUser(event.target.value)}
-              />
-            </label>
-            <label className="modal__field">
-              <span>{t('jira.password')}</span>
-              <input
-                className="props-input"
-                type="password"
-                value={basicSecret}
-                onChange={(event) => setBasicSecret(event.target.value)}
-              />
-            </label>
-          </>
         )}
 
         {folder && (

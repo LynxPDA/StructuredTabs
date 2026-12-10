@@ -277,7 +277,6 @@ const en = {
 
   'jira.auth.session': 'Browser session (SSO)',
   'jira.auth.pat': 'Personal Access Token',
-  'jira.auth.basic': 'User and password',
   'jira.testing': 'Checking…',
   'jira.noPermission': 'No permission to reach this server. Allow it in the prompt, or grant access in the browser’s extension settings.',
   'jira.badAddress': 'This server address could not be used. Check it, including the http:// or https:// part.',
@@ -289,8 +288,6 @@ const en = {
   'jira.server': 'Server address',
   'jira.auth': 'Authentication',
   'jira.token': 'Token',
-  'jira.user': 'User',
-  'jira.password': 'Password',
   'jira.jql': 'JQL',
   'jira.maxResults': 'At most this many issues',
   'jira.test': 'Test',
@@ -599,7 +596,6 @@ const ru: Record<TranslationKey, string> = {
 
   'jira.auth.session': 'Сессия браузера (SSO)',
   'jira.auth.pat': 'Personal Access Token',
-  'jira.auth.basic': 'Логин и пароль',
   'jira.testing': 'Проверяю…',
   'jira.noPermission': 'Нет разрешения на доступ к этому серверу. Разрешите его в запросе или в настройках расширения.',
   'jira.badAddress': 'Не удалось использовать этот адрес сервера. Проверьте его вместе с началом http:// или https://.',
@@ -611,8 +607,6 @@ const ru: Record<TranslationKey, string> = {
   'jira.server': 'Адрес сервера',
   'jira.auth': 'Авторизация',
   'jira.token': 'Токен',
-  'jira.user': 'Пользователь',
-  'jira.password': 'Пароль',
   'jira.jql': 'JQL',
   'jira.maxResults': 'Не больше задач',
   'jira.test': 'Проверить',
