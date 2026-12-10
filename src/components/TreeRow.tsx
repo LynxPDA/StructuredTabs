@@ -34,7 +34,7 @@ export interface TreeRowProps {
   isSelected: boolean;
   isActiveTab: boolean;
   isCollapsed: boolean;
-  onToggle: () => void;
+  onToggleCollapse: (node: TreeNode) => void;
   /**
    * Selects the row. `additive` is true for Ctrl/Cmd-click, `range` for
    * Shift-click. It fires on the click itself, while `onOpen` is deferred.
@@ -137,7 +137,7 @@ export function TreeRow(props: TreeRowProps) {
     isSelected,
     isActiveTab,
     isCollapsed,
-    onToggle,
+    onToggleCollapse,
     onSelect,
     onOpen,
     onRename,
@@ -509,7 +509,7 @@ export function TreeRow(props: TreeRowProps) {
           className={`row-caret${hasChildren ? '' : ' row-caret--empty'}`}
           onClick={(event) => {
             event.stopPropagation();
-            if (hasChildren) onToggle();
+            if (hasChildren) onToggleCollapse(node);
           }}
           aria-label={isCollapsed ? t('common.expand') : t('common.collapse')}
           tabIndex={-1}
