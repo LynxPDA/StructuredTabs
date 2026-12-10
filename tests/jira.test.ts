@@ -921,3 +921,46 @@ describe('syncJiraFolder edge cases', () => {
     ]);
   });
 });
+
+describe('hand-made rows below the Jira block', () => {
+  /*
+   * The block is not pinned to the bottom of the folder: a user may put a note
+   * under the answers, and that note is a remark about the result. A refresh
+   * that recomputed the block from "above the block" alone would climb the block
+   * over the note on every sync, so the rows below act as a ceiling.
+   */
+  it('keeps a note that sits below the block below it across a refresh', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1'), issue('AT-2')] })) as never,
+    );
+    const note = await actions.createNode({
+      workspaceId,
+      parentId: folderId,
+      type: 'doc',
+      title: 'Итог спринта',
+    });
+    // Place the note under the block the way the panel does: after the last issue.
+    const rows = (await db.nodes.where('parentId').equals(folderId).toArray()).sort((a, b) =>
+      compareOrder(a.order, b.order),
+    );
+    const lastIssue = rows.filter((node) => node.jiraIssue).at(-1);
+    if (!lastIssue) throw new Error('no issue rows');
+    await actions.moveNode(note.id, folderId, null, lastIssue.id);
+
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-2'), issue('AT-1')] })) as never,
+    );
+
+    const after = (await db.nodes.where('parentId').equals(folderId).toArray()).sort((a, b) =>
+      compareOrder(a.order, b.order),
+    );
+    expect(after.map((node) => node.jiraIssue?.key ?? node.title)).toEqual([
+      'AT-2',
+      'AT-1',
+      'Итог спринта',
+    ]);
+  });
+});

@@ -39,6 +39,8 @@ export interface DropState {
   rootDrop: boolean;
   /** Folder id when hovering a Jira block separator to drop above the block. */
   jiraFolderId?: string | null;
+  /** Folder id when hovering a block's closing line to drop below the block. */
+  jiraAfterFolderId?: string | null;
 }
 
 export const DndStateContext = createContext<DropState>({
@@ -46,6 +48,7 @@ export const DndStateContext = createContext<DropState>({
   position: 'inside',
   rootDrop: false,
   jiraFolderId: null,
+  jiraAfterFolderId: null,
 });
 
 export function useDropState(): DropState {
@@ -69,6 +72,8 @@ export interface DropTargetData {
   root?: boolean;
   /** Folder id when the target is that folder's Jira block separator. */
   jiraFolderId?: string;
+  /** Folder id when the target is the closing line under a Jira block. */
+  jiraAfterFolderId?: string;
 }
 
 /**

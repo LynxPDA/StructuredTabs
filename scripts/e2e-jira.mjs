@@ -361,7 +361,18 @@ try {
       sepCaret: left(sepEl?.firstElementChild),
       folderIconLeft: left(folderIcon),
       sepBg: sepEl ? getComputedStyle(sepEl).backgroundColor : null,
-      endHeight: endBox ? +endBox.height.toFixed(1) : null,
+      /*
+       * The closing rule is painted by `::after` inside a taller grab strip, so
+       * the hairline's own thickness comes from the pseudo-element, not from the
+       * element's box.
+       */
+      endHeight: endEl
+        ? +(parseFloat(getComputedStyle(endEl, '::after').height) || 0).toFixed(1)
+        : null,
+      endLineWidth: endEl
+        ? +(parseFloat(getComputedStyle(endEl, '::after').width) || 0).toFixed(1)
+        : null,
+      endStripHeight: endBox ? +endBox.height.toFixed(1) : null,
     };
   });
   check(
@@ -395,6 +406,12 @@ try {
     String(block.sepBg),
   );
   check('the closing line is drawn', block.endHeight === 1, `h=${block.endHeight}`);
+  check(
+    'the closing line spans the block, not the panel',
+    block.endLineWidth !== null &&
+      Math.abs(block.endLineWidth - (block.endRight - block.endLeft)) <= 1,
+    `line=${block.endLineWidth} strip=[${block.endLeft},${block.endRight}]`,
+  );
 
   // Even when `.app__tree` overflows vertically, `flex: 0 0 auto` keeps the 1px
   // closing line from collapsing to 0px.
@@ -405,7 +422,9 @@ try {
     const end = document.querySelector('.jira-bundle-end');
     return {
       overflows: tree ? tree.scrollHeight > tree.clientHeight : false,
-      height: end ? +end.getBoundingClientRect().height.toFixed(1) : null,
+      height: end
+        ? +(parseFloat(getComputedStyle(end, '::after').height) || 0).toFixed(1)
+        : null,
     };
   });
   check(
@@ -415,6 +434,67 @@ try {
   );
   await panel.setViewport({ width: 380, height: 760 });
   await new Promise((r) => setTimeout(r, 150));
+
+  /*
+   * The other direction has to work too: the closing line is a drop target for
+   * "below the answers", so a note dragged from above the block can be parked
+   * under it. Aimed at the middle of the strip, which is what a user sees.
+   */
+  const belowPoints = await panel.evaluate(() => {
+    const note = [...document.querySelectorAll('.tree-row')].find((r) =>
+      r.textContent.includes('Заметка над блоком'),
+    );
+    const end = document.querySelector('.jira-bundle-end');
+    if (!note || !end) return null;
+    const nb = note.getBoundingClientRect();
+    const eb = end.getBoundingClientRect();
+    return {
+      from: { x: nb.left + 80, y: nb.top + nb.height / 2 },
+      to: { x: eb.left + 60, y: eb.top + eb.height / 2 },
+      stripH: eb.height,
+    };
+  });
+  let belowHover = false;
+  if (belowPoints) {
+    await panel.mouse.move(belowPoints.from.x, belowPoints.from.y);
+    await panel.mouse.down();
+    for (let step = 1; step <= 15; step += 1) {
+      await panel.mouse.move(
+        belowPoints.from.x + ((belowPoints.to.x - belowPoints.from.x) * step) / 15,
+        belowPoints.from.y + ((belowPoints.to.y - belowPoints.from.y) * step) / 15,
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    // React paints the highlight on the next frame, not inside the move loop.
+    await new Promise((r) => setTimeout(r, 120));
+    belowHover = await panel.evaluate(() =>
+      document.querySelector('.jira-bundle-end')?.classList.contains('is-drop-after'),
+    );
+    await panel.mouse.up();
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  const afterDownDrag = await panel.evaluate(() => {
+    const items = [
+      ...document.querySelectorAll('.app__tree .tree-row, .app__tree .jira-bundle-sep'),
+    ].map((el) =>
+      el.classList.contains('jira-bundle-sep')
+        ? 'SEP'
+        : el.querySelector('.row-title')?.textContent?.trim(),
+    );
+    const noteAt = items.findIndex((t) => t?.startsWith('Заметка над блоком'));
+    const lastIssueAt = items.findLastIndex((t) => /^[A-Z]+-\d+/.test(t ?? ''));
+    return { items, noteBelowBlock: noteAt > lastIssueAt && lastIssueAt >= 0 };
+  });
+  check(
+    'the closing line lights up as a drop target',
+    belowHover === true,
+    String(belowHover),
+  );
+  check(
+    'a row can be dragged below the Jira block',
+    afterDownDrag.noteBelowBlock,
+    afterDownDrag.items.join(' | '),
+  );
 
   // Fold the Jira block shut and drag the note onto `.jira-bundle-sep` to move
   // it above the collapsed block.
@@ -463,6 +543,7 @@ try {
     afterCollapseDrag.noteAboveSep,
     afterCollapseDrag.items.join(' | '),
   );
+
 
   check('no page errors in panel', errors.length === 0, errors.join('; '));
 } finally {

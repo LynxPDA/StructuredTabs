@@ -18,6 +18,7 @@ import {
   useNoteMatches,
 } from '@/lib/useData';
 import { accentStyle, resolveAccents, type AccentKey } from '@/lib/colors';
+import { compareOrder } from '@/lib/db';
 import { t } from '@/lib/i18n';
 import type { AdoptTarget } from '@/lib/actions';
 import type { PinActiveTab } from '@/lib/types';
@@ -177,6 +178,46 @@ function JiraBundleSep(props: {
   );
 }
 
+/**
+ * The closing hairline of a folder's Jira block, and a drop target under it.
+ *
+ * A hand-made row below the answers is a remark about the result, and the user
+ * has to be able to put one there: dropping onto this line means "after the
+ * whole block", which `placeAdopt` resolves to the gap below the last issue.
+ * Without a target here the only place a dragged note could go was above the
+ * block, so the down direction quietly did nothing.
+ */
+function JiraBundleEnd(props: { folderId: string; offset: number }) {
+  const { folderId, offset } = props;
+  const ref = useRef<HTMLDivElement>(null);
+  const drop = useDropState();
+  const isDropOver = drop.jiraAfterFolderId === folderId;
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    return dropTargetForElements({
+      element,
+      canDrop: ({ source }) => {
+        const data = asDragSource(source.data);
+        if (data.kind === 'inbox') return true;
+        const moving = data.nodeIds?.length ? data.nodeIds : [data.nodeId];
+        return !moving.includes(folderId);
+      },
+      getData: () => ({ jiraAfterFolderId: folderId }),
+    });
+  }, [folderId]);
+
+  return (
+    <div
+      ref={ref}
+      className={`jira-bundle-end${isDropOver ? ' is-drop-after' : ''}`}
+      style={{ marginLeft: offset }}
+      aria-hidden="true"
+    />
+  );
+}
+
 export function TreePanel(props: TreePanelProps) {
   const {
     nodes,
@@ -225,6 +266,7 @@ export function TreePanel(props: TreePanelProps) {
     position: 'inside',
     rootDrop: false,
     jiraFolderId: null,
+    jiraAfterFolderId: null,
   });
   const [rootOver, setRootOver] = useState(false);
   /*
@@ -289,6 +331,20 @@ export function TreePanel(props: TreePanelProps) {
       position: 'inside',
       rootDrop: false,
       jiraFolderId: null,
+      jiraAfterFolderId: null,
+    };
+    /*
+     * The last issue of a folder, used as the anchor of "after the block".
+     * A block is a contiguous run of the folder's children, so the row the block
+     * ends with is the one such a drop has to follow.
+     */
+    const lastIssueOf = (folderId: string): string | null => {
+      const issues = nodes.filter(
+        (node) => node.parentId === folderId && Boolean(node.jiraIssue),
+      );
+      if (!issues.length) return null;
+      const last = issues.reduce((a, b) => (compareOrder(a.order, b.order) >= 0 ? a : b));
+      return last.id;
     };
     return monitorForElements({
       onDragStart: () => setDrop(idleDrop),
@@ -304,6 +360,7 @@ export function TreePanel(props: TreePanelProps) {
           position: targetData.position ?? 'inside',
           rootDrop: target.element === rootRef.current,
           jiraFolderId: targetData.jiraFolderId ?? null,
+          jiraAfterFolderId: targetData.jiraAfterFolderId ?? null,
         });
         void source;
       },
@@ -318,6 +375,7 @@ export function TreePanel(props: TreePanelProps) {
         const position: DropPosition = targetData.position ?? 'inside';
         const targetId = targetData.targetId;
         const jiraFolderId = targetData.jiraFolderId;
+        const jiraAfterFolderId = targetData.jiraAfterFolderId;
         const isRoot = target.element === rootRef.current;
 
         if (data.kind === 'inbox') {
@@ -333,6 +391,14 @@ export function TreePanel(props: TreePanelProps) {
           }
           if (jiraFolderId) {
             onAdoptTabs(tabIds, { parentId: jiraFolderId });
+            return;
+          }
+          if (jiraAfterFolderId) {
+            const anchor = lastIssueOf(jiraAfterFolderId);
+            onAdoptTabs(tabIds, {
+              parentId: jiraAfterFolderId,
+              ...(anchor ? { afterId: anchor } : {}),
+            });
             return;
           }
           if (!targetId) return;
@@ -366,6 +432,17 @@ export function TreePanel(props: TreePanelProps) {
         if (jiraFolderId) {
           if (!moving.includes(jiraFolderId)) {
             onMoveNode({ nodeIds: moving, parentId: jiraFolderId });
+          }
+          return;
+        }
+        if (jiraAfterFolderId) {
+          const anchor = lastIssueOf(jiraAfterFolderId);
+          if (!moving.includes(jiraAfterFolderId) && anchor && !moving.includes(anchor)) {
+            onMoveNode({
+              nodeIds: moving,
+              parentId: jiraAfterFolderId,
+              afterId: anchor,
+            });
           }
           return;
         }
@@ -584,12 +661,7 @@ export function TreePanel(props: TreePanelProps) {
     let separatorDrawn = false;
     let closingDrawn = false;
     const endLine = () => (
-      <div
-        key={`jira-end-${node.id}`}
-        className="jira-bundle-end"
-        style={{ marginLeft: offset }}
-        aria-hidden="true"
-      />
+      <JiraBundleEnd key={`jira-end-${node.id}`} folderId={node.id} offset={offset} />
     );
     for (const child of children) {
       if (child.jiraIssue) {

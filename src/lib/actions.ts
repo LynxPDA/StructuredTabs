@@ -998,6 +998,11 @@ async function orderForAdopt(workspaceId: string, target: AdoptTarget): Promise<
  * ('a0', null)` is `a1`, and `a1` is exactly the row below — and `nodes` has a
  * unique index on `[workspaceId+parentId+order]`, so the insert failed with
  * ConstraintError and the drop appeared to do nothing.
+ *
+ * Dropping *after* a block row is a real request: a note under the query's
+ * answer reads as a separate remark, and `writeBlock` keeps such rows below the
+ * block instead of pulling them up. So only a drop with no row at all under the
+ * anchor is redirected to the hand-made zone above the block.
  */
 function placeAdopt(siblings: TreeNode[], target: AdoptTarget): Spot {
   const anchorId = target.afterId ?? target.beforeId;
@@ -1006,9 +1011,25 @@ function placeAdopt(siblings: TreeNode[], target: AdoptTarget): Spot {
   if (!anchor) return appendSpot(siblings);
 
   if (target.afterId) {
+    /*
+     * Dropping after a block row means "after the whole block": the query owns
+     * the order between two issues, and landing in it would be undone by the
+     * next refresh.
+     */
+    if (anchor.jiraIssue) return afterBlockSpot(siblings);
     const next = siblings[index + 1];
-    // Never land after a block row: the query owns that side of the folder.
-    if (!next || next.jiraIssue) return appendSpot(siblings);
+    if (!next) {
+      /*
+       * The anchor is the last row. If the block sits above it, the end of the
+       * folder is below the block — that is what the user pointed at, so the row
+       * belongs after the anchor. Only a folder with no block above the anchor
+       * falls back to the hand-made zone.
+       */
+      if (siblings.some((node, at) => node.jiraIssue && at < index)) {
+        return { order: newOrder(anchor.order, null), bound: null };
+      }
+      return appendSpot(siblings);
+    }
     return { order: newOrder(anchor.order, next.order), bound: next.order };
   }
   return {
@@ -1018,10 +1039,29 @@ function placeAdopt(siblings: TreeNode[], target: AdoptTarget): Spot {
 }
 
 /**
+ * The gap between the last issue and whatever follows it.
+ *
+ * A hand-made row below the block is a real place in a folder — a remark about
+ * the result rather than an input to it — so the closing line is a drop target
+ * and this is where such a drop lands.
+ */
+function afterBlockSpot(siblings: TreeNode[]): Spot {
+  const last = siblings.findLastIndex((node) => node.jiraIssue);
+  if (last === -1) return appendSpot(siblings);
+  const anchor = siblings[last];
+  const trailing = siblings[last + 1];
+  if (!anchor) return appendSpot(siblings);
+  if (!trailing) return { order: newOrder(anchor.order, null), bound: null };
+  return { order: newOrder(anchor.order, trailing.order), bound: trailing.order };
+}
+
+/**
  * The end of the list, or the gap above the response block in a query folder.
  *
  * A plain append there would drop the row *below* the block, where it reads as
- * part of the answer and gets cut off from its neighbours on every refresh.
+ * part of the answer. "Append" as a gesture means "into this folder", and the
+ * folder's own zone is above its query; landing under the answer is what the
+ * explicit "after the last issue" target is for.
  */
 function appendSpot(siblings: TreeNode[]): Spot {
   const firstIssue = siblings.findIndex((node) => node.jiraIssue);

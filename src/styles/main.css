@@ -395,16 +395,39 @@ button {
 }
 
 /*
- * The closing hairline of the block: same left offset, same right margin and
- * same `--border-strong` contrast as the inline rule that opens the block.
+ * The closing hairline of the block, and the drop target for "below the answer".
+ *
+ * The line itself is 1px and cannot be aimed at with a pointer, so the element
+ * is a few pixels taller and paints the hairline through `::after`: the visible
+ * geometry is unchanged, while the grab strip is usable.
  */
 .jira-bundle-end {
   flex: 0 0 auto;
-  height: 1px;
-  margin-top: 3px;
+  position: relative;
+  height: 9px;
   margin-right: 12px;
-  margin-bottom: 3px;
+}
+
+.jira-bundle-end::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 4px;
+  height: 1px;
   background: var(--border-strong);
+}
+
+/* Same blue rule as `.drop-after` on a row: the row will land under the block. */
+.jira-bundle-end.is-drop-after::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 3px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 1px;
 }
 
 .jira-bundle-sep:hover {

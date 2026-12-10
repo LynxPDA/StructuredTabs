@@ -148,7 +148,7 @@ async function refreshFolder(
    * A folder's rows are two kinds, and the difference is the whole model.
    *
    * Anything without `jiraIssue` — notes, subfolders, ordinary tabs — belongs to
-   * the user, lives above the block and is never touched by a refresh. Anything
+   * the user, sits outside the block and is never touched by a refresh. Anything
    * with `jiraIssue.folderNodeId === folderId` is the block: a mirror of the
    * query, whose contents and order are the answer's, not ours.
    */
@@ -237,15 +237,38 @@ async function writeBlock(input: {
     .filter((node) => node.parentId && removedIds.has(node.parentId) && !removedIds.has(node.id))
     .sort((a, b) => compareOrder(a.order, b.order));
 
-  let cursor = manual.at(-1)?.order;
+  /*
+   * The folder's own rows are split by the block, not merely kept apart from it.
+   * A note the user put under the answer is a remark about the result, and a
+   * refresh has to leave it there: only the rows above the block give the block
+   * its starting key, and the first row below it is the ceiling.
+   */
+  const storedOrders = [...stored.values()].map((node) => node.order).sort(compareOrder);
+  const blockTop = storedOrders[0];
+  const blockBottom = storedOrders.at(-1);
+  const above = blockTop
+    ? manual.filter((node) => compareOrder(node.order, blockTop) < 0)
+    : manual;
+  const below = blockBottom
+    ? manual.filter((node) => compareOrder(node.order, blockBottom) > 0)
+    : [];
+  /*
+   * `newOrder(cursor, bound)` rather than `newOrder(cursor, null)`: the same
+   * reason a batch from the Inbox needs a bound. `generateKeyBetween(x, null)` is
+   * free to overshoot the row below and land the block past a note the user put
+   * there, which would silently move that note up on every refresh.
+   */
+  const bound = below[0]?.order ?? null;
+
+  let cursor = above.at(-1)?.order ?? null;
   const liftPlacement = new Map<string, string>();
   for (const node of lifted) {
-    cursor = newOrder(cursor, null);
+    cursor = newOrder(cursor, bound);
     liftPlacement.set(node.id, cursor);
   }
   const placement = new Map<string, string>();
   for (const issue of issues) {
-    cursor = newOrder(cursor, null);
+    cursor = newOrder(cursor, bound);
     placement.set(issue.key, cursor);
   }
 
