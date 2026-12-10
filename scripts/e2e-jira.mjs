@@ -269,6 +269,98 @@ try {
     JSON.stringify(attached.paths[refreshIndex]?.slice(0, 20)),
   );
 
+  /*
+   * The block brackets its own rows.
+   *
+   * Both faults here were visible only on screen: the separator was emitted before
+   * the folder's children, so it claimed the block started above the notes, and the
+   * closing line was emitted after every child, so a note the user keeps below the
+   * issues ended up inside the block. The rows are written straight into the
+   * database — the shape is what matters, not how it got there.
+   */
+  await panel.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const request = indexedDB.open('structuredtabs');
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction('nodes', 'readwrite');
+          const store = tx.objectStore('nodes');
+          const all = store.getAll();
+          all.onsuccess = () => {
+            const folder = all.result.find((n) => n.title.includes('Проект Atlas'));
+            if (!folder) return resolve(false);
+            const now = Date.now();
+            const put = (order, fields) =>
+              store.put({
+                id: crypto.randomUUID(),
+                workspaceId: folder.workspaceId,
+                parentId: folder.id,
+                collapsed: false,
+                createdAt: now,
+                updatedAt: now,
+                ...fields,
+                order,
+              });
+            // A note above the block, one issue, and a note the user keeps below.
+            put('z1', { type: 'doc', title: 'Заметка над блоком' });
+            put('z2', {
+              type: 'tab',
+              title: 'AT-1 — issue',
+              url: 'https://jira.example.com/browse/AT-1',
+              tabState: 'saved',
+              lockUrl: true,
+              status: 'todo',
+              jiraIssue: { key: 'AT-1', folderNodeId: folder.id },
+            });
+            put('z3', { type: 'doc', title: 'Заметка под блоком' });
+            tx.oncomplete = () => resolve(true);
+          };
+        };
+      }),
+  );
+  await panel.reload({ waitUntil: 'networkidle2' });
+  await panel.waitForSelector('.tree-row');
+  await new Promise((r) => setTimeout(r, 400));
+
+  const block = await panel.evaluate(() => {
+    const rows = [...document.querySelectorAll('.tree-row')];
+    const folder = rows.find((r) => r.textContent.includes('Проект Atlas'));
+    const order = [
+      ...document.querySelectorAll(
+        '.app__tree .tree-row, .app__tree .jira-bundle-sep, .app__tree .jira-bundle-end',
+      ),
+    ].map((el) => {
+        if (el.classList.contains('jira-bundle-sep')) return 'SEP';
+        if (el.classList.contains('jira-bundle-end')) return 'END';
+        return el.textContent.includes('AT-') ? 'ISSUE' : 'ROW';
+      });
+    const sepBox = document.querySelector('.jira-bundle-sep')?.getBoundingClientRect();
+    const folderBox = folder?.getBoundingClientRect();
+    const sepAt = order.indexOf('SEP');
+    const endAt = order.indexOf('END');
+    return {
+      order,
+      // The band opens immediately before the first issue and closes right after
+      // the last one, so nothing hand-made can sit inside it.
+      sepBeforeFirstIssue: sepAt >= 0 && order[sepAt + 1] === 'ISSUE',
+      endAfterLastIssue: endAt > 0 && order[endAt - 1] === 'ISSUE',
+      firstIssueBeforeEnd: sepAt >= 0 && endAt > sepAt,
+      sepLeft: sepBox?.left ?? null,
+      folderLeft: folderBox?.left ?? null,
+    };
+  });
+  check(
+    'the band opens before the first issue and closes after the last',
+    block.sepBeforeFirstIssue && block.endAfterLastIssue && block.firstIssueBeforeEnd,
+    block.order.join(','),
+  );
+  check(
+    'the band starts at the folder it belongs to',
+    block.sepLeft !== null && block.folderLeft !== null && block.sepLeft - block.folderLeft <= 12,
+    `sep=${block.sepLeft} folder=${block.folderLeft}`,
+  );
+
   check('no page errors in panel', errors.length === 0, errors.join('; '));
 } finally {
   await browser.close();

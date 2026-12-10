@@ -16,7 +16,7 @@ import {
   type QuickFilter,
   useNoteMatches,
 } from '@/lib/useData';
-import { resolveAccents, type AccentKey } from '@/lib/colors';
+import { accentStyle, resolveAccents, type AccentKey } from '@/lib/colors';
 import { t } from '@/lib/i18n';
 import type { AdoptTarget } from '@/lib/actions';
 import type { PinActiveTab } from '@/lib/types';
@@ -419,6 +419,16 @@ export function TreePanel(props: TreePanelProps) {
     return { first: issues[0], count: issues.length };
   };
 
+  /**
+   * Left offset of the folder's own content, used to indent a band's label.
+   *
+   * A row indents by `4 + depth * 14` and shifts another 6 when it paints a colour
+   * stripe, and `TreeRow` reads the same thing from `accentStyle`. A hue inherited
+   * from an ancestor counts: the stripe is painted either way.
+   */
+  const contentOffset = (node: TreeNode, depth: number): number =>
+    4 + depth * 14 + (accentStyle(accents.get(node.id)).color ? 6 : 0);
+
   const renderNode = (node: TreeNode, depth: number) => {
     if (rowRefs.has(node.id)) return;
     rowRefs.add(node.id);
@@ -485,6 +495,15 @@ export function TreePanel(props: TreePanelProps) {
     const collapsed = jiraCollapsed.has(node.id);
     const block = jiraBlockOf(children);
     let separatorDrawn = false;
+    let closingDrawn = false;
+    const endLine = () => (
+      <div
+        key={`jira-end-${node.id}`}
+        className="jira-bundle-end"
+        style={{ marginLeft: contentOffset(node, depth) }}
+        aria-hidden="true"
+      />
+    );
     for (const child of children) {
       if (child.jiraIssue) {
         if (!separatorDrawn) {
@@ -494,7 +513,7 @@ export function TreePanel(props: TreePanelProps) {
               key={`jira-sep-${node.id}`}
               type="button"
               className={`jira-bundle-sep${collapsed ? ' is-collapsed' : ''}`}
-              style={{ marginLeft: 4 + (depth + 1) * 14 }}
+              style={{ marginLeft: contentOffset(node, depth) }}
               aria-expanded={!collapsed}
               title={t('tree.jiraBlockToggle')}
               onClick={() => setJiraCollapsed((current) => toggleInSet(current, node.id))}
@@ -507,25 +526,19 @@ export function TreePanel(props: TreePanelProps) {
           );
         }
         if (collapsed) continue;
+      } else if (separatorDrawn && !collapsed && !closingDrawn) {
+        /*
+         * The block ended: the next hand-made row marks its edge. The line is
+         * emitted here rather than after every child, because a note the user put
+         * below the issues used to be swallowed into the block — the closing line
+         * landed after it and said the opposite of the truth.
+         */
+        closingDrawn = true;
+        rows.push(endLine());
       }
       renderNode(child, depth + 1);
     }
-
-    /*
-     * The block ends where the folder's children end, and nothing else says so:
-     * the separator above is easy to lose track of in a long list, and the next
-     * folder below then looks like the last issue's sibling.
-     */
-    if (block.first) {
-      rows.push(
-        <div
-          key={`jira-end-${node.id}`}
-          className="jira-bundle-end"
-          style={{ marginLeft: 4 + (depth + 1) * 14 }}
-          aria-hidden="true"
-        />,
-      );
-    }
+    if (separatorDrawn && !collapsed && !closingDrawn) rows.push(endLine());
   };
 
   for (const root of tree.roots) renderNode(root, 0);
