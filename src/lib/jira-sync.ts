@@ -172,24 +172,40 @@ async function refreshFolder(
     stored.set(meta.key, node);
   }
 
-  const { created, updated } = await writeBlock({
+  const { created, updated, removed } = await writeBlock({
     folderId,
     workspaceId: folder.workspaceId,
     baseUrl: connection.baseUrl,
     issues,
     manual,
     stored,
+    workspaceNodes,
   });
+
+  await db.nodes.update(folderId, {
+    jira: {
+      ...boundConfig,
+      lastSyncedAt: Date.now(),
+      lastError: undefined,
+      lastTotal: issues.length,
+    },
+    updatedAt: Date.now(),
+  });
+  broadcastChange();
+  return { ok: true, total: issues.length, created, updated, removed };
+}
 
 /**
  * Writes the block: parks every existing row on a throwaway key, then hands out
- * the final sequence and updates or creates each issue.
+ * the final sequence and updates or creates each issue. Also takes out the rows
+ * the query dropped out of.
  *
  * Parking first is what makes reordering possible at all. `nodes` carries a
  * unique index on `[workspaceId+parentId+order]`, and a row's new key is very
  * often the one its neighbour still holds, so writing them one by one fails with
  * ConstraintError. No real fractional key starts with `~`, so the parked values
- * cannot collide with a live one.
+ * cannot collide with a live one. The same pass releases the keys of rows that
+ * are leaving, which is why lifting their children has to happen here too.
  */
 async function writeBlock(input: {
   folderId: string;
@@ -198,10 +214,35 @@ async function writeBlock(input: {
   issues: JiraIssue[];
   manual: TreeNode[];
   stored: Map<string, TreeNode>;
-}): Promise<{ created: number; updated: number }> {
-  const { folderId, workspaceId, baseUrl, issues, manual, stored } = input;
+  workspaceNodes: TreeNode[];
+}): Promise<{ created: number; updated: number; removed: number }> {
+  const { folderId, workspaceId, baseUrl, issues, manual, stored, workspaceNodes } = input;
+
+  /*
+   * An issue the query no longer returns leaves the block, and only the block.
+   * Rows the user made are never in `stored`, so notes and subfolders keep their
+   * place. An open tab is not closed: the row goes, the page stays, and it lands
+   * in the Inbox where the user can file it again.
+   */
+  const wanted = new Set(issues.map((issue) => issue.key));
+  const removedRows = [...stored.values()].filter((node) => !wanted.has(node.jiraIssue?.key ?? ''));
+  const removedIds = new Set(removedRows.map((node) => node.id));
+  /*
+   * A row the user made under an issue is not part of the answer, and deleting
+   * its parent would leave it pointing at nothing: still in the database, drawn
+   * nowhere, unreachable from the tree. It moves into the folder's hand-made
+   * zone instead, above the block.
+   */
+  const lifted = workspaceNodes
+    .filter((node) => node.parentId && removedIds.has(node.parentId) && !removedIds.has(node.id))
+    .sort((a, b) => compareOrder(a.order, b.order));
 
   let cursor = manual.at(-1)?.order;
+  const liftPlacement = new Map<string, string>();
+  for (const node of lifted) {
+    cursor = newOrder(cursor, null);
+    liftPlacement.set(node.id, cursor);
+  }
   const placement = new Map<string, string>();
   for (const issue of issues) {
     cursor = newOrder(cursor, null);
@@ -215,6 +256,17 @@ async function writeBlock(input: {
     let parked = 0;
     for (const node of stored.values()) {
       await db.nodes.update(node.id, { order: `~${String(parked++).padStart(6, '0')}` });
+    }
+    // Lifted rows release their old keys inside the block's range first.
+    for (const node of lifted) {
+      await db.nodes.update(node.id, { order: `~lift${String(parked++).padStart(4, '0')}` });
+    }
+    for (const node of lifted) {
+      await db.nodes.update(node.id, {
+        parentId: folderId,
+        order: liftPlacement.get(node.id) ?? node.order,
+        updatedAt: Date.now(),
+      });
     }
 
     for (const issue of issues) {
@@ -284,38 +336,13 @@ async function writeBlock(input: {
       await db.nodes.update(existing.id, patch);
       updated += 1;
     }
+
+    for (const node of removedRows) {
+      await db.bindings.where('nodeId').equals(node.id).delete();
+    }
+    await db.nodes.bulkDelete(removedRows.map((node) => node.id));
   });
 
-  return { created, updated };
-}
-
-  /*
-   * An issue the query no longer returns leaves the block, and only the block.
-   * Rows the user made are not in `byKey` at any point, so notes and subfolders
-   * keep their place. An open tab is not closed: the row goes, the page stays,
-   * and it lands in the Inbox where the user can file it again if they meant to.
-   */
-  const wanted = new Set(issues.map((issue) => issue.key));
-  const removedRows = [...stored.values()].filter(
-    (node) => !wanted.has(node.jiraIssue?.key ?? ''),
-  );
-  for (const node of removedRows) {
-    const bindings = await db.bindings.where('nodeId').equals(node.id).toArray();
-    await db.bindings.bulkDelete(bindings.map((binding) => binding.tabId));
-  }
-
-  await db.nodes.bulkDelete(removedRows.map((node) => node.id));
-
-  await db.nodes.update(folderId, {
-    jira: {
-      ...boundConfig,
-      lastSyncedAt: Date.now(),
-      lastError: undefined,
-      lastTotal: issues.length,
-    },
-    updatedAt: Date.now(),
-  });
-  broadcastChange();
-  return { ok: true, total: issues.length, created, updated, removed: removedRows.length };
+  return { created, updated, removed: removedRows.length };
 }
 

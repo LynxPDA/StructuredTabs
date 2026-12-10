@@ -240,16 +240,20 @@ export async function detachFolderJira(folderId: string, mode: DetachMode = 'kee
     .map((node) => node.order)
     .sort(compareOrder)
     .at(-1);
-  for (const node of keep) {
-    if (!node.parentId || !doomedIds.has(node.parentId)) continue;
-    liftOrder = newOrder(liftOrder, null);
-    await db.nodes.update(node.id, { parentId: folderId, order: liftOrder, updatedAt: now });
-  }
+  const lifted = keep
+    .filter((node) => node.parentId && doomedIds.has(node.parentId))
+    .map((node) => {
+      liftOrder = newOrder(liftOrder, null);
+      return { id: node.id, order: liftOrder };
+    });
 
   const bindings = await db.bindings.where('nodeId').anyOf([...doomedIds]).toArray();
   const docIds = doomed.filter((node) => node.docId).map((node) => node.docId as string);
   await db.transaction('rw', db.nodes, db.docs, db.bindings, async () => {
     await db.nodes.update(folderId, { jira: undefined, updatedAt: now });
+    for (const row of lifted) {
+      await db.nodes.update(row.id, { parentId: folderId, order: row.order, updatedAt: now });
+    }
     if (docIds.length) await db.docs.bulkDelete(docIds);
     if (bindings.length) await db.bindings.bulkDelete(bindings.map((binding) => binding.tabId));
     await db.nodes.bulkDelete([...doomedIds]);
@@ -980,28 +984,69 @@ export interface AdoptTarget {
 }
 
 /**
+ * A computed insertion point: the key itself plus the neighbour it must stay
+ * above. `bound` is what keeps a batch of dropped rows from running into the
+ * row below it; `null` means the end of the list.
+ */
+interface Spot {
+  order: string;
+  bound: string | null;
+}
+
+/**
  * Builds the order key for a tab about to be filed at `target`.
  *
  * The siblings are read once per call so a batch arrives in one order; the
  * anchor lookups mirror `moveNode`, which is the other path that writes these
- * keys.
+ * keys. `bound` is the neighbour the batch must stay above, and `null` means
+ * the end of the list.
  */
-async function orderForAdopt(workspaceId: string, target: AdoptTarget): Promise<string> {
-  if (target.order) return target.order;
+async function orderForAdopt(workspaceId: string, target: AdoptTarget): Promise<Spot> {
+  if (target.order) return { order: target.order, bound: null };
   const siblings = await childrenOf(workspaceId, target.parentId);
+  return placeAdopt(siblings, target);
+}
+
+/**
+ * Where the first row of a dropped batch goes, and what it must stay above.
+ *
+ * The bound is the whole point. A batch appends with `newOrder(cursor, null)`,
+ * which happily hands out a key equal to the neighbour's — `generateKeyBetween
+ * ('a0', null)` is `a1`, and `a1` is exactly the row below — and `nodes` has a
+ * unique index on `[workspaceId+parentId+order]`, so the insert failed with
+ * ConstraintError and the drop appeared to do nothing.
+ */
+function placeAdopt(siblings: TreeNode[], target: AdoptTarget): Spot {
+  const anchorId = target.afterId ?? target.beforeId;
+  const index = anchorId ? siblings.findIndex((node) => node.id === anchorId) : -1;
+  const anchor = index >= 0 ? siblings[index] : undefined;
+  if (!anchor) return appendSpot(siblings);
+
   if (target.afterId) {
-    const index = siblings.findIndex((node) => node.id === target.afterId);
-    const anchor = index >= 0 ? siblings[index] : undefined;
-    if (anchor) {
-      return newOrder(anchor.order, siblings[index + 1]?.order ?? null);
-    }
-  } else if (target.beforeId) {
-    const index = siblings.findIndex((node) => node.id === target.beforeId);
-    if (index >= 0) {
-      return newOrder(siblings[index - 1]?.order ?? null, siblings[index]?.order ?? null);
-    }
+    const next = siblings[index + 1];
+    // Never land after a block row: the query owns that side of the folder.
+    if (!next || next.jiraIssue) return appendSpot(siblings);
+    return { order: newOrder(anchor.order, next.order), bound: next.order };
   }
-  return newOrder(siblings.at(-1)?.order ?? null, null);
+  return {
+    order: newOrder(siblings[index - 1]?.order ?? null, anchor.order),
+    bound: anchor.order,
+  };
+}
+
+/**
+ * The end of the list, or the gap above the response block in a query folder.
+ *
+ * A plain append there would drop the row *below* the block, where it reads as
+ * part of the answer and gets cut off from its neighbours on every refresh.
+ */
+function appendSpot(siblings: TreeNode[]): Spot {
+  const firstIssue = siblings.findIndex((node) => node.jiraIssue);
+  if (firstIssue === -1) {
+    return { order: newOrder(siblings.at(-1)?.order ?? null, null), bound: null };
+  }
+  const upper = siblings[firstIssue]?.order ?? null;
+  return { order: newOrder(siblings[firstIssue - 1]?.order ?? null, upper), bound: upper };
 }
 
 /**
@@ -1028,7 +1073,7 @@ export async function adoptInboxTab(
     title: tab.title || tab.url || t('node.fallbackTab'),
     url: tab.url,
     favIconUrl: tab.favIconUrl,
-    order: await orderForAdopt(workspaceId, spot),
+    order: (await orderForAdopt(workspaceId, spot)).order,
   });
   await db.nodes.update(node.id, { lockUrl: true, updatedAt: Date.now() });
   node.lockUrl = true;
@@ -1051,7 +1096,14 @@ export async function adoptInboxTabs(
 ): Promise<TreeNode[]> {
   const spot: AdoptTarget = typeof target === 'string' || target === null ? { parentId: target } : target;
   const filed: TreeNode[] = [];
-  let order = await orderForAdopt(workspaceId, spot);
+  /*
+   * `bound` is the neighbour the batch must stay above. Appending with a `null`
+   * upper bound hands out the neighbour's own key once the half-steps run out,
+   * and the unique index rejects the insert.
+   */
+  const start = await orderForAdopt(workspaceId, spot);
+  let order = start.order;
+  const bound = start.bound;
   for (const tabId of tabIds) {
     if (await db.bindings.get(tabId)) continue;
     const tab = (await browser.tabs.get(tabId).catch(() => null)) as BrowserTab | null;
@@ -1074,7 +1126,7 @@ export async function adoptInboxTabs(
     };
     await db.nodes.put(node);
     // The next row of the batch goes after this one, so the Inbox order holds.
-    order = newOrder(order, null);
+    order = newOrder(order, bound);
     await bindTab(tabId, node.id, tab);
     filed.push(node);
   }

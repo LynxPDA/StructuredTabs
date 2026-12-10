@@ -377,6 +377,42 @@ describe('syncJiraFolder', () => {
    * that slowly filled with rows no query returns. The live tab is not closed;
    * it is unbound, so the page stays open and reappears in the Inbox.
    */
+  /*
+   * A row the user made under an issue is not part of the answer. Deleting its
+   * parent used to leave it pointing at nothing: still in the database, drawn
+   * nowhere, and unreachable from the tree.
+   */
+  it('lifts a hand-made child of a dropped issue into the folder', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1'), issue('AT-2')] })) as never,
+    );
+    const gone = (await db.nodes.where('parentId').equals(folderId).toArray()).find(
+      (node) => node.jiraIssue?.key === 'AT-2',
+    )!;
+    const note = await actions.createNode({
+      workspaceId,
+      parentId: gone.id,
+      type: 'doc',
+      title: 'My note',
+    });
+
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+
+    const moved = await db.nodes.get(note.id);
+    expect(moved?.parentId).toBe(folderId);
+    expect(await db.nodes.get(gone.id)).toBeUndefined();
+    // Above the block, next to the folder's other hand-made rows.
+    const ordered = (await db.nodes.where('parentId').equals(folderId).toArray()).sort((a, b) =>
+      compareOrder(a.order, b.order),
+    );
+    expect(ordered.map((node) => node.title)).toEqual(['My note', 'AT-1 — Summary AT-1']);
+  });
+
   it('deletes a row whose issue left the query and keeps the open tab', async () => {
     const folderId = await jiraFolder();
     await sync.syncJiraFolder(

@@ -146,4 +146,86 @@ describe('adoptInboxTabs', () => {
     // The tab filed before the batch kept its original row and did not move.
     expect(await db.nodes.where('parentId').equals(folder.id).count()).toBe(1);
   });
+
+  /*
+   * A batch dropped next to a row with neighbours below it used to collide with
+   * `nodes`' unique index on `[workspaceId+parentId+order]`: appending with a
+   * `null` upper bound hands out the neighbour's own key, so the whole drop
+   * failed with ConstraintError — and from outside, nothing seemed to happen.
+   */
+  it('fills the gap below the anchor without colliding', async () => {
+    const folder = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'folder',
+      title: 'F',
+    });
+    const anchor = await actions.createNode({
+      workspaceId,
+      parentId: folder.id,
+      type: 'folder',
+      title: 'A',
+    });
+    await actions.createNode({ workspaceId, parentId: folder.id, type: 'folder', title: 'B' });
+    await actions.createNode({ workspaceId, parentId: folder.id, type: 'folder', title: 'C' });
+    const tabs = [1, 2, 3].map((n) =>
+      fake.seedTab({ windowId: 1, url: `https://${n}.example/`, title: `T${n}`, active: false }),
+    );
+
+    const filed = await actions.adoptInboxTabs(
+      tabs.map((tab) => tab.id),
+      workspaceId,
+      { parentId: folder.id, afterId: anchor.id },
+    );
+
+    expect(filed).toHaveLength(3);
+    const rows = await db.nodes.where('parentId').equals(folder.id).toArray();
+    const sorted = [...rows].sort((a, b) => (a.order < b.order ? -1 : 1));
+    expect(sorted.map((row) => row.title)).toEqual(['A', 'T1', 'T2', 'T3', 'B', 'C']);
+  });
+
+  /*
+   * A query folder keeps its block at the bottom. Appending into one would drop
+   * the new row inside the answer, where the next refresh cuts it off from the
+   * neighbours it was dropped between.
+   */
+  it('files a tab above the Jira block, not under it', async () => {
+    const folder = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'folder',
+      title: 'Jira',
+    });
+    await actions.createNode({
+      workspaceId,
+      parentId: folder.id,
+      type: 'doc',
+      title: 'Manual note',
+    });
+    await actions.createNode({
+      workspaceId,
+      parentId: folder.id,
+      type: 'tab',
+      title: 'AT-1 — issue',
+    });
+    const rows = await db.nodes.where('parentId').equals(folder.id).toArray();
+    const issueRow = rows.find((node) => node.title.startsWith('AT-1'))!;
+    await db.nodes.update(issueRow.id, { jiraIssue: { key: 'AT-1', folderNodeId: folder.id } });
+    await db.nodes.update(folder.id, {
+      jira: { connectionId: 'c1', jql: 'project = ATLAS', maxResults: 10 },
+    });
+
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: 'https://new.example/',
+      title: 'Dropped',
+      active: false,
+    });
+    await actions.adoptInboxTabs([tab.id], workspaceId, { parentId: folder.id });
+
+    const after = (await db.nodes.where('parentId').equals(folder.id).toArray()).sort((a, b) =>
+      a.order < b.order ? -1 : 1,
+    );
+    expect(after.map((row) => row.title)).toEqual(['Manual note', 'Dropped', 'AT-1 — issue']);
+  });
 });
