@@ -3,8 +3,7 @@ import {
   db,
   ensureInitialData,
   getSettings,
-  orderAfterNode,
-  orderForAppend,
+  orderForManualAppend,
   saveSettings,
   uid,
 } from './db';
@@ -104,10 +103,15 @@ async function attachNewTab(
   const target = await resolveNewTabParent(openerTabId, placement);
   if (!target) return false;
 
-  const parentId = target.siblingsAfter ? target.parent.parentId : target.parent.id;
-  const order = target.siblingsAfter
-    ? await orderAfterNode(target.parent.workspaceId, parentId, target.parent.id)
-    : await orderForAppend(target.parent.workspaceId, target.parent.id);
+  let parentId = target.siblingsAfter ? target.parent.parentId : target.parent.id;
+  /*
+   * A tab opened from a block row lands in the folder's hand-made zone, not
+   * inside the issue. Children of an issue would be the block's rows as far as
+   * the refresh is concerned — and the refresh deletes the block's children, so
+   * a link the user just opened would vanish on the next update.
+   */
+  if (target.parent.jiraIssue) parentId = target.parent.parentId;
+  const order = await orderForManualAppend(target.parent.workspaceId, parentId);
 
   const now = Date.now();
   const node: TreeNode = {

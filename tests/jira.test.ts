@@ -12,6 +12,7 @@ let db: typeof import('@/lib/db')['db'];
 let actions: typeof import('@/lib/actions');
 let client: typeof import('@/lib/jira-client');
 let sync: typeof import('@/lib/jira-sync');
+let compareOrder: typeof import('@/lib/db')['compareOrder'];
 let workspaceId: string;
 
 const CONNECTION: JiraConnection = {
@@ -51,6 +52,7 @@ beforeAll(async () => {
   actions = await import('@/lib/actions');
   client = await import('@/lib/jira-client');
   sync = await import('@/lib/jira-sync');
+  compareOrder = (await import('@/lib/db')).compareOrder;
 });
 
 beforeEach(async () => {
@@ -86,17 +88,15 @@ async function jiraFolder(): Promise<string> {
 describe('saveFolderJira', () => {
   /*
    * The dialog sends only the fields it shows. A plain overwrite therefore
-   * dropped everything the previous runs had written, so visiting the settings
-   * un-hid every issue the user had deleted by hand — silently, and only
-   * noticeable on the next refresh, when the deleted rows came back.
+   * dropped everything the previous runs had written, and the folder looked like
+   * a query that had never run — no error, no timestamp, no count.
    */
-  it('keeps the hidden issues when the query is saved unchanged', async () => {
+  it('keeps the state of the previous run when the query is saved', async () => {
     const folderId = await jiraFolder();
     await sync.syncJiraFolder(
       folderId,
       vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
     );
-    await sync.dismissIssueKeys(folderId, ['AT-1']);
     await db.nodes.update(folderId, {
       jira: { ...(await db.nodes.get(folderId))!.jira!, lastError: 'boom' },
     });
@@ -108,9 +108,9 @@ describe('saveFolderJira', () => {
     });
 
     const saved = (await db.nodes.get(folderId))!.jira!;
-    expect(saved.dismissedKeys).toEqual(['AT-1']);
     // The last error describes the connection, not the query, so it survives.
     expect(saved.lastError).toBe('boom');
+    expect(saved.lastSyncedAt).toEqual(expect.any(Number));
   });
 
   /*
@@ -135,19 +135,35 @@ describe('saveFolderJira', () => {
     expect(rows.every((row) => row.type === 'tab')).toBe(true);
   });
 
-  it('forgets hidden issues when the query itself changes', async () => {
+  /*
+   * The other detach mode exists because the two situations are opposites: a
+   * typo in the query means "give me my tabs back", while an archived sprint
+   * means "this was never mine to keep". Deleting the issues must still leave
+   * anything the user made inside them intact.
+   */
+  it('removes the synced issues and lifts hand-made children on detach', async () => {
     const folderId = await jiraFolder();
-    await sync.dismissIssueKeys(folderId, ['AT-1']);
-
-    await actions.saveFolderJira(folderId, {
-      connectionId: CONNECTION.id,
-      jql: 'project = OTHER',
-      maxResults: 50,
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1'), issue('AT-2')] })) as never,
+    );
+    const doomed = (await db.nodes.where('parentId').equals(folderId).toArray()).find(
+      (node) => node.jiraIssue?.key === 'AT-1',
+    )!;
+    const note = await actions.createNode({
+      workspaceId,
+      parentId: doomed.id,
+      type: 'doc',
+      title: 'Мои заметки',
     });
 
-    // A new query describes a different set of issues; the old decisions are
-    // about rows the user may never see again.
-    expect((await db.nodes.get(folderId))!.jira!.dismissedKeys).toBeUndefined();
+    await actions.detachFolderJira(folderId, 'removeIssues');
+
+    const rows = await db.nodes.where('parentId').equals(folderId).toArray();
+    expect(rows.map((row) => row.id)).toEqual([note.id]);
+    // The note moved up a level rather than dying with its old parent.
+    expect((await db.nodes.get(note.id))?.parentId).toBe(folderId);
+    expect(await db.nodes.get(doomed.id)).toBeUndefined();
   });
 });
 
@@ -355,21 +371,97 @@ describe('syncJiraFolder', () => {
     expect(stored?.inlineNote).toBe('не забыть');
   });
 
-  it('marks a vanished issue stale instead of deleting it', async () => {
+  /*
+   * Strict on purpose: the query owns the block's contents. An issue that falls
+   * out of it leaves, and the user is not asked — the alternative was a block
+   * that slowly filled with rows no query returns. The live tab is not closed;
+   * it is unbound, so the page stays open and reappears in the Inbox.
+   */
+  it('deletes a row whose issue left the query and keeps the open tab', async () => {
     const folderId = await jiraFolder();
     await sync.syncJiraFolder(
       folderId,
       vi.fn(async () => jsonResponse({ issues: [issue('AT-1'), issue('AT-2')] })) as never,
     );
+    const gone = (await db.nodes.where('parentId').equals(folderId).toArray()).find(
+      (node) => node.jiraIssue?.key === 'AT-2',
+    )!;
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: gone.url!,
+      title: gone.title,
+      active: false,
+    });
+    await actions.bindTab(tab.id, gone.id, tab as never);
+
     const outcome = await sync.syncJiraFolder(
       folderId,
       vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
     );
 
-    expect(outcome.stale).toBe(1);
-    const children = await db.nodes.where('parentId').equals(folderId).toArray();
-    expect(children).toHaveLength(2);
-    expect(children.find((n) => n.jiraIssue?.key === 'AT-2')?.jiraIssue?.stale).toBe(true);
+    expect(outcome.removed).toBe(1);
+    expect(await db.nodes.get(gone.id)).toBeUndefined();
+    // The page is untouched: only the row that pointed at it is gone.
+    expect(fake.tabs.has(tab.id)).toBe(true);
+    expect(await db.bindings.get(tab.id)).toBeUndefined();
+  });
+
+  /*
+   * The block is the query's, the rest of the folder is the user's. A subfolder
+   * or a note sitting between the folder and its issues must survive a refresh
+   * that deletes every issue row.
+   */
+  it('keeps hand-made rows when the query returns nothing', async () => {
+    const folderId = await jiraFolder();
+    const sub = await actions.createNode({
+      workspaceId,
+      parentId: folderId,
+      type: 'folder',
+      title: 'Мои папки',
+    });
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+
+    const outcome = await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [] })) as never,
+    );
+
+    expect(outcome.removed).toBe(1);
+    const remaining = await db.nodes.where('parentId').equals(folderId).toArray();
+    expect(remaining.map((node) => node.id)).toEqual([sub.id]);
+  });
+
+  /*
+   * The block sits under the user's rows and follows the query's `ORDER BY`.
+   * Drag a row once, or restore an old backup, and the next refresh must put it
+   * back where the query says — otherwise the list disagrees with Jira forever.
+   */
+  it('puts the block back in query order after the hand-made rows', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1'), issue('AT-2')] })) as never,
+    );
+    const note = await actions.createNode({
+      workspaceId,
+      parentId: folderId,
+      type: 'doc',
+      title: 'Вверху',
+    });
+
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-2'), issue('AT-1')] })) as never,
+    );
+
+    const rows = (await db.nodes.where('parentId').equals(folderId).toArray()).sort((a, b) =>
+      compareOrder(a.order, b.order),
+    );
+    expect(rows[0]?.id).toBe(note.id);
+    expect(rows.slice(1).map((node) => node.jiraIssue?.key)).toEqual(['AT-2', 'AT-1']);
   });
 
   it('does not clear a local blocked status on a status move', async () => {
@@ -477,7 +569,13 @@ describe('syncJiraFolder edge cases', () => {
     expect(await db.nodes.where('parentId').equals(folderId).count()).toBe(1);
   });
 
-  it('updates a filed-away issue instead of duplicating it at the root', async () => {
+  /*
+   * The block is flat and the query owns it, so a row filed into a subfolder
+   * comes back up on the next refresh. What must not happen is a second copy:
+   * a workspace-wide match by key is what keeps one issue to one row, wherever
+   * the user had put it.
+   */
+  it('pulls a filed-away issue back into the block without duplicating it', async () => {
     const folderId = await jiraFolder();
     await sync.syncJiraFolder(
       folderId,
@@ -500,14 +598,21 @@ describe('syncJiraFolder edge cases', () => {
       ) as never,
     );
 
-    expect(outcome).toMatchObject({ created: 0, updated: 1 });
-    expect(await db.nodes.where('parentId').equals(folderId).count()).toBe(1);
+    expect(outcome).toMatchObject({ created: 0, updated: 1, removed: 0 });
     const filed = await db.nodes.get(row!.id);
-    expect(filed?.parentId).toBe(sub.id);
+    expect(filed?.parentId).toBe(folderId);
     expect(filed?.title).toBe('AT-1 — Renamed upstream');
+    // The subfolder is the user's and stays where it was.
+    expect((await db.nodes.get(sub.id))?.parentId).toBe(folderId);
   });
 
-  it('keeps a row the user deleted by hand until it is asked for again', async () => {
+  /*
+   * Deleting a row by hand is not a way to hide an issue: the next refresh puts
+   * it back. That is the same rule as the query owning the block, seen from the
+   * other side, and it is why the hide-by-hand list is gone — two ways to remove
+   * a row with opposite outcomes was the confusing part.
+   */
+  it('brings back an issue the user deleted by hand', async () => {
     const folderId = await jiraFolder();
     await sync.syncJiraFolder(
       folderId,
@@ -524,20 +629,11 @@ describe('syncJiraFolder edge cases', () => {
       vi.fn(async () => jsonResponse({ issues: [issue('AT-1'), issue('AT-2')] })) as never,
     );
 
-    expect(outcome.created).toBe(0);
+    expect(outcome.created).toBe(1);
     const keys = (await db.nodes.where('parentId').equals(folderId).toArray()).map(
       (node) => node.jiraIssue?.key,
     );
-    expect(keys).toEqual(['AT-2']);
-    expect((await db.nodes.get(folderId))?.jira?.dismissedKeys).toEqual(['AT-1']);
-
-    // Bringing it back is one call, so the decision is not a trap.
-    await sync.restoreDismissedIssues(folderId);
-    const again = await sync.syncJiraFolder(
-      folderId,
-      vi.fn(async () => jsonResponse({ issues: [issue('AT-1'), issue('AT-2')] })) as never,
-    );
-    expect(again.created).toBe(1);
+    expect(keys.sort()).toEqual(['AT-1', 'AT-2']);
   });
 
   it('follows an issue reopened in Jira out of done', async () => {
@@ -616,21 +712,38 @@ describe('syncJiraFolder edge cases', () => {
     expect((await db.nodes.get(row!.id))?.url).toBe('https://new.example.com/browse/AT-1');
   });
 
-  it('leaves an address the user pointed somewhere else alone', async () => {
+  /*
+   * A sleeping row is a card for an issue, so its address comes back to the issue
+   * itself — that is what makes the block open the right pages after the server
+   * moves. An open tab is the exception: there the user's detour is live work,
+   * and rewriting the address under a running page would lose it.
+   */
+  it('restores the issue address on a sleeping row but never on an open tab', async () => {
     const folderId = await jiraFolder();
     await sync.syncJiraFolder(
       folderId,
-      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1'), issue('AT-2')] })) as never,
     );
-    const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
-    await db.nodes.update(row!.id, { url: 'https://example.com/pull/42' });
+    const rows = await db.nodes.where('parentId').equals(folderId).toArray();
+    const sleeping = rows.find((node) => node.jiraIssue?.key === 'AT-1')!;
+    const running = rows.find((node) => node.jiraIssue?.key === 'AT-2')!;
+    await db.nodes.update(sleeping.id, { url: 'https://example.com/pull/42' });
+    await db.nodes.update(running.id, { url: 'https://example.com/pull/43' });
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: 'https://example.com/pull/43',
+      title: running.title,
+      active: false,
+    });
+    await actions.bindTab(tab.id, running.id, tab as never);
 
     await sync.syncJiraFolder(
       folderId,
-      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1'), issue('AT-2')] })) as never,
     );
 
-    expect((await db.nodes.get(row!.id))?.url).toBe('https://example.com/pull/42');
+    expect((await db.nodes.get(sleeping.id))?.url).toBe('https://jira.example.com/browse/AT-1');
+    expect((await db.nodes.get(running.id))?.url).toBe('https://example.com/pull/43');
   });
 
   it('keeps the batch order and drops nested rows when moving a selection', async () => {

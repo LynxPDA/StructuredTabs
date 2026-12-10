@@ -8,7 +8,7 @@
  * make the feature unusable.
  */
 import { broadcastChange } from './sync-channel';
-import { childrenOf, compareOrder, db, newOrder } from './db';
+import { compareOrder, db, newOrder } from './db';
 import { jiraSearch, normalizeBaseUrl, type JiraConnection, type JiraIssue } from './jira-client';
 import { t } from './i18n';
 import type { JiraFolderConfig, NodeStatus, TreeNode } from './types';
@@ -45,39 +45,17 @@ export function nextStatus(
   return 'todo';
 }
 
-/**
- * Whether a stored address still points at the issue it belongs to.
- *
- * Only such an address is rewritten on a refresh: a row the user pointed
- * somewhere else (a branch, a wiki page, a PR) keeps that destination.
- */
-function pointsAtIssue(url: string | undefined, key: string): boolean {
-  if (!url) return false;
-  try {
-    return new URL(url).pathname.endsWith(`/browse/${key}`);
-  } catch {
-    return false;
-  }
-}
-
 export interface SyncOutcome {
   ok: boolean;
   /** Issues present in the result. */
   total: number;
   created: number;
   updated: number;
-  /** Nodes kept locally after vanishing from the query result. */
-  stale: number;
+  /** Rows dropped because the query no longer returns them. */
+  removed: number;
   message?: string;
 }
 
-/**
- * Runs one refresh for a Jira folder.
- *
- * The children are placed with fractional ordering after the last existing
- * child, so a sync appends new issues at the end and never reshuffles rows the
- * user has arranged by hand.
- */
 const inFlight = new Map<string, Promise<SyncOutcome>>();
 
 /**
@@ -128,7 +106,7 @@ async function refreshFolder(
   const folder = await db.nodes.get(folderId);
   const config = folder?.jira;
   if (!folder || !config) {
-    return { ok: false, total: 0, created: 0, updated: 0, stale: 0, message: t('jira.folderMissing') };
+    return { ok: false, total: 0, created: 0, updated: 0, removed: 0, message: t('jira.folderMissing') };
   }
   const connection = await resolveConnection(config);
   if (!connection) {
@@ -137,7 +115,7 @@ async function refreshFolder(
       total: 0,
       created: 0,
       updated: 0,
-      stale: 0,
+      removed: 0,
       message: t('jira.connectionMissing'),
     };
   }
@@ -158,126 +136,175 @@ async function refreshFolder(
       total: 0,
       created: 0,
       updated: 0,
-      stale: 0,
+      removed: 0,
       message: result.message,
     };
   }
 
   const issues = result.value;
-  const dismissed = new Set(config.dismissedKeys ?? []);
   const workspaceNodes = await db.nodes.where('workspaceId').equals(folder.workspaceId).toArray();
 
   /*
-   * Existing rows are matched across the whole workspace, not just among the
-   * folder's direct children: a user who filed an issue into a subfolder (or
-   * moved it out of the query folder on purpose) must not get a second copy of
-   * it at the folder root on the next refresh.
+   * A folder's rows are two kinds, and the difference is the whole model.
+   *
+   * Anything without `jiraIssue` — notes, subfolders, ordinary tabs — belongs to
+   * the user, lives above the block and is never touched by a refresh. Anything
+   * with `jiraIssue.folderNodeId === folderId` is the block: a mirror of the
+   * query, whose contents and order are the answer's, not ours.
    */
-  const byKey = new Map<string, TreeNode>();
+  const manual = workspaceNodes
+    .filter((node) => node.parentId === folderId && !node.jiraIssue)
+    .sort((a, b) => compareOrder(a.order, b.order));
+  /*
+   * Final order keys for the whole block, computed before anything is written.
+   *
+   * The keys have to be strictly increasing and must not collide with a row that
+   * still holds its old value, and `nodes` carries a unique index on
+   * `[workspaceId+parentId+order]`: writing a row's new key before its neighbour
+   * has released it fails with ConstraintError. Hence two phases — park the block
+   * on keys no real key can equal (fractional keys use only `[0-9a-zA-Z]`), then
+   * hand out the final sequence.
+   */
+  const stored = new Map<string, TreeNode>();
   for (const node of workspaceNodes) {
-    const key = node.jiraIssue?.key;
-    if (!key || node.id === folderId) continue;
-    const belongs =
-      node.jiraIssue?.folderNodeId === folderId ||
-      node.parentId === folderId;
-    if (!belongs) continue;
-    const previous = byKey.get(key);
-    // A direct child wins over a filed-away row when both somehow exist.
-    if (!previous || node.parentId === folderId) byKey.set(key, node);
+    const meta = node.jiraIssue;
+    if (!meta || meta.folderNodeId !== folderId || node.id === folderId) continue;
+    stored.set(meta.key, node);
   }
 
-  const children = await childrenOf(folder.workspaceId, folderId);
-  let order = children
-    .map((child) => child.order)
-    .sort(compareOrder)
-    .at(-1);
+  const { created, updated } = await writeBlock({
+    folderId,
+    workspaceId: folder.workspaceId,
+    baseUrl: connection.baseUrl,
+    issues,
+    manual,
+    stored,
+  });
+
+/**
+ * Writes the block: parks every existing row on a throwaway key, then hands out
+ * the final sequence and updates or creates each issue.
+ *
+ * Parking first is what makes reordering possible at all. `nodes` carries a
+ * unique index on `[workspaceId+parentId+order]`, and a row's new key is very
+ * often the one its neighbour still holds, so writing them one by one fails with
+ * ConstraintError. No real fractional key starts with `~`, so the parked values
+ * cannot collide with a live one.
+ */
+async function writeBlock(input: {
+  folderId: string;
+  workspaceId: string;
+  baseUrl: string;
+  issues: JiraIssue[];
+  manual: TreeNode[];
+  stored: Map<string, TreeNode>;
+}): Promise<{ created: number; updated: number }> {
+  const { folderId, workspaceId, baseUrl, issues, manual, stored } = input;
+
+  let cursor = manual.at(-1)?.order;
+  const placement = new Map<string, string>();
+  for (const issue of issues) {
+    cursor = newOrder(cursor, null);
+    placement.set(issue.key, cursor);
+  }
 
   let created = 0;
   let updated = 0;
-  const seen = new Set<string>();
 
-  for (const issue of issues) {
-    seen.add(issue.key);
-    // A row the user deleted by hand stays deleted until they ask for it back.
-    if (dismissed.has(issue.key)) continue;
-    const existing = byKey.get(issue.key);
-    if (!existing) {
-      order = newOrder(order, null);
-      await db.nodes.add({
-        id: crypto.randomUUID(),
-        workspaceId: folder.workspaceId,
+  await db.transaction('rw', db.nodes, db.bindings, async () => {
+    let parked = 0;
+    for (const node of stored.values()) {
+      await db.nodes.update(node.id, { order: `~${String(parked++).padStart(6, '0')}` });
+    }
+
+    for (const issue of issues) {
+      const order = placement.get(issue.key);
+      if (!order) continue;
+      const existing = stored.get(issue.key);
+      if (!existing) {
+        await db.nodes.add({
+          id: crypto.randomUUID(),
+          workspaceId,
+          parentId: folderId,
+          type: 'tab',
+          order,
+          title: `${issue.key} — ${issue.summary}`,
+          url: issue.url,
+          // A synced issue is a bookmark: it must survive a closed tab.
+          tabState: 'saved',
+          lockUrl: true,
+          collapsed: false,
+          status: statusFromIssue(issue),
+          labels: issue.labels.length ? issue.labels : undefined,
+          dueDate: issue.dueDate,
+          jiraIssue: {
+            key: issue.key,
+            folderNodeId: folderId,
+            remoteStatusName: issue.statusName,
+            remoteStatusCategory: issue.statusCategory,
+          },
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        });
+        created += 1;
+        continue;
+      }
+
+      /*
+       * Only derived fields are rewritten. `customTitle`, `inlineNote`, `color`,
+       * `startDate` and a hand-set `blocked` belong to the user and outlive every
+       * refresh. The block's order is the query's `ORDER BY`, so a row that
+       * drifted is put back in its place.
+       */
+      const live = await db.bindings.where('nodeId').equals(existing.id).first();
+      const patch: Partial<TreeNode> = {
         parentId: folderId,
-        type: 'tab',
         order,
-        title: `${issue.key} — ${issue.summary}`,
-        url: issue.url,
-        // A synced issue is a bookmark: it must survive a closed tab.
-        tabState: 'saved',
-        lockUrl: true,
-        collapsed: false,
-        status: statusFromIssue(issue),
+        status: nextStatus(issue, {
+          status: existing.status,
+          remoteStatusCategory: existing.jiraIssue?.remoteStatusCategory,
+        }),
         labels: issue.labels.length ? issue.labels : undefined,
         dueDate: issue.dueDate,
+        /*
+         * The address of a sleeping row always comes back to the issue itself: the
+         * row is a card for an issue, and an open tab is the only place a detour
+         * through a pull request survives.
+         */
+        ...(live ? {} : { url: `${normalizeBaseUrl(baseUrl)}/browse/${issue.key}` }),
         jiraIssue: {
           key: issue.key,
           folderNodeId: folderId,
           remoteStatusName: issue.statusName,
           remoteStatusCategory: issue.statusCategory,
         },
-        createdAt: Date.now(),
         updatedAt: Date.now(),
-      });
-      created += 1;
-      continue;
+      };
+      if (!existing.customTitle) patch.title = `${issue.key} — ${issue.summary}`;
+      await db.nodes.update(existing.id, patch);
+      updated += 1;
     }
+  });
 
-    /*
-     * Only derived fields are rewritten. `customTitle`, `inlineNote` and the
-     * tree position belong to the user.
-     *
-     * `dueDate` and `labels` follow Jira in both directions: clearing a due date
-     * there has to clear it here, which `?? existing` could never express. The
-     * address is refreshed only while it still points at this issue and the row
-     * is asleep, so an open tab is never rewritten underneath the user.
-     */
-    const live = await db.bindings.where('nodeId').equals(existing.id).first();
-    const patch: Partial<TreeNode> = {
-      status: nextStatus(issue, {
-        status: existing.status,
-        remoteStatusCategory: existing.jiraIssue?.remoteStatusCategory,
-      }),
-      labels: issue.labels.length ? issue.labels : undefined,
-      dueDate: issue.dueDate,
-      ...(live || !pointsAtIssue(existing.url, issue.key)
-        ? {}
-        : { url: `${normalizeBaseUrl(connection.baseUrl)}/browse/${issue.key}` }),
-      jiraIssue: {
-        key: issue.key,
-        folderNodeId: folderId,
-        remoteStatusName: issue.statusName,
-        remoteStatusCategory: issue.statusCategory,
-        stale: false,
-      },
-      updatedAt: Date.now(),
-    };
-    if (!existing.customTitle) patch.title = `${issue.key} — ${issue.summary}`;
-    await db.nodes.update(existing.id, patch);
-    updated += 1;
+  return { created, updated };
+}
+
+  /*
+   * An issue the query no longer returns leaves the block, and only the block.
+   * Rows the user made are not in `byKey` at any point, so notes and subfolders
+   * keep their place. An open tab is not closed: the row goes, the page stays,
+   * and it lands in the Inbox where the user can file it again if they meant to.
+   */
+  const wanted = new Set(issues.map((issue) => issue.key));
+  const removedRows = [...stored.values()].filter(
+    (node) => !wanted.has(node.jiraIssue?.key ?? ''),
+  );
+  for (const node of removedRows) {
+    const bindings = await db.bindings.where('nodeId').equals(node.id).toArray();
+    await db.bindings.bulkDelete(bindings.map((binding) => binding.tabId));
   }
 
-  // Issues that vanished from the result are marked, not deleted: a node may
-  // carry the user's notes or children, and the query may simply have changed.
-  let stale = 0;
-  for (const node of byKey.values()) {
-    const meta = node.jiraIssue;
-    if (!meta || seen.has(meta.key) || dismissed.has(meta.key)) continue;
-    if (meta.stale) continue;
-    await db.nodes.update(node.id, {
-      jiraIssue: { ...meta, stale: true },
-      updatedAt: Date.now(),
-    });
-    stale += 1;
-  }
+  await db.nodes.bulkDelete(removedRows.map((node) => node.id));
 
   await db.nodes.update(folderId, {
     jira: {
@@ -289,35 +316,6 @@ async function refreshFolder(
     updatedAt: Date.now(),
   });
   broadcastChange();
-  return { ok: true, total: issues.length, created, updated, stale };
+  return { ok: true, total: issues.length, created, updated, removed: removedRows.length };
 }
 
-/**
- * Remembers issues the user deleted by hand.
- *
- * Without this the next refresh re-created every deleted row as if it had never
- * been touched. The keys live on the folder configuration, so they travel with
- * a backup and are dropped together with the query when it changes.
- */
-export async function dismissIssueKeys(folderId: string, keys: string[]): Promise<void> {
-  if (!keys.length) return;
-  const folder = await db.nodes.get(folderId);
-  if (!folder?.jira) return;
-  const current = new Set(folder.jira.dismissedKeys ?? []);
-  for (const key of keys) current.add(key);
-  await db.nodes.update(folderId, {
-    jira: { ...folder.jira, dismissedKeys: [...current] },
-    updatedAt: Date.now(),
-  });
-}
-
-/** Forgets the issues deleted by hand, so the next refresh brings them back. */
-export async function restoreDismissedIssues(folderId: string): Promise<void> {
-  const folder = await db.nodes.get(folderId);
-  if (!folder?.jira?.dismissedKeys?.length) return;
-  await db.nodes.update(folderId, {
-    jira: { ...folder.jira, dismissedKeys: undefined },
-    updatedAt: Date.now(),
-  });
-  broadcastChange();
-}

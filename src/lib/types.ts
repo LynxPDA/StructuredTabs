@@ -57,14 +57,6 @@ export interface JiraFolderConfig {
   lastError?: string;
   /** How many issues the query returned on the last successful run. */
   lastTotal?: number;
-  /**
-   * Issue keys the user deleted by hand.
-   *
-   * A refresh would otherwise recreate every deleted row, which turns "this one
-   * is not my work" into a row that keeps coming back on every sync. Cleared by
-   * `restoreDismissedIssues`, so the decision stays reversible.
-   */
-  dismissedKeys?: string[];
 }
 
 /** Jira metadata carried by a tab that came from a query. */
@@ -73,8 +65,6 @@ export interface JiraIssueMeta {
   folderNodeId: string;
   remoteStatusName?: string;
   remoteStatusCategory?: string;
-  /** Disappeared from the query result but kept locally. */
-  stale?: boolean;
 }
 
 export interface TreeNode {
