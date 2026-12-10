@@ -13,8 +13,8 @@ export interface InboxPanelProps {
   activeTabId: number | null;
   open: boolean;
   onToggleOpen: () => void;
-  /** Called when a tree node is dropped here to leave the structure. */
-  onSendToInbox: (nodeId: string) => void;
+  /** Called with every dragged row when rows are dropped here to leave the tree. */
+  onSendToInbox: (nodeIds: readonly string[]) => void;
 }
 
 /** An empty selection; a fresh set is created so callers never share one. */
@@ -54,6 +54,10 @@ function InboxRow({ tab, isActive, isSelected, dragTabIds, onSelect, onActivate 
   const ref = useRef<HTMLButtonElement>(null);
   const [dragging, setDragging] = useState(false);
   const [failed, setFailed] = useState(false);
+
+  // A tab that first showed a placeholder and later a real icon must not stay
+  // stuck on the globe it fell back to.
+  useEffect(() => setFailed(false), [tab.favIconUrl]);
 
   useEffect(() => {
     const element = ref.current;
@@ -187,7 +191,13 @@ export function InboxPanel({
         setAccepts(false);
         const data = asDragSource(source.data);
         if (data.kind !== 'node') return;
-        onSendToInbox(data.nodeId);
+        /*
+         * A row dragged out of a multi-row selection carries all of them. The
+         * panel used to pass only `nodeId`, so the rest of the selection stayed
+         * in the tree while the one row under the cursor left.
+         */
+        const ids = data.nodeIds?.length ? data.nodeIds : [data.nodeId];
+        onSendToInbox(ids);
       },
     });
   }, [onSendToInbox]);

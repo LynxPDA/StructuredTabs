@@ -238,8 +238,17 @@ export function EditorPage({ docId }: EditorPageProps) {
             <MarkdownView
               content={draft}
               onToggleTask={(next) => {
+                /*
+                 * A checkbox click edits the note like any keystroke, so it has to
+                 * win over a debounce that is still holding older text: without the
+                 * cancel, the pending write restored the note without the tick a
+                 * moment later, and the box appeared to bounce back.
+                 */
+                clearTimeout(timer.current);
+                dirty.current = false;
                 setDraft(next);
-                void updateDocContent(doc.id, next);
+                draftRef.current = next;
+                void updateDocContent(doc.id, next).then(() => setSavedAt(Date.now()));
               }}
             />
           </div>

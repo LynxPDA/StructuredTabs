@@ -44,6 +44,7 @@ function DateField(props: {
   const [invalid, setInvalid] = useState(false);
   const [open, setOpen] = useState(false);
   const focused = useRef(false);
+  const pickRef = useRef<HTMLButtonElement>(null);
 
   // Adopt an outside change — a Jira sync, a restored backup — unless the field
   // is mid-edit, where overwriting the draft would eat the typed digits.
@@ -104,6 +105,7 @@ function DateField(props: {
         on an English Chromium and made the field disagree with the mask.
       */}
       <button
+        ref={pickRef}
         type="button"
         className={`props-date__pick${open ? ' is-on' : ''}`}
         title={t('props.calendar')}
@@ -118,6 +120,7 @@ function DateField(props: {
       </button>
       {open && (
         <CalendarPopover
+          anchor={pickRef.current}
           value={value}
           onPick={(iso) => {
             setDraft(formatIsoDate(iso));
@@ -205,24 +208,48 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
   } = props;
   const [note, setNote] = useState(node.inlineNote ?? '');
   const noteTimer = useRef<number | null>(null);
+  /** The text a pending debounce is holding; `null` when nothing is in flight. */
+  const pendingNote = useRef<string | null>(null);
 
   // A different row reuses this component; reset the drafts with it.
   useEffect(() => {
     setNote(node.inlineNote ?? '');
+    pendingNote.current = null;
   }, [node.id, node.inlineNote]);
 
-  useEffect(() => () => {
-    if (noteTimer.current !== null) window.clearTimeout(noteTimer.current);
-  }, []);
+  /*
+   * The debounce used to be dropped on unmount along with its timer, so closing
+   * the card — or opening the card of another row — within 300ms of typing lost
+   * the last characters without a trace.
+   */
+  useEffect(
+    () => () => {
+      if (noteTimer.current !== null) window.clearTimeout(noteTimer.current);
+      const pending = pendingNote.current;
+      pendingNote.current = null;
+      if (pending !== null) onPatch({ inlineNote: pending.trim() ? pending : undefined });
+    },
+    [onPatch],
+  );
 
   const overdue = Boolean(
     node.dueDate && node.dueDate < todayIso() && node.status !== 'done',
   );
 
+  const flushNote = (value: string) => {
+    if (noteTimer.current !== null) window.clearTimeout(noteTimer.current);
+    noteTimer.current = null;
+    pendingNote.current = null;
+    onPatch({ inlineNote: value.trim() ? value : undefined });
+  };
+
   const commitNote = (value: string) => {
     setNote(value);
+    pendingNote.current = value;
     if (noteTimer.current !== null) window.clearTimeout(noteTimer.current);
     noteTimer.current = window.setTimeout(() => {
+      noteTimer.current = null;
+      pendingNote.current = null;
       onPatch({ inlineNote: value.trim() ? value : undefined });
     }, 300);
   };
@@ -331,6 +358,7 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
           value={note}
           placeholder={t('props.notePlaceholder')}
           onChange={(event) => commitNote(event.target.value)}
+          onBlur={(event) => flushNote(event.target.value)}
         />
       </div>
 

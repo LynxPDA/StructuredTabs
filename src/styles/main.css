@@ -1647,13 +1647,14 @@ button {
   background: var(--border);
 }
 
+/*
+ * Rendered in `document.body` and placed from the accent stripe's rectangle: a
+ * palette parented to the row was clipped by the scrolling tree whenever the row
+ * sat near its lower edge. `left` and `top` come from the layout effect.
+ */
 .row-palette {
-  position: absolute;
-  /* Anchored to the row's left edge: the stripe it belongs to is right there,
-     and the row's right side is where the actions already crowd. */
-  left: 0;
-  top: calc(100% + 2px);
-  z-index: 20;
+  position: fixed;
+  z-index: 80;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -1920,29 +1921,20 @@ button {
  * narrowest card the sidebar can produce. Opening downwards covers the rows
  * below rather than the fields above, which is where the eye already is.
  */
+/*
+ * Rendered in `document.body` and placed from the anchor's rectangle: inside the
+ * properties card the grid was clipped by the scrolling pane whenever the field
+ * sat near its lower edge. `left` and `top` come from the layout effect.
+ */
 .calendar {
-  position: absolute;
-  top: calc(100% + 3px);
-  left: 0;
-  z-index: 30;
+  position: fixed;
+  z-index: 80;
   width: 194px;
   padding: 6px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
-}
-
-/* Opens leftwards when the field is near the right edge, and upwards when the
-   card is near the bottom of the window. */
-.calendar.is-flipped-x {
-  left: auto;
-  right: 0;
-}
-
-.calendar.is-flipped-y {
-  top: auto;
-  bottom: calc(100% + 3px);
 }
 
 .calendar__head {

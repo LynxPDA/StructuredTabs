@@ -604,10 +604,30 @@ export function App() {
   );
 
   /** Takes a node out of the tree and returns its tab to the Inbox. */
-  const handleSendToInbox = useCallback(async (nodeId: string) => {
-    await returnNodeToInbox(nodeId);
-    selectOnly(null);
-  }, []);
+  const handleSendToInbox = useCallback(async (nodeIds: readonly string[]) => {
+    /*
+     * A whole selection leaves in one gesture, so every dragged row goes. Rows
+     * that are gone, are Jira block rows, or sit inside another selected row are
+     * skipped: the parent already takes its subtree with it, and touching the
+     * child afterwards would run against a row that no longer exists.
+     */
+    const doomed = new Set<string>();
+    for (const id of nodeIds) {
+      const node = nodes.find((row) => row.id === id);
+      if (!node || node.jiraIssue) continue;
+      let nested = false;
+      for (let parent = node.parentId; parent; ) {
+        if (doomed.has(parent)) {
+          nested = true;
+          break;
+        }
+        parent = nodes.find((row) => row.id === parent)?.parentId ?? null;
+      }
+      if (!nested) doomed.add(node.id);
+    }
+    for (const id of doomed) await returnNodeToInbox(id);
+    if (doomed.size) selectOnly(null);
+  }, [nodes, selectOnly]);
 
   /**
    * Batch actions for the multi-row selection.
@@ -1068,7 +1088,7 @@ export function App() {
             activeTabId={activeTabId}
             open={settings.inboxOpen}
             onToggleOpen={() => void patchSettings({ inboxOpen: !settings.inboxOpen })}
-            onSendToInbox={(nodeId) => void handleSendToInbox(nodeId)}
+            onSendToInbox={(nodeIds) => void handleSendToInbox(nodeIds)}
           />
         )}
       </main>

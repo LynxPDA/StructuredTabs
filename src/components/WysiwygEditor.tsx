@@ -397,9 +397,12 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
           )}
           <button
             type="button"
-            className={`wysiwyg__button${editor.isActive('link') ? ' is-on' : ''}`}
+            className={`wysiwyg__button${
+              toolbarState?.marks.split(',').includes('link') ? ' is-on' : ''
+            }`}
             title={t('note.link')}
             aria-label={t('note.link')}
+            aria-pressed={toolbarState?.marks.split(',').includes('link') ?? false}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
               const current = editor.getAttributes('link').href;

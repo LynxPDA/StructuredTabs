@@ -10,6 +10,7 @@
  * dictionary, and the browser's idea of a month name is neither language.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from './Icon';
 import { isoParts, monthGrid, shiftIsoDays, shiftMonth, todayIso } from '@/lib/dates';
 import { t, type TranslationKey } from '@/lib/i18n';
@@ -40,6 +41,8 @@ const DAY_KEYS: TranslationKey[] = [
 ];
 
 export interface CalendarPopoverProps {
+  /** The button the grid hangs off; measured, never assumed. */
+  anchor: HTMLElement | null;
   /** Currently stored day, or undefined for an empty field. */
   value: string | undefined;
   /** Called with `YYYY-MM-DD`, or undefined when the day is cleared. */
@@ -47,33 +50,53 @@ export interface CalendarPopoverProps {
   onClose: () => void;
 }
 
-export function CalendarPopover({ value, onPick, onClose }: CalendarPopoverProps) {
+export function CalendarPopover({ anchor, value, onPick, onClose }: CalendarPopoverProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const today = todayIso();
   const start = isoParts(value ?? '') ?? isoParts(today) ?? { year: 2026, month: 1, day: 1 };
   const [shown, setShown] = useState({ year: start.year, month: start.month });
   const [active, setActive] = useState<string>(value ?? today);
   /*
-   * Which way the panel opens.
+   * Where the panel sits.
    *
-   * The due-date field is the second of two in a row, so a panel pinned to its
-   * left edge ran past the sidebar: measured at right=426 in a 380px panel. It
-   * now flips to the right edge when the left one would overflow, and upwards
-   * when there is not enough room below.
+   * Positioned from the anchor's rectangle in `document.body`, not inside the
+   * properties card: the card lives in a scrolling pane, and a panel parented to
+   * it was cut off by the pane's edge whenever the field sat near the bottom.
+   * The grid is placed when it opens and re-placed on scroll and resize.
    */
-  const [flipX, setFlipX] = useState(false);
-  const [flipY, setFlipY] = useState(false);
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
 
   useLayoutEffect(() => {
-    const host = rootRef.current?.parentElement;
-    if (!host) return;
-    const rect = host.getBoundingClientRect();
-    const panelWidth = 194;
-    const panelHeight = 222;
+    if (!anchor) {
+      setPlace(null);
+      return;
+    }
     const margin = 8;
-    setFlipX(rect.left + panelWidth > window.innerWidth - margin);
-    setFlipY(rect.bottom + 3 + panelHeight > window.innerHeight - margin);
-  }, []);
+    const measure = () => {
+      const box = anchor.getBoundingClientRect();
+      const size = rootRef.current?.getBoundingClientRect();
+      const width = size?.width ?? 194;
+      const height = size?.height ?? 222;
+      // Align with the field, then pull the panel back inside the window.
+      let left = box.left;
+      if (left + width > window.innerWidth - margin) {
+        left = Math.max(margin, window.innerWidth - margin - width);
+      }
+      // Below the field by default; above it when the bottom would be cut off.
+      let top = box.bottom + 3;
+      if (top + height > window.innerHeight - margin) {
+        top = Math.max(margin, box.top - 3 - height);
+      }
+      setPlace({ left, top });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [anchor]);
 
   const cells = useMemo(() => monthGrid(shown.year, shown.month), [shown]);
   const label = t('props.month', {
@@ -130,12 +153,18 @@ export function CalendarPopover({ value, onPick, onClose }: CalendarPopoverProps
     };
   }, [active, onClose, onPick, shown.month, shown.year]);
 
-  return (
+  const panel = (
     <div
-      className={`calendar${flipX ? ' is-flipped-x' : ''}${flipY ? ' is-flipped-y' : ''}`}
+      className="calendar"
       ref={rootRef}
       role="dialog"
       aria-label={t('props.calendar')}
+      style={
+        place
+          ? { left: place.left, top: place.top }
+          : // Positioned in a layout effect a frame later; hidden until measured.
+            { visibility: 'hidden' }
+      }
       // The row under the card reacts to clicks; a day is not a row action.
       onClick={(event) => event.stopPropagation()}
       onMouseDown={(event) => event.stopPropagation()}
@@ -226,4 +255,6 @@ export function CalendarPopover({ value, onPick, onClose }: CalendarPopoverProps
       </div>
     </div>
   );
+
+  return createPortal(panel, document.body);
 }

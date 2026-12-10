@@ -126,16 +126,22 @@ export function Dialog({ request, onResolve }: DialogProps) {
       if (event.key === 'Escape') {
         event.stopPropagation();
         onResolve(request.kind === 'confirm' ? false : null);
+        return;
       }
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        if (request.kind === 'prompt') {
-          const trimmed = draft.trim();
-          if (trimmed) onResolve(trimmed);
-          return;
-        }
-        onResolve(true);
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      if (request.kind === 'prompt') {
+        const trimmed = draft.trim();
+        if (trimmed) onResolve(trimmed);
+        return;
       }
+      /*
+       * A choice has no default answer: `onResolve(true)` is not one of its values
+       * and the caller reads it as a cancellation, so pressing Enter in the detach
+       * dialog silently did nothing. Let the focused button handle the key instead.
+       */
+      if (request.kind === 'choice') return;
+      onResolve(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

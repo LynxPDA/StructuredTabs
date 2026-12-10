@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { Icon } from './Icon';
 import { NodePropsDrawer } from './NodePropsDrawer';
@@ -187,6 +188,7 @@ export function TreeRow(props: TreeRowProps) {
   const [hovered, setHovered] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const paletteRef = useRef<HTMLDivElement>(null);
+  const accentRef = useRef<HTMLButtonElement>(null);
   const drop = useDropState();
   const isDropTarget = drop.targetId === node.id;
   const canContain = node.type !== 'doc';
@@ -288,7 +290,13 @@ export function TreeRow(props: TreeRowProps) {
       canDrop: ({ source }) => {
         if (node.jiraIssue) return false;
         const data = asDragSource(source.data);
-        if (data.kind === 'inbox') return canContain;
+        /*
+         * A tab from the Inbox may land before or after a note as well, which is
+         * what `dropPositionFor` already computes with `canContain === false`.
+         * Refusing the drop on `doc` rows made "file this tab right above my
+         * note" impossible while the drop handler supported it all along.
+         */
+        if (data.kind === 'inbox') return true;
         return data.nodeId !== node.id;
       },
       getData: ({ input }) => ({
@@ -301,10 +309,45 @@ export function TreeRow(props: TreeRowProps) {
   /**
    * The palette is a popover: a click anywhere else or an Escape must close it.
    *
-   * It is rendered inside the row, so the row's own click handler would reopen
-   * it immediately; the listener runs on `mousedown`, before the row sees the
-   * click, and ignores clicks inside the popover itself.
+   * It lives in `document.body`, placed from the accent stripe's rectangle. Inside
+   * the row it was clipped by the scrolling tree whenever the last rows of a
+   * long list opened it, and the row's own click handler would reopen it.
    */
+  const [palettePlace, setPalettePlace] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!paletteOpen) {
+      setPalettePlace(null);
+      return;
+    }
+    const measure = () => {
+      const accent = accentRef.current;
+      if (!accent) return;
+      const box = accent.getBoundingClientRect();
+      const size = paletteRef.current?.getBoundingClientRect();
+      const width = size?.width ?? 236;
+      const height = size?.height ?? 34;
+      const margin = 8;
+      // Aligned to the stripe; pulled back inside the window on either edge.
+      let left = box.left;
+      if (left + width > window.innerWidth - margin) {
+        left = Math.max(margin, window.innerWidth - margin - width);
+      }
+      // Below the row by default, above it when the list ends near the bottom.
+      let top = box.bottom + 2;
+      if (top + height > window.innerHeight - margin) {
+        top = Math.max(margin, box.top - 2 - height);
+      }
+      setPalettePlace({ left, top });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [paletteOpen]);
+
   useEffect(() => {
     if (!paletteOpen) return;
     const onDown = (event: MouseEvent) => {
@@ -366,6 +409,49 @@ export function TreeRow(props: TreeRowProps) {
     // the name it had, which for a new folder is the localised default.
     if (next && next !== (node.customTitle ?? node.title)) onRename(node, next);
   };
+
+  const palette = paletteOpen ? (
+    <div
+      ref={paletteRef}
+      className="row-palette"
+      role="menu"
+      style={
+        palettePlace
+          ? { left: palettePlace.left, top: palettePlace.top }
+          : // Placed by a layout effect a frame later; hidden until measured.
+            { visibility: 'hidden' }
+      }
+      onClick={(event) => event.stopPropagation()}
+      onMouseDown={(event) => event.stopPropagation()}
+    >
+      {ACCENT_KEYS.map((key) => (
+        <button
+          key={key}
+          type="button"
+          role="menuitem"
+          className={`row-palette__swatch${accent?.own === key ? ' is-on' : ''}`}
+          style={{ background: ACCENT_COLORS[key] }}
+          title={accentLabel(key)}
+          aria-label={accentLabel(key)}
+          onClick={() => {
+            onPickColor(node, key);
+            setPaletteOpen(false);
+          }}
+        />
+      ))}
+      <button
+        type="button"
+        className="row-palette__clear"
+        title={t('tree.paletteClear')}
+        onClick={() => {
+          onPickColor(node, undefined);
+          setPaletteOpen(false);
+        }}
+      >
+        <Icon name="close" size={10} />
+      </button>
+    </div>
+  ) : null;
 
   return (
     <div className={`tree-row-wrap${expanded ? ' is-expanded' : ''}`}>
@@ -471,6 +557,7 @@ export function TreeRow(props: TreeRowProps) {
           so the tree does not look dotted with empty handles.
         */}
         <button
+          ref={accentRef}
           type="button"
           className={`row-accent${accentPaint.color ? ' has-color' : ''}${
             accent?.inherited ? ' is-inherited' : ''
@@ -578,42 +665,6 @@ export function TreeRow(props: TreeRowProps) {
           </>
         ) : null}
 
-        {paletteOpen && (
-          <div
-            ref={paletteRef}
-            className="row-palette"
-            role="menu"
-            onClick={(event) => event.stopPropagation()}
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            {ACCENT_KEYS.map((key) => (
-              <button
-                key={key}
-                type="button"
-                role="menuitem"
-                className={`row-palette__swatch${accent?.own === key ? ' is-on' : ''}`}
-                style={{ background: ACCENT_COLORS[key] }}
-                title={accentLabel(key)}
-                aria-label={accentLabel(key)}
-                onClick={() => {
-                  onPickColor(node, key);
-                  setPaletteOpen(false);
-                }}
-              />
-            ))}
-            <button
-              type="button"
-              className="row-palette__clear"
-              title={t('tree.paletteClear')}
-              onClick={() => {
-                onPickColor(node, undefined);
-                setPaletteOpen(false);
-              }}
-            >
-              <Icon name="close" size={10} />
-            </button>
-          </div>
-        )}
 
         {/*
           Permanent indicators stay in the flow and never move. The action
@@ -821,6 +872,10 @@ export function TreeRow(props: TreeRowProps) {
           jiraSyncing={isJiraSyncing}
         />
       )}
+
+      {/* In `document.body`: the scrolling tree clipped a palette opened on a row
+          near its lower edge. */}
+      {palette && createPortal(palette, document.body)}
     </div>
   );
 }
