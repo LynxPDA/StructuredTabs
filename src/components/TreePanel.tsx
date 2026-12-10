@@ -107,12 +107,20 @@ export function subtreeTotals(nodes: TreeNode[]): Map<string, SubtreeTotals> {
     byParent.set(node.parentId, bucket);
   }
   const totals = new Map<string, SubtreeTotals>();
+  /*
+   * A corrupted file can describe a loop of parents. The backup reader refuses
+   * such a file now, but a profile written before that check would still hang the
+   * panel here, so the walk carries its own guard.
+   */
+  const guarded = new Set<string>();
   const walk = (node: TreeNode): SubtreeTotals => {
     const sum: SubtreeTotals = {
       tabs: node.type === 'tab' ? 1 : 0,
       tasksDone: node.tasksDone ?? 0,
       tasksTotal: node.tasksTotal ?? 0,
     };
+    if (guarded.has(node.id)) return sum;
+    guarded.add(node.id);
     for (const child of byParent.get(node.id) ?? []) {
       const below = walk(child);
       sum.tabs += below.tabs;

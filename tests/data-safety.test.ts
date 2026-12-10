@@ -139,6 +139,51 @@ describe('closing a tab with user metadata', () => {
 
     expect((await db.nodes.get(child.id))?.parentId).toBeNull();
   });
+
+  /*
+   * `nodes` is unique on `[workspaceId+parentId+order]`, and a child carries the
+   * key it had under its old parent. When a row with that key already sits at the
+   * new level — the ordinary case, since both lists start at `a0` — a plain
+   * `parentId` update throws `ConstraintError` and the delete is abandoned with
+   * the children still pointing at a row that no longer exists.
+   */
+  it('lifts children whose order key already exists at the new level', async () => {
+    const taken = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'folder',
+      title: 'Already here',
+    });
+    const parent = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Temporary',
+      url: 'https://example.com/temp',
+    });
+    const child = await actions.createNode({
+      workspaceId,
+      parentId: parent.id,
+      type: 'folder',
+      title: 'Kept branch',
+    });
+    // Force the collision: same parent, same order key as the sibling above.
+    await db.nodes.update(child.id, { order: taken.order });
+
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: 'https://example.com/temp',
+      title: 'Temporary',
+      active: true,
+    });
+    await actions.bindTab(tab.id, parent.id, tab);
+    await fake.closeTab(tab.id);
+    await waitFor(async () => (await db.nodes.get(parent.id)) === undefined);
+
+    const lifted = await db.nodes.get(child.id);
+    expect(lifted?.parentId).toBeNull();
+    expect(lifted?.order).not.toBe(taken.order);
+  });
 });
 
 describe('hasUserMetadata', () => {

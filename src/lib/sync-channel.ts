@@ -6,9 +6,29 @@
  */
 const CHANNEL = 'structured-tabs-sync';
 
+/**
+ * One channel per context, created on first use.
+ *
+ * Building a channel per broadcast leaked one per write: every title change and
+ * every tab activation left a live `BroadcastChannel` behind, each holding its
+ * port open for the lifetime of the page. The channel carries no state, so a
+ * single instance serves every message.
+ */
+let sender: BroadcastChannel | null = null;
+
+function senderChannel(): BroadcastChannel | null {
+  if (sender) return sender;
+  try {
+    sender = new BroadcastChannel(CHANNEL);
+  } catch {
+    return null;
+  }
+  return sender;
+}
+
 export function broadcastChange(): void {
   try {
-    new BroadcastChannel(CHANNEL).postMessage({ type: 'changed' });
+    senderChannel()?.postMessage({ type: 'changed' });
   } catch {
     /* BroadcastChannel unavailable */
   }

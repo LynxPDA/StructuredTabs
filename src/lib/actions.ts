@@ -336,6 +336,37 @@ function withPinnedMetadata(node: TreeNode, patch: Partial<TreeNode>): Partial<T
   return { ...patch, lockUrl: true };
 }
 
+/**
+ * Re-keys the children of a row that is about to go away.
+ *
+ * Carrying the old keys over is not an option: `nodes` is unique on
+ * `[workspaceId+parentId+order]`, and a child's key almost always collides with
+ * a row already sitting at that position under the new parent — the update then
+ * throws `ConstraintError` and the whole delete is abandoned halfway. The lifted
+ * rows are appended to the hand-made zone instead, in their original order, so a
+ * note never lands between the rows of a Jira block.
+ */
+async function liftChildren(
+  workspaceId: string,
+  children: TreeNode[],
+  newParentId: string | null,
+): Promise<Array<{ id: string; order: string }>> {
+  if (!children.length) return [];
+  const siblings = await childrenOf(workspaceId, newParentId);
+  const firstIssue = siblings.findIndex((node) => node.jiraIssue);
+  const upper = firstIssue === -1 ? null : (siblings[firstIssue]?.order ?? null);
+  let cursor =
+    firstIssue === -1
+      ? (siblings.at(-1)?.order ?? null)
+      : (siblings[firstIssue - 1]?.order ?? null);
+  const lifted: Array<{ id: string; order: string }> = [];
+  for (const child of [...children].sort((a, b) => compareOrder(a.order, b.order))) {
+    cursor = newOrder(cursor, upper);
+    lifted.push({ id: child.id, order: cursor });
+  }
+  return lifted;
+}
+
 export async function deleteNode(id: string, cascade: boolean): Promise<void> {
   const node = await db.nodes.get(id);
   if (!node) return;
@@ -352,17 +383,18 @@ export async function deleteNode(id: string, cascade: boolean): Promise<void> {
     for (const child of byParent.get(n.id) ?? []) walk(child);
   };
   if (cascade) walk(node);
-  else {
-    collected.push(node);
-    // lift children up one level
-    for (const child of byParent.get(node.id) ?? []) {
-      await db.nodes.update(child.id, { parentId: node.parentId, updatedAt: Date.now() });
-    }
-  }
+  else collected.push(node);
+  const lifted = cascade
+    ? []
+    : await liftChildren(node.workspaceId, byParent.get(node.id) ?? [], node.parentId);
 
   const bindings = await db.bindings.where('nodeId').anyOf(collected.map((n) => n.id)).toArray();
 
   await db.transaction('rw', db.nodes, db.docs, db.bindings, async () => {
+    const now = Date.now();
+    for (const row of lifted) {
+      await db.nodes.update(row.id, { parentId: node.parentId, order: row.order, updatedAt: now });
+    }
     await db.nodes.bulkDelete(collected.map((n) => n.id));
     const docs = collected.filter((n) => n.docId).map((n) => n.docId!) as string[];
     if (docs.length) await db.docs.bulkDelete(docs);
@@ -766,10 +798,14 @@ export async function dropUnpinnedNode(node: TreeNode): Promise<void> {
   // Same reasoning as `returnNodeToInbox`: a query row is not ours to drop.
   if (node.jiraIssue) return;
   const all = await db.nodes.where('workspaceId').equals(node.workspaceId).toArray();
-  for (const child of all.filter((row) => row.parentId === node.id)) {
-    await db.nodes.update(child.id, { parentId: node.parentId, updatedAt: Date.now() });
-  }
+  const children = all.filter((row) => row.parentId === node.id);
+  // Lifted before the delete, with fresh keys: see `liftChildren`.
+  const lifted = await liftChildren(node.workspaceId, children, node.parentId);
   await db.transaction('rw', db.nodes, db.docs, async () => {
+    const now = Date.now();
+    for (const row of lifted) {
+      await db.nodes.update(row.id, { parentId: node.parentId, order: row.order, updatedAt: now });
+    }
     await db.nodes.delete(node.id);
     if (node.docId) await db.docs.delete(node.docId);
   });

@@ -220,6 +220,16 @@ export function planImport(files: ImportedFile[]): ImportPlan {
   return { nodes, docs, notes: docs.length };
 }
 
+/**
+ * File names `planImport` can actually use.
+ *
+ * Checked before the file is read, not after: a picked Obsidian vault carries
+ * images, PDFs and videos, and `await file.text()` decodes every one of them into
+ * a string the planner then throws away. A single large video was enough to stall
+ * the panel for seconds and spike its memory.
+ */
+const IMPORTABLE = /\.(md|url|gitkeep)$/i;
+
 /** Reads every `.md` file from a directory input, flattened to relative paths. */
 export async function readDirectoryFiles(list: FileList): Promise<ImportedFile[]> {
   const files: ImportedFile[] = [];
@@ -230,6 +240,8 @@ export async function readDirectoryFiles(list: FileList): Promise<ImportedFile[]
     const raw = file.webkitRelativePath;
     const relative = raw ? segments(raw).slice(1).join('/') : file.name;
     if (!relative) continue;
+    const name = relative.split('/').at(-1) ?? relative;
+    if (!IMPORTABLE.test(name)) continue;
     files.push({ path: relative, content: await file.text() });
   }
   return files;

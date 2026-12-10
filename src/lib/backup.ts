@@ -83,13 +83,27 @@ function assertWorkspacesAndNodes(
 
 /** Parent links must resolve inside the same file, or the tree is unbuildable. */
 function assertParentLinks(nodes: unknown[]): void {
-  const ids = new Set(
-    nodes.flatMap((node) => (isRecord(node) && typeof node.id === 'string' ? [node.id] : [])),
-  );
+  const parents = new Map<string, string | null>();
   for (const node of nodes) {
-    const parentId = isRecord(node) ? node.parentId : null;
-    if (parentId != null && (typeof parentId !== 'string' || !ids.has(parentId))) {
+    if (!isRecord(node) || typeof node.id !== 'string') continue;
+    const parentId = node.parentId;
+    parents.set(node.id, typeof parentId === 'string' ? parentId : null);
+  }
+  for (const [id, parentId] of parents) {
+    if (parentId != null && !parents.has(parentId)) {
       fail(t('backup.error.parentRef'));
+    }
+    /*
+     * A loop is worse than a missing parent: the row exists, so every check
+     * passes, and the tree walk either hangs the panel or silently drops the
+     * branch. `isDescendant` already guards itself; the file is refused instead.
+     */
+    const seen = new Set<string>([id]);
+    let cursor = parentId;
+    while (cursor != null) {
+      if (seen.has(cursor)) fail(t('backup.error.parentCycle'));
+      seen.add(cursor);
+      cursor = parents.get(cursor) ?? null;
     }
   }
 }

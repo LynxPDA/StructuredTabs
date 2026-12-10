@@ -104,6 +104,27 @@ describe('parseBackup', () => {
     expect(() => parseBackup(broken)).toThrow(/несуществующего родителя/);
   });
 
+  /*
+   * A loop passes every existence check — both rows are in the file, both parent
+   * links resolve — and then hangs the panel, which walks parents to compute the
+   * subtree totals. Only an explicit cycle check can catch it.
+   */
+  it('rejects a closed loop of parents', () => {
+    const broken = {
+      ...valid,
+      nodes: [
+        { ...valid.nodes[0], id: 'a', parentId: 'b' },
+        { ...valid.nodes[0], id: 'b', parentId: 'a' },
+      ],
+    };
+    expect(() => parseBackup(broken)).toThrow(/замкнутый круг/);
+  });
+
+  it('rejects a row that is its own parent', () => {
+    const broken = { ...valid, nodes: [{ ...valid.nodes[0], id: 'self', parentId: 'self' }] };
+    expect(() => parseBackup(broken)).toThrow(/замкнутый круг/);
+  });
+
   it('rejects a doc without content', () => {
     const broken = { ...valid, docs: [{ id: 'd1', workspaceId: 'w1' }] };
     expect(() => parseBackup(broken)).toThrow(/заметка/);

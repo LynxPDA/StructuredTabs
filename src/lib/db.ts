@@ -204,6 +204,7 @@ export async function saveSettings(patch: Partial<Settings>): Promise<Settings> 
 }
 
 export async function ensureInitialData(): Promise<void> {
+  await requestPersistentStorage();
   const count = await db.workspaces.count();
   if (count > 0) {
     await ensureSettings();
@@ -242,6 +243,27 @@ export async function ensureInitialData(): Promise<void> {
 
 /** In-flight first-run seed, shared by every context that boots at once. */
 let seeding: Promise<void> | null = null;
+
+/**
+ * Asks the browser to keep this origin's storage out of automatic eviction.
+ *
+ * `unlimitedStorage` raises the quota but, in Firefox, leaves the store in the
+ * default `best-effort` bucket — the browser may still clear it under disk
+ * pressure. The call is what moves it to `persistent`, and with the permission in
+ * place it resolves without a prompt. It is best effort by design: a profile
+ * that refuses the request must not stop the panel from booting, and the whole
+ * `storage` namespace is missing under a plain Node test runner.
+ */
+async function requestPersistentStorage(): Promise<void> {
+  try {
+    const manager = globalThis.navigator?.storage;
+    if (typeof manager?.persist !== 'function') return;
+    if (await manager.persisted?.()) return;
+    await manager.persist();
+  } catch {
+    /* storage manager unavailable or refused */
+  }
+}
 
 async function ensureSettings(): Promise<void> {
   const row = await db.meta.get('settings');

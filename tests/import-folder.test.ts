@@ -117,4 +117,31 @@ describe('readDirectoryFiles', () => {
     const files = await readDirectoryFiles([fakeFile('План.md', '', 'x')] as unknown as FileList);
     expect(files[0]?.path).toBe('План.md');
   });
+
+  /*
+   * A real vault is mostly attachments. Reading them only to have `planImport`
+   * ignore the extension meant decoding gigabytes of video into strings, so the
+   * check happens before the file is opened at all — the counter proves it.
+   */
+  it('never reads files the planner cannot use', async () => {
+    let reads = 0;
+    const counting = (name: string, relative: string) =>
+      ({
+        name,
+        webkitRelativePath: relative,
+        text: async () => {
+          reads += 1;
+          return 'x';
+        },
+      }) as unknown as File;
+    const files = await readDirectoryFiles([
+      counting('План.md', 'Vault/План.md'),
+      counting('photo.png', 'Vault/attachments/photo.png'),
+      counting('video.mp4', 'Vault/attachments/video.mp4'),
+      counting('Сайт.url', 'Vault/Сайт.url'),
+      counting('.gitkeep', 'Vault/Пустая/.gitkeep'),
+    ] as unknown as FileList);
+    expect(reads).toBe(3);
+    expect(files.map((file) => file.path)).toEqual(['План.md', 'Сайт.url', 'Пустая/.gitkeep']);
+  });
 });

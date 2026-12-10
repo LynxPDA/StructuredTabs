@@ -19,7 +19,14 @@ export default defineConfig({
         'tabs',
         'storage',
         'unlimitedStorage',
-        ...(isFirefox ? ['sessions'] : ['sidePanel']),
+        /*
+         * `contextualIdentities` alone grants the query; opening a tab inside a
+         * container needs `cookies` as well, because that tab can read and write
+         * the container's cookies. Without both, the API is absent in the
+         * extension context and every call falls back to a plain tab — the
+         * workspace container setting silently does nothing.
+         */
+        ...(isFirefox ? ['sessions', 'contextualIdentities', 'cookies'] : ['sidePanel']),
       ],
       // Jira runs on a host only the user knows, so the access is optional and
       // requested on save. Declared broadly because the install address differs
@@ -60,6 +67,15 @@ export default defineConfig({
               default_panel: 'sidepanel.html',
               default_title: 'StructuredTabs',
               open_at_install: true,
+            },
+            /*
+             * Without a toolbar button Firefox offers no one-click way to the
+             * panel: the sidebar entry sits two menus deep. Chromium already has
+             * `action`; declaring it here gives Firefox the same button, and
+             * `tab-sync` turns its click into a sidebar toggle.
+             */
+            action: {
+              default_title: 'StructuredTabs',
             },
           }
         : {
