@@ -95,7 +95,9 @@ GFM tables are the storage format, so merged cells are deliberately absent: Tipt
 
 ## Jira
 
-A folder can mirror a JQL query. Connection details live in `jiraConnections`, which is excluded from backups because it holds tokens. Host access is optional (`optional_host_permissions`) and requested when a connection is saved, since an on-premise instance has an address only the user knows.
+A folder can mirror a JQL query. Connection details live in `jiraConnections`, which is excluded from backups because it holds tokens.
+
+Two auth modes exist: the browser session (SSO cookies) and a personal access token. There is deliberately no user-and-password mode — a password would sit in the database and travel in a header on every request, while a token does the same job and can be revoked and scoped. Schema version 4 deletes the fields a profile may still carry and moves such a connection to the session mode; the client builds no `Authorization` header for anything but a token, so a stray field cannot leak a password even if it reappears. Host access is optional (`optional_host_permissions`) and requested when a connection is saved, since an on-premise instance has an address only the user knows.
 
 `ensureHostPermission` calls `permissions.request` as its first statement. Firefox drops the user-input flag on the first `await` inside a click handler, so a `contains` check before the request made every prompt fail with `permissions.request may only be called from a user input handler`; both engines answer `true` silently when the origin is already granted, so the check bought nothing. `hasHostPermission` exists for places that are not a click.
 
