@@ -42,8 +42,6 @@ export interface SettingsMenuProps {
   onPatch: (patch: Partial<Settings>) => void;
   onSetWorkspaceContainer: (cookieStoreId: string | undefined) => void;
   onExportBackup: () => void;
-  /** Plain JSON keeps working for builds that predate the archive. */
-  onExportBackupJson: () => void;
   onImportBackup: () => void;
   /** Writes a manual point in the ring buffer. */
   onSnapshot: () => void;
@@ -87,7 +85,6 @@ export function SettingsMenu(props: SettingsMenuProps) {
     onPatch,
     onSetWorkspaceContainer,
     onExportBackup,
-    onExportBackupJson,
     onImportBackup,
     onSnapshot,
     onRestoreSnapshot,
@@ -180,9 +177,6 @@ export function SettingsMenu(props: SettingsMenuProps) {
       <div className="menu__label">{t('settings.backup')}</div>
       <button type="button" className="menu__item" onClick={run(onExportBackup)}>
         <Icon name="download" size={12} /> {t('settings.exportBackup')}
-      </button>
-      <button type="button" className="menu__item" onClick={run(onExportBackupJson)}>
-        <Icon name="download" size={12} /> {t('settings.exportBackupJson')}
       </button>
       <button type="button" className="menu__item" onClick={run(onImportBackup)}>
         <Icon name="upload" size={12} /> {t('settings.importBackup')}

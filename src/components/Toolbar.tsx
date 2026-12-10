@@ -42,7 +42,6 @@ export interface ToolbarProps {
   onAddDoc: () => void;
   onCollapseAll: () => void;
   onExportBackup: () => void;
-  onExportBackupJson: () => void;
   onImportBackup: () => void;
   /** Firefox containers; empty in Chromium, where the section stays hidden. */
   containers: ContainerOption[];
@@ -88,7 +87,6 @@ export function Toolbar(props: ToolbarProps) {
     onAddDoc,
     onCollapseAll,
     onExportBackup,
-    onExportBackupJson,
     onImportBackup,
     containers,
     onSetWorkspaceContainer,
@@ -180,7 +178,13 @@ export function Toolbar(props: ToolbarProps) {
           title={t('toolbar.newTab')}
           onClick={onAddTab}
         >
-          <Icon name="tab" size={16} />
+          {/*
+            The browser's own "+" rather than a window outline: this button does
+            exactly what the strip's plus does — an empty tab — and the larger
+            glyph is the one that reads at a glance. The folder and note buttons
+            next to it keep their nouns, so three plus signs never compete.
+          */}
+          <Icon name="plus" size={18} strokeWidth={1.9} />
         </button>
         <button
           type="button"
@@ -285,7 +289,6 @@ export function Toolbar(props: ToolbarProps) {
               onPatch={onPatchSettings}
               onSetWorkspaceContainer={onSetWorkspaceContainer}
               onExportBackup={onExportBackup}
-              onExportBackupJson={onExportBackupJson}
               onImportBackup={onImportBackup}
               onRestoreSnapshot={onRestoreSnapshot}
               onSnapshot={onSnapshot}

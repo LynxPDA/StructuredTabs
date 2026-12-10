@@ -5,12 +5,15 @@ import { TreePanel } from './TreePanel';
 import { InboxPanel } from './InboxPanel';
 import {
   adoptInboxTab,
+  adoptInboxTabs,
   TabAlreadyFiledError,
+  type AdoptTarget,
   bindTab,
   createNode,
   createWorkspace,
   deleteNode,
   detachFolderJira,
+  type DetachMode,
   deleteWorkspace,
   moveNode,
   moveNodes,
@@ -46,7 +49,7 @@ import {
   readDirectoryFiles,
   readZipFiles,
 } from '@/lib/import-folder';
-import { type BackupFile, backupFileName, createBackup, parseBackup } from '@/lib/backup';
+import { type BackupFile, parseBackup } from '@/lib/backup';
 import {
   listAutoSnapshots,
   restoreBackupKeepingSnapshot,
@@ -61,6 +64,7 @@ import {
   type SelectionState,
   useBindings,
   useJiraConnections,
+  useJiraFolderCount,
   useSettings,
   useContainers,
   useWorkspaceNodes,
@@ -70,9 +74,9 @@ import { attachRestoredRows } from '@/lib/tab-sync';
 import { creationSpotFor } from '@/lib/placement';
 import { useLiveTabs } from '@/lib/useLiveTabs';
 import type { AccentKey } from '@/lib/colors';
-import { JiraModal } from './JiraModal';
+import { JiraConnectionModal, JiraFolderModal } from './JiraModal';
 import { Dialog, Notice, useDialog } from './Dialog';
-import { restoreDismissedIssues, syncJiraFolder, type SyncOutcome } from '@/lib/jira-sync';
+import { syncJiraFolder, type SyncOutcome } from '@/lib/jira-sync';
 import type { JiraConnection } from '@/lib/jira-client';
 import type { JiraFolderConfig } from '@/lib/types';
 import { canPinActiveTab } from '@/lib/types';
@@ -337,10 +341,10 @@ export function App() {
    * selected, so the answer to a repeated click is to show what it already did.
    */
   const adoptTab = useCallback(
-    async (tabId: number, parentId: string | null) => {
+    async (tabId: number, target: AdoptTarget) => {
       if (!workspaceId) return;
       try {
-        const node = await adoptInboxTab(tabId, workspaceId, parentId);
+        const node = await adoptInboxTab(tabId, workspaceId, target);
         selectOnly(node.id);
       } catch (error) {
         if (!(error instanceof TabAlreadyFiledError)) throw error;
@@ -351,9 +355,29 @@ export function App() {
     [selectOnly, workspaceId],
   );
 
+  /**
+   * Files a whole Inbox selection at the spot it was dropped on.
+   *
+   * One transaction for the batch: a half-filed selection is the state that
+   * looks like a bug. The tabs arrive in the Inbox's own order.
+   */
+  const handleAdoptTabs = useCallback(
+    async (
+      tabIds: readonly number[],
+      target: { parentId: string | null; beforeId?: string | null; afterId?: string | null },
+    ) => {
+      if (!workspaceId || !tabIds.length) return;
+      const filed = await adoptInboxTabs(tabIds, workspaceId, target);
+      const first = filed[0];
+      if (first) selectOnly(first.id);
+    },
+    [selectOnly, workspaceId],
+  );
+
   const handleAdoptTab = adoptTab;
 
   const jiraConnections = useJiraConnections();
+  const jiraFolderCount = useJiraFolderCount();
 
   /** Jira dialog state: a folder config, a bare connection, or closed. */
   const [jiraDialog, setJiraDialog] = useState<
@@ -435,6 +459,11 @@ export function App() {
     setJiraDialog({ kind: 'folder', node });
   }, []);
 
+  /** The connection dialog, opened from the folder one when a server is missing. */
+  const handleOpenConnection = useCallback(() => {
+    setJiraDialog({ kind: 'connection' });
+  }, []);
+
   /**
    * Refreshes every Jira folder of the active workspace.
    *
@@ -467,20 +496,31 @@ export function App() {
     );
   }, [nodes, notify, syncOneJiraFolder]);
 
-  /** Detaches a folder from its query, keeping the rows it created. */
+  /**
+   * Detaches a folder from its query.
+   *
+   * Two answers, because both happen in real use: the query was a mistake and
+   * the rows it brought in are noise, or the sprint is over and the same rows are
+   * now a record worth keeping. A yes/no box would have had to call one of them
+   * "cancel", so the question offers both outcomes by name.
+   */
   const handleDetachJira = useCallback(
     async (folderId: string) => {
-      const ok = await dialog.confirm({
+      const mode = await dialog.choice({
         title: t('jira.detachTitle'),
         message: t('jira.detachMessage'),
-        confirmLabel: t('jira.detachConfirm'),
+        options: [
+          { value: 'keep', label: t('jira.detachKeep') },
+          { value: 'removeIssues', label: t('jira.detachRemove'), danger: true },
+        ],
       });
-      if (!ok) return;
-      // The rows stay as ordinary bookmarks: the query was a way to fill the
-      // folder, not a claim of ownership over what is already in it.
-      await detachFolderJira(folderId);
+      if (!mode) return;
+      const detachMode: DetachMode = mode === 'removeIssues' ? 'removeIssues' : 'keep';
+      await detachFolderJira(folderId, detachMode);
       setJiraDialog(null);
-      notify(t('jira.detached'));
+      notify(
+        detachMode === 'keep' ? t('jira.detachedKept') : t('jira.detachedRemoved'),
+      );
     },
     [dialog, notify],
   );
@@ -496,15 +536,8 @@ export function App() {
     const [first] = await db.jiraConnections.toArray();
     if (first) await db.jiraConnections.delete(first.id);
     setJiraDialog(null);
-  }, [dialog]);
-
-  const handleRestoreDismissedIssues = useCallback(
-    async (folderId: string) => {
-      await restoreDismissedIssues(folderId);
-      await runJiraSync(folderId);
-    },
-    [runJiraSync],
-  );
+    notify(t('jira.connectionRemoved'));
+  }, [dialog, notify]);
 
   /** Which row has its properties card open; only one at a time. */
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -614,12 +647,23 @@ export function App() {
     selectOnly(null);
   }, [nodes, selectOnly, selectedNodes]);
 
+  /*
+   * Rows of a Jira block are not deletable, so a mixed selection deletes what it
+   * can instead of refusing as a whole: the user pointed at their own notes and
+   * happened to include a synced issue. A selection of nothing but block rows
+   * does nothing, which is what the missing bin on the row already promises.
+   */
+  const deletableNodes = useMemo(
+    () => selectedNodes.filter((node) => !node.jiraIssue),
+    [selectedNodes],
+  );
+
   const handleDeleteSelected = useCallback(async () => {
-    if (!selectedNodes.length) return;
-    const only = selectedNodes.length === 1 ? selectedNodes[0] : undefined;
+    if (!deletableNodes.length) return;
+    const only = deletableNodes.length === 1 ? deletableNodes[0] : undefined;
     const label = only
       ? `«${only.title}»`
-      : t('tree.confirmDeleteMany', { count: selectedNodes.length });
+      : t('tree.confirmDeleteMany', { count: deletableNodes.length });
     // One switch decides for the whole panel: asking here but not on a single
     // row would be the more surprising of the two behaviours.
     if (settings?.confirmDelete !== false) {
@@ -632,8 +676,8 @@ export function App() {
       if (!ok) return;
     }
     // Deleting a parent already removes its children; skip rows inside a deleted subtree.
-    const doomed = new Set(selectedNodes.map((node) => node.id));
-    for (const node of selectedNodes) {
+    const doomed = new Set(deletableNodes.map((node) => node.id));
+    for (const node of deletableNodes) {
       let parent = node.parentId;
       let nested = false;
       while (parent) {
@@ -646,12 +690,12 @@ export function App() {
       if (!nested) await deleteNode(node.id, true);
     }
     selectOnly(null);
-  }, [dialog, nodes, selectedNodes, selectOnly, settings?.confirmDelete]);
+  }, [deletableNodes, dialog, nodes, selectOnly, settings?.confirmDelete]);
 
   const handleSendSelectedToInbox = useCallback(async () => {
-    for (const node of selectedNodes) await returnNodeToInbox(node.id);
+    for (const node of deletableNodes) await returnNodeToInbox(node.id);
     selectOnly(null);
-  }, [selectedNodes, selectOnly]);
+  }, [deletableNodes, selectOnly]);
 
   /* ----------------------------- workspace ------------------------------ */
 
@@ -797,7 +841,10 @@ export function App() {
         if (!enabled || activeTabId == null || workspaceId == null) return;
         void (async () => {
           const spot = await creationSpot();
-          await adoptTab(activeTabId, spot.parentId);
+          await adoptTab(activeTabId, {
+            parentId: spot.parentId,
+            ...(spot.order ? { order: spot.order } : {}),
+          });
         })();
       },
     };
@@ -810,18 +857,6 @@ export function App() {
   const handleExportBackup = useCallback(async () => {
     const { data } = await buildBackupZip();
     downloadBytes(data, backupZipFileName());
-  }, []);
-
-  /** The plain-JSON backup stays reachable: it is the format older builds read. */
-  const handleExportBackupJson = useCallback(async () => {
-    const backup = await createBackup();
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = backupFileName();
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }, []);
 
   /**
@@ -1029,7 +1064,6 @@ export function App() {
         onExportWorkspaceZip={() => void handleExportWorkspaceZip()}
         onImportWorkspaceZip={() => void handleImportWorkspaceZip()}
         onExportBackup={() => void handleExportBackup()}
-        onExportBackupJson={() => void handleExportBackupJson()}
         onImportBackup={() => void handleImportBackup()}
         onSnapshot={() => void handleManualSnapshot()}
         snapshots={autoSnapshots}
@@ -1061,7 +1095,8 @@ export function App() {
           onDelete={(node) => void handleDelete(node)}
           onOpenSubtree={(node) => void handleOpenSubtree(node)}
           onMoveNode={handleMoveNode}
-          onAdoptTab={(tabId, parentId) => void handleAdoptTab(tabId, parentId)}
+          onAdoptTab={(tabId, target) => void handleAdoptTab(tabId, target)}
+          onAdoptTabs={(tabIds, target) => void handleAdoptTabs(tabIds, target)}
           onAddTab={() => void handleAddTab()}
           onAddFolder={() => void handleAddFolder()}
           onAddDoc={() => void handleAddDoc()}
@@ -1077,6 +1112,7 @@ export function App() {
           onPatchNode={(node, patch) => void handlePatchNode(node, patch)}
           onRefreshJira={handleRefreshJira}
           onConfigureJira={handleConfigureJira}
+          onDetachJira={(node) => void handleDetachJira(node.id)}
           syncingJiraIds={syncingJiraIds}
         />
 
@@ -1092,39 +1128,42 @@ export function App() {
         )}
       </main>
 
-      {dialog.request && <Dialog request={dialog.request} onResolve={dialog.resolve} />}
       <Notice text={notice} onDismiss={() => setNotice(null)} />
 
-      {jiraDialog && (
-        <JiraModal
+      {jiraDialog?.kind === 'connection' && (
+        <JiraConnectionModal
           connection={jiraConnections[0]}
-          folder={
-            jiraDialog.kind === 'folder'
-              ? {
-                  id: jiraDialog.node.id,
-                  title: jiraDialog.node.title,
-                  config: jiraDialog.node.jira,
-                }
-              : undefined
-          }
-          onSaveConnection={handleSaveJiraConnection}
+          folderCount={jiraFolderCount}
+          onSave={handleSaveJiraConnection}
           onNotice={notify}
-          onSaveFolder={handleSaveJiraFolder}
-          onDetach={
-            jiraDialog.kind === 'folder' && jiraDialog.node.jira
-              ? () => handleDetachJira(jiraDialog.node.id)
-              : undefined
-          }
-          onRemoveConnection={jiraConnections.length ? handleRemoveJiraConnection : undefined}
-          onRestoreDismissed={
-            jiraDialog.kind === 'folder' && jiraDialog.node.jira?.dismissedKeys?.length
-              ? () => handleRestoreDismissedIssues(jiraDialog.node.id)
-              : undefined
-          }
-          dismissedCount={jiraDialog.kind === 'folder' ? jiraDialog.node.jira?.dismissedKeys?.length : undefined}
+          onRemove={jiraConnections.length ? handleRemoveJiraConnection : undefined}
           onClose={() => setJiraDialog(null)}
         />
       )}
+
+      {jiraDialog?.kind === 'folder' && (
+        <JiraFolderModal
+          folder={{
+            id: jiraDialog.node.id,
+            title: jiraDialog.node.title,
+            config: jiraDialog.node.jira,
+          }}
+          connection={jiraConnections[0]}
+          onSave={handleSaveJiraFolder}
+          onConfigureConnection={handleOpenConnection}
+          onDetach={
+            jiraDialog.node.jira ? () => handleDetachJira(jiraDialog.node.id) : undefined
+          }
+          onClose={() => setJiraDialog(null)}
+        />
+      )}
+
+      {/*
+        Rendered last on purpose: a confirmation must sit above whatever opened it.
+        The Jira dialogs used to come after this line in the same stacking layer,
+        so "Remove the connection" opened a prompt nobody could see.
+      */}
+      {dialog.request && <Dialog request={dialog.request} onResolve={dialog.resolve} />}
     </div>
   );
 }

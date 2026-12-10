@@ -18,6 +18,7 @@ import {
 } from '@/lib/useData';
 import { resolveAccents, type AccentKey } from '@/lib/colors';
 import { t } from '@/lib/i18n';
+import type { AdoptTarget } from '@/lib/actions';
 import type { PinActiveTab } from '@/lib/types';
 import type { TreeNode } from '@/lib/types';
 
@@ -56,6 +57,8 @@ export interface TreePanelProps {
   onPatchNode: (node: TreeNode, patch: Partial<TreeNode>) => void;
   onRefreshJira: (node: TreeNode) => void;
   onConfigureJira: (node: TreeNode) => void;
+  /** Detaches an attached folder, with the panel's own question. */
+  onDetachJira: (node: TreeNode) => void;
   /** Folder ids whose Jira refresh is running right now. */
   syncingJiraIds: ReadonlySet<string>;
   /** Wakes every sleeping tab of a branch; folders only. */
@@ -67,7 +70,9 @@ export interface TreePanelProps {
     beforeId?: string | null;
     afterId?: string | null;
   }) => void;
-  onAdoptTab: (tabId: number, parentId: string | null) => void;
+  onAdoptTab: (tabId: number, target: AdoptTarget) => void;
+  /** Files a whole Inbox selection at the dropped spot, in inbox order. */
+  onAdoptTabs: (tabIds: readonly number[], target: AdoptTarget) => void;
   /** Quick-start buttons of the empty state. */
   onAddTab: () => void;
   onAddFolder: () => void;
@@ -151,9 +156,11 @@ export function TreePanel(props: TreePanelProps) {
     onPatchNode,
     onRefreshJira,
     onConfigureJira,
+    onDetachJira,
     syncingJiraIds,
     onMoveNode,
     onAdoptTab,
+    onAdoptTabs,
     onAddTab,
     onAddFolder,
     onAddDoc,
@@ -162,6 +169,14 @@ export function TreePanel(props: TreePanelProps) {
 
   const [drop, setDrop] = useState<DropState>({ targetId: null, position: 'inside', rootDrop: false });
   const [rootOver, setRootOver] = useState(false);
+  /*
+   * Folders whose Jira block is folded shut, by id.
+   *
+   * Local state, not a database field: folding a list is a view of the moment,
+   * and storing it would mean a refresh, a backup and a schema version for
+   * something a user expects to forget.
+   */
+  const [jiraCollapsed, setJiraCollapsed] = useState<ReadonlySet<string>>(new Set());
   const rootRef = useRef<HTMLDivElement>(null);
   /** The strip below the last row: the root target once the tree has rows. */
   const tailRef = useRef<HTMLDivElement>(null);
@@ -240,8 +255,30 @@ export function TreePanel(props: TreePanelProps) {
         const isRoot = target.element === rootRef.current;
 
         if (data.kind === 'inbox') {
-          if (isRoot) onAdoptTab(data.tabId, null);
-          else if (targetId) onAdoptTab(data.tabId, targetId);
+          /*
+           * A row dragged out of a multi-row Inbox selection carries the batch.
+           * The spot is read from the drop target the same way a node drop reads
+           * it, so tabs can land before or after a row, not only inside a folder.
+           */
+          const tabIds = data.tabIds?.length ? data.tabIds : [data.tabId];
+          if (isRoot) {
+            onAdoptTabs(tabIds, { parentId: null });
+            return;
+          }
+          if (!targetId) return;
+          const targetNode = nodes.find((n) => n.id === targetId);
+          if (!targetNode) return;
+          if (position === 'inside' && targetNode.type !== 'doc') {
+            onAdoptTabs(tabIds, { parentId: targetId });
+            return;
+          }
+          const parentId = targetNode.parentId;
+          onAdoptTabs(
+            tabIds,
+            position === 'before'
+              ? { parentId, beforeId: targetId }
+              : { parentId, afterId: targetId },
+          );
           return;
         }
 
@@ -273,7 +310,7 @@ export function TreePanel(props: TreePanelProps) {
         }
       },
     });
-  }, [nodes, onAdoptTab, onMoveNode]);
+  }, [nodes, onAdoptTab, onAdoptTabs, onMoveNode]);
 
   const onRootDrop = useCallback((element: HTMLDivElement | null) => {
     if (!element) return () => undefined;
@@ -360,6 +397,22 @@ export function TreePanel(props: TreePanelProps) {
     [nodes, onToggleCollapse],
   );
 
+  /*
+   * The Jira block is the tail of a folder's children, so the separator is drawn
+   * once, right in front of the first row that came from the query. `jiraBlockOpen`
+   * collapses those rows without touching the folder's own notes and subfolders,
+   * which is the whole reason the two zones are separate in the first place.
+   */
+  /** Adds or removes one id, returning the same set when nothing changes. */
+  const toggleInSet = (current: ReadonlySet<string>, id: string): ReadonlySet<string> => {
+    const next = new Set(current);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  };
+
+  const jiraBlockStart = (parent: TreeNode, children: TreeNode[]): TreeNode | undefined =>
+    parent.jira ? children.find((child) => child.jiraIssue) : undefined;
+
   const renderNode = (node: TreeNode, depth: number) => {
     if (rowRefs.has(node.id)) return;
     rowRefs.add(node.id);
@@ -404,6 +457,7 @@ export function TreePanel(props: TreePanelProps) {
         onPatchNode={onPatchNode}
         onRefreshJira={onRefreshJira}
         onConfigureJira={onConfigureJira}
+        onDetachJira={onDetachJira}
         isJiraSyncing={syncingJiraIds.has(node.id)}
         onNavigate={handleNavigate}
         onClearSelection={onClearSelection}
@@ -414,7 +468,31 @@ export function TreePanel(props: TreePanelProps) {
 
     const forceExpand = visible !== null && children.some((child) => visible.has(child.id));
     if (isCollapsed && !forceExpand) return;
-    for (const child of children) renderNode(child, depth + 1);
+
+    const blockStart = jiraBlockStart(node, children);
+    const blockCount = children.filter((child) => child.jiraIssue).length;
+    if (blockStart && blockCount) {
+      const collapsed = jiraCollapsed.has(node.id);
+      rows.push(
+        <button
+          key={`jira-sep-${node.id}`}
+          type="button"
+          className={`jira-bundle-sep${collapsed ? ' is-collapsed' : ''}`}
+          style={{ paddingLeft: 8 + depth * 14 }}
+          aria-expanded={!collapsed}
+          title={t('tree.jiraBlockToggle')}
+          onClick={() => setJiraCollapsed((current) => toggleInSet(current, node.id))}
+        >
+          <Icon name="chevron" size={10} className={collapsed ? undefined : 'is-open'} />
+          <span className="jira-bundle-sep__label">{t('tree.jiraBlock', { count: blockCount })}</span>
+        </button>,
+      );
+    }
+
+    for (const child of children) {
+      if (child.jiraIssue && jiraCollapsed.has(node.id)) continue;
+      renderNode(child, depth + 1);
+    }
   };
 
   for (const root of tree.roots) renderNode(root, 0);
@@ -526,7 +604,7 @@ export function TreePanel(props: TreePanelProps) {
                     <Icon name="pin" size={12} /> {t('toolbar.pinActiveTab')}
                   </button>
                   <button type="button" className="tree-empty__action" onClick={onAddTab}>
-                    <Icon name="tab" size={12} /> {t('tree.emptyTab')}
+                    <Icon name="plus" size={12} strokeWidth={1.9} /> {t('tree.emptyTab')}
                   </button>
                   <button type="button" className="tree-empty__action" onClick={onAddFolder}>
                     <Icon name="folder" size={12} /> {t('tree.emptyFolder')}
