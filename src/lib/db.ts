@@ -41,6 +41,23 @@ export class StructuredTabsDb extends Dexie {
     this.version(3).stores({
       jiraConnections: 'id',
     });
+    // The user-and-password mode is gone, and the fields go with it: a stored
+    // password that nothing reads is a credential kept for no reason, and the
+    // profile would carry it forever. A connection that used the mode falls back
+    // to the browser session, which is what such an install normally wants; if
+    // that is wrong the next sync reports a 401 and points at the settings.
+    this.version(4)
+      .stores({ jiraConnections: 'id' })
+      .upgrade(async (tx) => {
+        await tx
+          .table('jiraConnections')
+          .toCollection()
+          .modify((row: Record<string, unknown>) => {
+            delete row.basicUser;
+            delete row.basicSecret;
+            if (row.authMode === 'basic') row.authMode = 'session';
+          });
+      });
   }
 }
 
