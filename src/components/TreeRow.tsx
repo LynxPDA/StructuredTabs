@@ -692,11 +692,12 @@ export function TreeRow(props: TreeRowProps) {
                   {/*
                     Never `sliders` here, and never `refresh`: the row already has
                     a permanent properties button with the first glyph and, once a
-                    query is attached, an update button with the second. Two
-                    identical icons side by side read as a mistake, which is
-                    exactly how this button looked before.
+                    query is attached, an update button with the second. An attached
+                    folder shows `more-vert` — three dots read as "more settings for
+                    this folder", while a gear on a tree row reads as settings for the
+                    whole panel, which lives in the toolbar.
                   */}
-                  <Icon name={node.jira ? 'settings' : 'link'} size={12} />
+                  <Icon name={node.jira ? 'more-vert' : 'link'} size={12} />
                 </button>
               )}
               {node.type !== 'tab' && (
