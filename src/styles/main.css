@@ -337,24 +337,27 @@ button {
 /*
  * The line between a folder's own rows and the list its query brings in.
  *
- * Two zones, one folder: notes and subfolders above, the Jira block below. The
- * separator is the only thing that says where one ends, so it has to read as a
- * boundary rather than as another row — hence the hairlines and the small caps.
- * Its indent arrives as `margin-left`, set by the panel to the depth of the issues
- * it introduces, so the bar starts where the block does.
+ * Two zones, one folder: notes and subfolders above, the Jira block below. The bar
+ * is a single hairline with a label and a twisty — no fill and no second border. A
+ * grey band read as one more row of the tree, while this is furniture: it says the
+ * list under it answers the query.
+ *
+ * The offset arrives as `margin-left`, measured so the twisty lands under the
+ * folder's own twisty.
  */
 .jira-bundle-sep {
   display: flex;
   width: auto;
   align-items: center;
   gap: 4px;
-  padding-top: 5px;
+  margin-top: 2px;
+  padding-top: 4px;
   padding-right: 8px;
-  padding-bottom: 5px;
-  padding-left: 4px;
+  padding-bottom: 3px;
+  padding-left: 0;
+  border: none;
   border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-alt);
+  background: none;
   color: var(--fg-dim);
   font: inherit;
   font-size: 10px;
@@ -364,13 +367,13 @@ button {
 }
 
 /*
- * The closing hairline of the block. Without it the next folder in the column
- * reads as the last issue's sibling, and a long block has no visible end.
+ * The closing hairline of the block. `--border` is faint enough that the end of a
+ * block was invisible in practice; the line that opens the block and the one that
+ * closes it share this weight.
  */
 .jira-bundle-end {
   height: 1px;
-  margin-top: 3px;
-  margin-bottom: 3px;
+  margin-top: 2px;
   background: var(--border);
 }
 

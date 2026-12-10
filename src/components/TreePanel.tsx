@@ -420,7 +420,7 @@ export function TreePanel(props: TreePanelProps) {
   };
 
   /**
-   * Left offset of the folder's own content, used to indent a band's label.
+   * Left offset of the folder's own content.
    *
    * A row indents by `4 + depth * 14` and shifts another 6 when it paints a colour
    * stripe, and `TreeRow` reads the same thing from `accentStyle`. A hue inherited
@@ -428,6 +428,16 @@ export function TreePanel(props: TreePanelProps) {
    */
   const contentOffset = (node: TreeNode, depth: number): number =>
     4 + depth * 14 + (accentStyle(accents.get(node.id)).color ? 6 : 0);
+
+  /**
+   * Left edge of the folder's own twisty arrow, as an inset from its content.
+   *
+   * Inside a row the arrow sits after the colour stripe (3px + 4px margin) and the
+   * status dot (8px), each separated by the row's 5px gap: 25px in total, for every
+   * row regardless of whether a hue is painted. The block's own arrow is inset by
+   * this much so that folding the query reads as folding the folder's second zone.
+   */
+  const CARET_INSET = 25;
 
   const renderNode = (node: TreeNode, depth: number) => {
     if (rowRefs.has(node.id)) return;
@@ -513,7 +523,7 @@ export function TreePanel(props: TreePanelProps) {
               key={`jira-sep-${node.id}`}
               type="button"
               className={`jira-bundle-sep${collapsed ? ' is-collapsed' : ''}`}
-              style={{ marginLeft: contentOffset(node, depth) }}
+              style={{ marginLeft: contentOffset(node, depth), paddingLeft: CARET_INSET }}
               aria-expanded={!collapsed}
               title={t('tree.jiraBlockToggle')}
               onClick={() => setJiraCollapsed((current) => toggleInSet(current, node.id))}

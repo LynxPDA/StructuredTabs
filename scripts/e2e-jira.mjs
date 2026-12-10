@@ -335,8 +335,14 @@ try {
         if (el.classList.contains('jira-bundle-end')) return 'END';
         return el.textContent.includes('AT-') ? 'ISSUE' : 'ROW';
       });
-    const sepBox = document.querySelector('.jira-bundle-sep')?.getBoundingClientRect();
+    const sepEl = document.querySelector('.jira-bundle-sep');
+    const endEl = document.querySelector('.jira-bundle-end');
+    const sepBox = sepEl?.getBoundingClientRect();
     const folderBox = folder?.getBoundingClientRect();
+    const left = (el) => (el ? +el.getBoundingClientRect().left.toFixed(1) : null);
+    // The twisty the user aims at: the folder's own caret, and the block's.
+    const caret = (row) =>
+      [...(row?.children ?? [])].find((c) => (c.getAttribute('class') || '').includes('row-caret'));
     const sepAt = order.indexOf('SEP');
     const endAt = order.indexOf('END');
     return {
@@ -348,6 +354,11 @@ try {
       firstIssueBeforeEnd: sepAt >= 0 && endAt > sepAt,
       sepLeft: sepBox?.left ?? null,
       folderLeft: folderBox?.left ?? null,
+      endLeft: left(endEl),
+      sepCaret: left(sepEl?.firstElementChild),
+      folderCaret: left(caret(folder)),
+      sepBg: sepEl ? getComputedStyle(sepEl).backgroundColor : null,
+      endHeight: endEl ? +endEl.getBoundingClientRect().height.toFixed(1) : null,
     };
   });
   check(
@@ -356,10 +367,23 @@ try {
     block.order.join(','),
   );
   check(
-    'the band starts at the folder it belongs to',
-    block.sepLeft !== null && block.folderLeft !== null && block.sepLeft - block.folderLeft <= 12,
-    `sep=${block.sepLeft} folder=${block.folderLeft}`,
+    'both bands start at the folder they belong to',
+    block.sepLeft !== null && block.endLeft !== null && Math.abs(block.sepLeft - block.endLeft) < 1,
+    `sep=${block.sepLeft} end=${block.endLeft}`,
   );
+  check(
+    "the block's twisty sits under the folder's twisty",
+    block.sepCaret !== null &&
+      block.folderCaret !== null &&
+      Math.abs(block.sepCaret - block.folderCaret) <= 1,
+    `sepTwisty=${block.sepCaret} folderTwisty=${block.folderCaret}`,
+  );
+  check(
+    'the opening band is a hairline, not a filled row',
+    block.sepBg === 'rgba(0, 0, 0, 0)',
+    String(block.sepBg),
+  );
+  check('the closing line is drawn', block.endHeight === 1, `h=${block.endHeight}`);
 
   check('no page errors in panel', errors.length === 0, errors.join('; '));
 } finally {
