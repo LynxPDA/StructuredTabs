@@ -29,7 +29,8 @@ npm run check            # compile + test + обе сборки — обязат
 npm run deploy           # то, что ставит пользователь: типы, тесты, сборки, оба zip
 npm run screens          # скриншоты в docs/screens (артефакты, не в git)
 npm run screens -- --lang=en --out=docs/img  # английский комплект витрины, он в git
-npm run e2e              # 12 наборов в настоящем Chrome
+npm run e2e              # 12 наборов в настоящем Chrome, параллельно (~50 с)
+npm run e2e:each         # те же наборы по одному, для поиска нестабильного
 npm run e2e:firefox      # настоящий Firefox через geckodriver
 npm run release          # весь выпуск: план → версия → deploy → lint → ff-merge → тег → push
 npm run release:plan     # только расчёт версии и список коммитов, ничего не меняет
