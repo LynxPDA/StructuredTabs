@@ -200,14 +200,3 @@ export const DEFAULT_SETTINGS: Settings = {
   editorMode: 'wysiwyg',
 };
 
-export interface TabSnapshot {
-  tabId: number;
-  windowId: number;
-  url: string;
-  title: string;
-  favIconUrl?: string;
-  active: boolean;
-  discarded: boolean;
-  audible?: boolean;
-  pinned?: boolean;
-}
