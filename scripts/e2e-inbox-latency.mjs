@@ -107,14 +107,19 @@ try {
 
   if (outOf) {
     const droppedAt = await drag(page, outOf.from, outOf.to);
+    /*
+     * Rows are counted, not matched by title.
+     *
+     * A tab's title keeps changing while the page loads — `common.untitled`
+     * until the address arrives, `node.fallbackTab` when a row is built from a
+     * tab with neither title nor url, the real heading after that. Comparing
+     * titles across the two halves of this test therefore compared different
+     * snapshots of the same tab and failed whenever the title moved on mid-run.
+     */
     const elapsed = await untilDone(
       page,
       droppedAt,
-      (title) => {
-        const rows = [...document.querySelectorAll('.inbox-row__title')];
-        return !rows.some((el) => el.textContent === title);
-      },
-      outOf.title,
+      () => document.querySelectorAll('.inbox-row').length === 0,
     );
     check('the filed row leaves the Inbox', elapsed !== null, outOf.title);
     check(`it leaves within ${BUDGET_MS}ms`, elapsed !== null && elapsed <= BUDGET_MS, `${elapsed}ms`);
@@ -149,11 +154,7 @@ try {
     const elapsed = await untilDone(
       page,
       droppedAt,
-      (title) => {
-        const rows = [...document.querySelectorAll('.inbox-row__title')];
-        return rows.some((el) => el.textContent === title);
-      },
-      into.title,
+      () => document.querySelectorAll('.inbox-row').length > 0,
     );
     check('the returned row appears in the Inbox', elapsed !== null, into.title);
     check(`it appears within ${BUDGET_MS}ms`, elapsed !== null && elapsed <= BUDGET_MS, `${elapsed}ms`);
