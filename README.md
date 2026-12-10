@@ -76,9 +76,9 @@ These are the rules the extension follows, and the ones people ask about first.
 
 ## Your data
 
-Everything lives in local IndexedDB, in one database named `structuredtabs`: workspaces, rows, note bodies, tab bindings, settings and three automatic snapshots.
+Everything lives in local IndexedDB, in one database named `structuredtabs`: workspaces, rows, note bodies, tab bindings and settings.
 
-**Uninstalling the extension deletes it.** The database lives inside your browser profile under the extension's own origin, and the browser removes it with the add-on. Upgrading keeps everything, and the automatic snapshots cover a mistaken deletion, but nothing survives an uninstall and there is no sync. Export a workspace to ZIP or take a full backup if the structure is work you would miss.
+**Uninstalling the extension deletes it.** The database lives inside your browser profile under the extension's own origin, and the browser removes it with the add-on. Upgrading keeps everything, but nothing survives an uninstall and there is no sync. Export a workspace to ZIP or take a full backup if the structure is work you would miss.
 
 ## Development
 

@@ -196,9 +196,3 @@ export async function restoreBackup(backup: BackupFile): Promise<RestoreResult> 
     docs: backup.docs.length,
   };
 }
-
-/** Suggested file name for a downloaded backup. */
-export function backupFileName(now = new Date()): string {
-  const stamp = now.toISOString().slice(0, 10);
-  return `structuredtabs-${stamp}.json`;
-}

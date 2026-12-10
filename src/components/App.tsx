@@ -49,14 +49,7 @@ import {
   readDirectoryFiles,
   readZipFiles,
 } from '@/lib/import-folder';
-import { type BackupFile, parseBackup } from '@/lib/backup';
-import {
-  listAutoSnapshots,
-  restoreBackupKeepingSnapshot,
-  restoreFromSnapshot,
-  saveAutoSnapshot,
-  type AutoSnapshot,
-} from '@/lib/snapshots';
+import { type BackupFile, parseBackup, restoreBackup } from '@/lib/backup';
 import {
   applySelection,
   flattenNodeIds,
@@ -159,18 +152,6 @@ export function App() {
    * from reopening after it was cancelled.
    */
   const [renameId, setRenameId] = useState<string | null>(null);
-  /*
-   * Auto-snapshots are read on demand, and not on every tree change.
-   *
-   * Each entry is a full copy of the database, so the ring is megabytes of JSON
-   * in one `meta` row: merely counting rows re-read and re-parsed all of it, and
-   * a row added or removed was enough to trigger that. Only a window close or a
-   * restore writes a snapshot, so those paths refresh the list themselves.
-   */
-  const [autoSnapshots, setAutoSnapshots] = useState<AutoSnapshot[]>([]);
-  const refreshSnapshots = useCallback(() => {
-    void listAutoSnapshots().then(setAutoSnapshots);
-  }, []);
   const notify = useCallback((text: string) => setNotice(text), []);
   const [selection, setSelection] = useState<SelectionState>({ ids: new Set(), anchor: null });
   const selectOnly = useCallback(
@@ -189,9 +170,6 @@ export function App() {
   const workspaceId = activeWorkspace?.id ?? null;
   const nodes = useWorkspaceNodes(workspaceId);
 
-  useEffect(() => {
-    refreshSnapshots();
-  }, [refreshSnapshots]);
   // Tree order is needed for Shift-click ranges, so it is derived once here.
   const treeOrder = useMemo(() => flattenNodeIds(nodes), [nodes]);
 
@@ -889,9 +867,7 @@ export function App() {
       danger: true,
     });
     if (!ok) return;
-    // Snapshot before replacing: a restore is the one action that can lose data
-    // the user did not mean to lose, and the ring buffer makes it reversible.
-    const result = await restoreBackupKeepingSnapshot(parsed);
+    const result = await restoreBackup(parseBackup(parsed));
     /*
      * Restored rows come back unbindable by design, but the pages they name may be
      * open in this window right now — that is the normal case when the backup came
@@ -899,7 +875,6 @@ export function App() {
      */
     await attachRestoredRows();
     selectOnly(null);
-    refreshSnapshots();
     notify(
       t('workspace.restored', {
         workspaces: result.workspaces,
@@ -907,7 +882,7 @@ export function App() {
         docs: result.docs,
       }),
     );
-  }, [dialog, nodes.length, notify, refreshSnapshots, selectOnly, workspaces.length]);
+  }, [dialog, nodes.length, notify, selectOnly, workspaces.length]);
 
   /**
    * Imports a folder of `.md` files as a new workspace.
@@ -985,42 +960,6 @@ export function App() {
     }
   }, [notify, selectOnly]);
 
-  /** Restores one of the automatic snapshots taken before a destructive step. */
-  const handleRestoreSnapshot = useCallback(
-    async (id: string) => {
-      const ok = await dialog.confirm({
-        title: t('settings.restoreSnapshotTitle'),
-        message: t('settings.restoreSnapshotMessage'),
-        confirmLabel: t('workspace.restoreConfirm'),
-        danger: true,
-      });
-      if (!ok) return;
-      try {
-        const result = await restoreFromSnapshot(id);
-        selectOnly(null);
-        refreshSnapshots();
-        notify(
-          t('workspace.restored', {
-            workspaces: result.workspaces,
-            nodes: result.nodes,
-            docs: result.docs,
-          }),
-        );
-      } catch (error) {
-        notify(error instanceof Error ? error.message : t('workspace.readFailed'));
-      }
-    },
-    [dialog, notify, refreshSnapshots, selectOnly],
-  );
-
-  // A manual snapshot is the user's own safety point, separate from the ones a
-  // window close writes automatically.
-  const handleManualSnapshot = useCallback(async () => {
-    await saveAutoSnapshot('manual');
-    refreshSnapshots();
-    notify(t('settings.snapshotSaved'));
-  }, [notify, refreshSnapshots]);
-
   const handleCollapseAll = useCallback(async () => {
     for (const node of nodes) {
       if (node.type === 'folder' && !node.collapsed) {
@@ -1068,9 +1007,6 @@ export function App() {
         onImportWorkspaceZip={() => void handleImportWorkspaceZip()}
         onExportBackup={() => void handleExportBackup()}
         onImportBackup={() => void handleImportBackup()}
-        onSnapshot={() => void handleManualSnapshot()}
-        snapshots={autoSnapshots}
-        onRestoreSnapshot={(id) => void handleRestoreSnapshot(id)}
         onPinActiveTab={pinActiveTab}
       />
 

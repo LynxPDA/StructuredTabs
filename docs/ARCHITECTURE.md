@@ -39,7 +39,7 @@ Dexie (IndexedDB) with six tables:
 | `nodes` | `id` | The tree: folders, tab rows and note rows, in one table with a `type` discriminant. |
 | `docs` | `id` | Note bodies. Separate from `nodes` so the tree query never loads markdown. |
 | `bindings` | `tabId` | Which browser tab a node currently is. Derived data, always rebuildable. |
-| `meta` | `key` | Settings and the automatic snapshots. |
+| `meta` | `key` | Settings. |
 | `jiraConnections` | `id` | Jira credentials. Deliberately outside the backup. |
 
 Invariants that the schema cannot express and the code must maintain:
@@ -118,7 +118,7 @@ Two different operations, often confused:
 | Action | File | Effect |
 | --- | --- | --- |
 | Export workspace | ZIP with `structuredtabs-workspace.json` plus `.md` files | Obsidian-friendly; importing always creates a **new** workspace next to the existing ones. |
-| Full backup | ZIP or JSON with `structuredtabs-backup.json` | Replaces the whole database after writing a safety snapshot. |
+| Full backup | ZIP or JSON with `structuredtabs-backup.json` | Replaces the whole database, after an explicit confirmation. |
 
 Neither carries `bindings` (tab ids are meaningless after a restart or on another machine) or `jiraConnections` (tokens). A restore validates the entire file with `parseBackup` before writing the first row, and marks every restored tab row `saved`.
 

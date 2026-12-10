@@ -15,12 +15,10 @@ const fake = new FakeBrowser();
 type DbModule = typeof import('@/lib/db');
 type ActionsModule = typeof import('@/lib/actions');
 type SyncModule = typeof import('@/lib/tab-sync');
-type SnapshotsModule = typeof import('@/lib/snapshots');
 
 let db: DbModule['db'];
 let actions: ActionsModule;
 let sync: SyncModule;
-let snapshots: SnapshotsModule;
 let workspaceId: string;
 
 beforeEach(async () => {
@@ -33,7 +31,6 @@ beforeEach(async () => {
     db = (await import('@/lib/db')).db;
     actions = await import('@/lib/actions');
     sync = await import('@/lib/tab-sync');
-    snapshots = await import('@/lib/snapshots');
     await sync.createTabSync();
   }
   await Promise.all([db.nodes.clear(), db.docs.clear(), db.workspaces.clear(), db.bindings.clear()]);
@@ -173,8 +170,12 @@ describe('hasUserMetadata', () => {
   });
 });
 
-describe('snapshot of a closing window', () => {
-  it('is taken once before the burst deletes unpinned rows', async () => {
+describe('a closing window', () => {
+  /*
+   * The row that survives is the one holding something of the user's; the plain
+   * one goes. A tab with a date is work, a tab that is just a page is not.
+   */
+  it('drops the unpinned row and keeps the one with user data', async () => {
     const keep = await actions.createNode({
       workspaceId,
       parentId: null,
@@ -210,51 +211,9 @@ describe('snapshot of a closing window', () => {
     fake.tabs.delete(keepTab.id);
     await fake.onRemoved.emit(keepTab.id, { windowId: 7, isWindowClosing: true });
 
-    await waitFor(async () => (await snapshots.listAutoSnapshots()).length === 1);
-    const [snapshot] = await snapshots.listAutoSnapshots();
-    expect(snapshot?.reason).toBe('window_close');
-    // The temporary row is in the snapshot even though it is gone from the tree.
-    expect(snapshot?.backup.nodes.map((n) => n.title)).toContain('Temporary');
+    await waitFor(async () => (await db.nodes.get(temp.id)) === undefined);
     expect(await db.nodes.get(temp.id)).toBeUndefined();
-  });
-
-  it('restores the structure with fresh ids', async () => {
-    const node = await actions.createNode({
-      workspaceId,
-      parentId: null,
-      type: 'tab',
-      title: 'Lost row',
-      url: 'https://example.com/lost',
-    });
-    const tab = fake.seedTab({
-      windowId: 3,
-      url: 'https://example.com/lost',
-      title: 'Lost row',
-      active: true,
-    });
-    await actions.bindTab(tab.id, node.id, tab);
-
-    await snapshots.saveAutoSnapshot('manual');
-    // A manual deletion after the snapshot is exactly what a restore undoes.
-    await actions.deleteNode(node.id, true);
-    expect(await db.nodes.get(node.id)).toBeUndefined();
-
-    const [snapshot] = await snapshots.listAutoSnapshots();
-    if (!snapshot) throw new Error('snapshot was not written');
-    await snapshots.restoreFromSnapshot(snapshot.id);
-
-    const restored = await db.nodes.where('workspaceId').equals(workspaceId).toArray();
-    // A fresh id: keeping the old one would fail on the second restore.
-    expect(restored.map((n) => n.title)).toContain('Lost row');
-    expect(restored.every((n) => n.type !== 'tab' || n.tabState === 'saved')).toBe(true);
-  });
-
-  it('keeps a ring of three, newest first', async () => {
-    for (let i = 0; i < 7; i += 1) await snapshots.saveAutoSnapshot('manual');
-    const list = await snapshots.listAutoSnapshots();
-    expect(list).toHaveLength(3);
-    const newest = list[0]?.createdAt ?? 0;
-    const oldest = list[2]?.createdAt ?? 0;
-    expect(newest).toBeGreaterThanOrEqual(oldest);
+    // The row with a due date is a bookmark now, not a live tab.
+    expect((await db.nodes.get(keep.id))?.tabState).toBe('saved');
   });
 });

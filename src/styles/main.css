@@ -1190,11 +1190,11 @@ button {
      without a ceiling it simply leaves the sidebar and is clipped mid-word. */
   max-width: calc(100vw - 10px);
   /*
-   * The settings menu grew past the window once snapshots were listed and the
-   * bottom entries became unreachable: the popover is absolutely positioned, so
-   * the panel cannot scroll it into view. The ceiling is measured from the
-   * toolbar the menu hangs off, and the menu scrolls instead of overflowing.
-   * `overscroll-behavior` keeps that scroll from chaining to the tree behind it.
+   * The settings menu can grow past the window and its bottom entries become
+   * unreachable: the popover is absolutely positioned, so the panel cannot
+   * scroll it into view. The ceiling is measured from the toolbar the menu hangs
+   * off, and the menu scrolls instead of overflowing. `overscroll-behavior` keeps
+   * that scroll from chaining to the tree behind it.
    */
   max-height: calc(100vh - 64px);
   overflow-y: auto;

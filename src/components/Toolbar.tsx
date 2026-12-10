@@ -6,7 +6,6 @@ import { createNode } from '@/lib/actions';
 import { saveSettings } from '@/lib/db';
 import { t } from '@/lib/i18n';
 import { quickFilterLabel, type QuickFilter } from '@/lib/useData';
-import type { AutoSnapshot } from '@/lib/snapshots';
 import type { PinActiveTab, Settings, TreeNode, Workspace } from '@/lib/types';
 
 /** Chips are grouped by intent: lifecycle first, then note type, then status. */
@@ -53,9 +52,6 @@ export interface ToolbarProps {
   /** Workspace ZIP: one workspace in and out, never touching the others. */
   onExportWorkspaceZip: () => void;
   onImportWorkspaceZip: () => void;
-  snapshots: AutoSnapshot[];
-  onRestoreSnapshot: (id: string) => void;
-  onSnapshot: () => void;
   /** Pins the active browser tab; disabled when it is already filed. */
   onPinActiveTab: PinActiveTab;
   /** Shows or hides the search row and the filter chips. */
@@ -95,9 +91,6 @@ export function Toolbar(props: ToolbarProps) {
     onOpenJira,
     onExportWorkspaceZip,
     onImportWorkspaceZip,
-    snapshots,
-    onRestoreSnapshot,
-    onSnapshot,
     onPinActiveTab,
     onToggleShowFilter,
     onRefreshAllJira,
@@ -285,13 +278,10 @@ export function Toolbar(props: ToolbarProps) {
               settings={settings}
               activeWorkspace={activeWorkspace}
               containers={containers}
-              snapshots={snapshots}
               onPatch={onPatchSettings}
               onSetWorkspaceContainer={onSetWorkspaceContainer}
               onExportBackup={onExportBackup}
               onImportBackup={onImportBackup}
-              onRestoreSnapshot={onRestoreSnapshot}
-              onSnapshot={onSnapshot}
               onClose={() => setSettingsOpen(false)}
             />
           )}

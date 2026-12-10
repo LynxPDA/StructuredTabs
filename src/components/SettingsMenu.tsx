@@ -9,7 +9,6 @@
 import { useEffect, useRef } from 'react';
 import { Icon } from './Icon';
 import { LANGUAGES, t } from '@/lib/i18n';
-import type { AutoSnapshot } from '@/lib/snapshots';
 import type {
   LanguageSetting,
   NewTabPlacement,
@@ -38,14 +37,10 @@ export interface SettingsMenuProps {
   activeWorkspace: Workspace | undefined;
   /** Firefox containers; empty in Chromium, where the section stays hidden. */
   containers: ContainerOption[];
-  snapshots: AutoSnapshot[];
   onPatch: (patch: Partial<Settings>) => void;
   onSetWorkspaceContainer: (cookieStoreId: string | undefined) => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
-  /** Writes a manual point in the ring buffer. */
-  onSnapshot: () => void;
-  onRestoreSnapshot: (id: string) => void;
   onClose: () => void;
 }
 
@@ -81,13 +76,10 @@ export function SettingsMenu(props: SettingsMenuProps) {
     settings,
     activeWorkspace,
     containers,
-    snapshots,
     onPatch,
     onSetWorkspaceContainer,
     onExportBackup,
     onImportBackup,
-    onSnapshot,
-    onRestoreSnapshot,
     onClose,
   } = props;
 
@@ -181,42 +173,6 @@ export function SettingsMenu(props: SettingsMenuProps) {
       <button type="button" className="menu__item" onClick={run(onImportBackup)}>
         <Icon name="upload" size={12} /> {t('settings.importBackup')}
       </button>
-      <button type="button" className="menu__item" onClick={run(onSnapshot)}>
-        <Icon name="plus" size={12} /> {t('settings.snapshotNow')}
-      </button>
-
-      {/*
-        Automatic snapshots: the tree is the only copy of the user's notes, so
-        the moments that replaced it keep a way back. Only the reason and the size
-        are listed — the payload would not fit in a sidebar popover.
-      */}
-      {snapshots.length > 0 && (
-        <>
-          <div className="menu__label menu__label--sub">{t('settings.snapshots')}</div>
-          {snapshots.map((snapshot) => (
-            <button
-              key={snapshot.id}
-              type="button"
-              className="menu__item menu__item--snapshot"
-              onClick={run(() => onRestoreSnapshot(snapshot.id))}
-              title={t('settings.snapshotHint')}
-            >
-              <Icon name="refresh" size={12} />
-              <span className="menu__item-text">
-                {t(`settings.snapshot.${snapshot.reason}`)}{' '}
-                <span className="menu__sub">
-                  {new Date(snapshot.createdAt).toLocaleTimeString(undefined, {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                  {' · '}
-                  {snapshot.nodes}
-                </span>
-              </span>
-            </button>
-          ))}
-        </>
-      )}
     </div>
   );
 }
