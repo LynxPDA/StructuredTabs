@@ -27,7 +27,9 @@ Three entry points:
 
 The panel is the browser's **native** sidebar (`sidebar_action` on Firefox, `side_panel` on Chromium). Extensions cannot resize it, so the panel is responsive inside whatever width the user drags to. No content-script overlay is used: that would break on `X-Frame-Options`, CSP and internal browser pages.
 
-The workspace's own origin means the note page, the panel and the background worker all talk to the same IndexedDB database, named `structuredtabs`. No messages carry data between them; they read and write the same tables. `lib/sync-channel.ts` only broadcasts "something changed" so a live query re-reads.
+The workspace's own origin means the note page, the panel and the background worker all talk to the same IndexedDB database, named `structuredtabs`. No messages carry data between them; they read and write the same tables. `lib/sync-channel.ts` only broadcasts "something changed" so a live query re-reads, through one shared `BroadcastChannel` per context rather than one per write.
+
+The store asks for persistent storage on boot (`navigator.storage.persist()`). `unlimitedStorage` raises the quota but leaves the store in the default `best-effort` bucket, which the browser may still clear under disk pressure; with the permission in place the request resolves without a prompt.
 
 ## Data model
 
@@ -54,9 +56,9 @@ Invariants that the schema cannot express and the code must maintain:
 
 The background worker is the only place that writes in response to browser events. `lib/actions.ts` holds the same rules for the UI, so both paths go through one set of mutations.
 
-**Tab created.** `tabs.onCreated` may not know the URL yet: both engines can report `about:blank` and deliver the real address in a later `onUpdated`. The opener id is parked in a `pendingCreate` map and the row is built when the URL arrives. Placement follows `settings.newTabPlacement`, read per event so switching the mode needs no restart.
+**Tab created.** `tabs.onCreated` may not know the URL yet: both engines can report `about:blank` and deliver the real address in a later `onUpdated`. The opener id is parked in a `pendingCreate` map, mirrored into `storage.session` because Chromium stops the worker after about thirty seconds of idleness and an in-memory map dies with it, and the row is built when the URL arrives. Placement follows `settings.newTabPlacement`, read per event so switching the mode needs no restart. An address that arrives this way for a tab with no opener and no session value is a bookmark the user reopened, which `adoptReopenedBookmark` handles from `onUpdated` as well.
 
-**Tab updated.** Title, address and favicon follow the live tab for every row of type `tab`, pinned or not. `favIconUrl` arrives on its own event after the page loads, and `changeInfo` does not carry it reliably, so the code reads `tab.favIconUrl` — state, not a diff. A pinned row keeps `binding.lastKnownUrl` up to date so it can reopen where the user left off, but never freezes `node.url` or the title: the pin keeps the row, not the page. Only `customTitle`, typed by a human, outranks the tab.
+**Tab updated.** Title, address and favicon follow the live tab for every row of type `tab`, pinned or not. A `doc` row is the exception and it is load-bearing: its browser tab is this extension's own note page, so copying the tab's address back would make a sleeping note reopen whatever the user navigated to inside it. `favIconUrl` arrives on its own event after the page loads, and `changeInfo` does not carry it reliably, so the code reads `tab.favIconUrl` — state, not a diff. A pinned row keeps `binding.lastKnownUrl` up to date so it can reopen where the user left off, but never freezes `node.url` or the title: the pin keeps the row, not the page. Only `customTitle`, typed by a human, outranks the tab.
 
 **Tab removed.** A row resolves in one of three ways:
 
@@ -85,13 +87,17 @@ GFM tables are the storage format, so merged cells are deliberately absent: Tipt
 `App.tsx` holds the state that spans components (selection, filter, dialogs, the properties card) and passes actions down. `TreePanel` renders rows, `TreeRow` is one row and its expanded card, `InboxPanel` lists unfiled tabs. Everything else is a popover, menu or dialog.
 
 - **Drag and drop** uses Pragmatic DnD. Dropping in the middle third of a row re-parents, the outer thirds reorder. Between the panel and the note page there is no shared DnD state, so a native `dataTransfer` payload carries the node id.
-- **Popovers** are rendered through `createPortal` into `document.body` with coordinates from the anchor's `getBoundingClientRect`, flipping left and up when space runs out. Positioning them in flow with CSS ties them to the wrong box and they get clipped by ancestors.
+- **Popovers** are rendered through `createPortal` into `document.body` with coordinates from the anchor's `getBoundingClientRect`, flipping left and up when space runs out. Positioning them in flow with CSS ties them to the wrong box and they get clipped by ancestors. See [Popovers](#popovers).
 - **Dialogs** are ours (`useDialog`), never `window.confirm`: Firefox remembers "never ask again" for native dialogs forever, so one tick would break every deletion.
 - **Theming** is `color-scheme: light dark` plus one `@media (prefers-color-scheme: dark)` block that only redefines variables. There are no separate themes to maintain, and no literal colours in components — only the variables in `:root`.
 - **Icon sizing follows one scale.** A 16px glyph in a 28px square with 2px between them is Material's compact density: steps of four, a target big enough to hit, and a bar that stays one row. Anything smaller reads as a row of dots rather than a set of tools, which is what the note toolbar looked like at 13px in a 22px button.
 - **Focus rings are `:focus-visible` only.** A mouse click should not outline the button it pressed. Screenshots need the ring removed explicitly, because a scripted click counts as keyboard focus in Chromium.
 - **Strings** go through `t()` from `lib/i18n.ts`. Both dictionaries are typed by one `TranslationKey` union, so a key present in one language only is a compile error rather than a blank label at runtime. Manifest strings use `_locales/{en,ru}/messages.json` instead, because Chrome substitutes them before any script runs.
 - **Each document resolves the language itself.** The panel and the note page are separate documents with separate `navigator.language` values, so a choice stored in `settings.language` is applied by both, not inherited from whoever opened the other. `'auto'` reads the browser locale; an explicit choice wins on every page.
+
+## Popovers
+
+Every floating panel — the accent palette, the month grid, the table menus — is rendered with `createPortal` into `document.body` and placed from its anchor's `getBoundingClientRect()`, re-measuring on scroll and resize and flipping at the right and bottom edges. Parented to the row or the card, they were clipped by the scrolling tree and the properties pane, which have a reason to hide what sticks out of them.
 
 ## Jira
 
