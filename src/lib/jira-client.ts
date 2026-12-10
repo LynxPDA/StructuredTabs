@@ -2,9 +2,10 @@
  * Jira Server / Data Center REST client.
  *
  * Targets the v2 REST API, which is what on-premise installations expose; Cloud
- * uses v3 with a different auth story and is out of scope. Three auth modes are
- * supported because on-prem setups differ: the browser session (SSO cookies),
- * a personal access token, and basic auth.
+ * uses v3 with a different auth story and is out of scope. Two auth modes are
+ * supported because on-prem setups differ: the browser session (SSO cookies)
+ * and a personal access token. A password never enters the extension, so there
+ * is no user-and-password mode.
  *
  * The client never throws for an expected HTTP status — it returns a typed
  * failure with a localized message, because every caller has to show it anyway.
@@ -13,7 +14,14 @@
 import { permissionsApi } from './browser-api';
 import { t } from './i18n';
 
-export type JiraAuthMode = 'session' | 'pat' | 'basic';
+/**
+ * How to prove who is asking.
+ *
+ * There is no user-and-password mode on purpose: a password would have to be
+ * stored in the database and carried in a header on every request, and a
+ * personal access token does the same job while being revocable and scoped.
+ */
+export type JiraAuthMode = 'session' | 'pat';
 
 export interface JiraConnection {
   id: string;
@@ -22,8 +30,6 @@ export interface JiraConnection {
   authMode: JiraAuthMode;
   /** Personal access token; stored locally, never exported. */
   pat?: string;
-  basicUser?: string;
-  basicSecret?: string;
 }
 
 export interface JiraIssue {
@@ -87,14 +93,6 @@ export function hostPermissionPattern(baseUrl: string): string {
 function authHeaders(connection: JiraConnection): Record<string, string> {
   if (connection.authMode === 'pat' && connection.pat) {
     return { Authorization: `Bearer ${connection.pat}` };
-  }
-  if (connection.authMode === 'basic' && connection.basicUser) {
-    const raw = `${connection.basicUser}:${connection.basicSecret ?? ''}`;
-    // `btoa` needs latin1; a Cyrillic password would throw without this.
-    const bytes = new TextEncoder().encode(raw);
-    let binary = '';
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    return { Authorization: `Basic ${btoa(binary)}` };
   }
   return {};
 }
