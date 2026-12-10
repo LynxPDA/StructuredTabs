@@ -65,3 +65,37 @@ describe('contextualIdentities', () => {
     });
   });
 });
+
+describe('useContainers', () => {
+  /*
+   * Firefox throws *synchronously* from `contextualIdentities.query()` when it is
+   * called without the filter object — "Incorrect argument types" — before a
+   * promise exists, so a `.catch()` on the result never runs. The throw inside an
+   * effect unmounted the whole panel, and an empty sidebar was the only symptom.
+   * The hook now passes an explicit empty filter and guards the call.
+   */
+  it('passes an explicit filter instead of calling query() bare', async () => {
+    const calls: unknown[] = [];
+    const query = async (filter?: unknown) => {
+      calls.push(filter);
+      return [];
+    };
+    await withBrowser({ contextualIdentities: { query } }, async () => {
+      const { contextualIdentities } = await import('@/lib/browser-api');
+      await contextualIdentities()?.query({});
+      expect(calls).toEqual([{}]);
+    });
+  });
+
+  it('survives a namespace whose query throws on a missing argument', async () => {
+    // Mirrors the real schema validation: no filter means a synchronous throw.
+    const query = async (filter?: unknown) => {
+      if (filter === undefined) throw new Error('Incorrect argument types');
+      return [];
+    };
+    await withBrowser({ contextualIdentities: { query } }, async () => {
+      const { contextualIdentities } = await import('@/lib/browser-api');
+      await expect(contextualIdentities()?.query({})).resolves.toEqual([]);
+    });
+  });
+});

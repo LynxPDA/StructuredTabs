@@ -239,15 +239,26 @@ export function useContainers(): ContextualIdentity[] {
     const api = contextualIdentities();
     if (!api) return;
     let cancelled = false;
-    api
-      .query()
-      .then((list) => {
-        if (!cancelled) setContainers(list);
-      })
-      .catch(() => {
-        // Containers may be disabled by preference; an empty list is enough.
-        if (!cancelled) setContainers([]);
-      });
+    /*
+     * `query()` with no argument throws *synchronously* in Firefox ("Incorrect
+     * argument types"), before a promise exists — so a `.catch()` never sees it,
+     * and an uncaught throw inside an effect unmounts the whole panel. That is
+     * exactly what an empty tree looked like: a blank sidebar. The call takes an
+     * explicit empty filter and sits inside `try`.
+     */
+    try {
+      void api
+        .query({})
+        .then((list) => {
+          if (!cancelled) setContainers(list);
+        })
+        .catch(() => {
+          // Containers may be disabled by preference; an empty list is enough.
+          if (!cancelled) setContainers([]);
+        });
+    } catch {
+      setContainers([]);
+    }
     return () => {
       cancelled = true;
     };
