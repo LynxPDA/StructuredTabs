@@ -629,12 +629,6 @@ export async function markTabSaved(nodeId: string): Promise<void> {
   await db.nodes.update(nodeId, { tabState: 'saved', updatedAt: Date.now() });
 }
 
-export async function saveOrderForNode(nodeId: string): Promise<void> {
-  const node = await db.nodes.get(nodeId);
-  if (!node) return;
-  await db.nodes.update(nodeId, { order: node.order, updatedAt: Date.now() });
-}
-
 /**
  * Adds `cookieStoreId` to a `tabs.create` payload.
  *

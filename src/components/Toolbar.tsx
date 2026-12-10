@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import { SettingsMenu, type ContainerOption } from './SettingsMenu';
 import { WorkspaceMenu } from './WorkspaceMenu';
-import { createNode } from '@/lib/actions';
 import { saveSettings } from '@/lib/db';
 import { t } from '@/lib/i18n';
 import { quickFilterLabel, type QuickFilter } from '@/lib/useData';
-import type { PinActiveTab, Settings, TreeNode, Workspace } from '@/lib/types';
+import type { PinActiveTab, Settings, Workspace } from '@/lib/types';
 
 /** Chips are grouped by intent: lifecycle first, then note type, then status. */
 const FILTER_GROUPS: ReadonlyArray<{
@@ -101,6 +100,8 @@ export function Toolbar(props: ToolbarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  /** Set by `/` so the field is focused on open, not on every panel mount. */
+  const focusSearch = useRef(false);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -112,17 +113,25 @@ export function Toolbar(props: ToolbarProps) {
       if (event.key === '/' && !typing) {
         event.preventDefault();
         // The field only exists while the filter row is open.
+        focusSearch.current = true;
         if (!settings.showFilter) void saveSettings({ showFilter: true });
-        searchRef.current?.focus();
+        else searchRef.current?.focus();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [settings.showFilter]);
 
-  // `/` opens the search row; focus it once React has mounted the input.
+  /*
+   * Only a `/` press focuses the field. Focusing whenever the filter row is open
+   * meant that a profile which had left it open put the caret in the search box
+   * on every panel mount, so the first keystroke of the day went there instead of
+   * into a rename field the user had just opened.
+   */
   useEffect(() => {
-    if (settings.showFilter) searchRef.current?.focus();
+    if (!settings.showFilter || !focusSearch.current) return;
+    focusSearch.current = false;
+    searchRef.current?.focus();
   }, [settings.showFilter]);
 
   return (
@@ -343,14 +352,4 @@ export function Toolbar(props: ToolbarProps) {
       )}
     </header>
   );
-}
-
-/** Adds a folder at the root of the workspace. */
-export async function addRootFolder(workspaceId: string): Promise<TreeNode> {
-  return createNode({
-    workspaceId,
-    parentId: null,
-    type: 'folder',
-    title: t('node.defaultFolder'),
-  });
 }

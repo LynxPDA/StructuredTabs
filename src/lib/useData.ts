@@ -95,10 +95,6 @@ export function useBoundNodeId(tabId: number | null | undefined): string | null 
   );
 }
 
-export function useBoundTabCount(): number {
-  return useLiveQuery<number>(() => db.bindings.count(), []) ?? 0;
-}
-
 export interface TreeModel {
   roots: TreeNode[];
   childrenOf: (parentId: string | null) => TreeNode[];

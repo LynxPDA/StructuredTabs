@@ -855,11 +855,12 @@ export function App() {
         })();
       },
     };
-  }, [activeTabId, adoptTab, boundTabIds, creationSpot]);
+  }, [activeTabId, adoptTab, boundTabIds, creationSpot, workspaceId]);
 
   /**
-   * Downloads the whole database as JSON. A blob URL keeps the file inside the
-   * browser: no host permission and no download API are needed.
+   * Saves the whole database as a ZIP: `structuredtabs-backup.json` inside, plus
+   * one human-readable folder tree with the notes as `.md` files. A blob URL keeps
+   * the file inside the browser: no host permission and no download API involved.
    */
   const handleExportBackup = useCallback(async () => {
     const { data } = await buildBackupZip();
@@ -893,7 +894,7 @@ export function App() {
       danger: true,
     });
     if (!ok) return;
-    const result = await restoreBackup(parseBackup(parsed));
+    const result = await restoreBackup(parsed);
     /*
      * Restored rows come back unbindable by design, but the pages they name may be
      * open in this window right now — that is the normal case when the backup came

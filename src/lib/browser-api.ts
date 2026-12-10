@@ -98,9 +98,6 @@ export function toolbarAction(): ActionApi | undefined {
   return (browser as unknown as { browserAction?: ActionApi }).browserAction;
 }
 
-export const isFirefoxRuntime: boolean =
-  typeof navigator !== 'undefined' && navigator.userAgent.includes('Firefox');
-
 export interface PermissionsApi {
   contains: (permissions: { origins?: string[] }) => Promise<boolean>;
   request: (permissions: { origins?: string[] }) => Promise<boolean>;
