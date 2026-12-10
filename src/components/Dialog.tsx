@@ -129,8 +129,8 @@ export function Dialog({ request, onResolve }: DialogProps) {
         return;
       }
       if (event.key !== 'Enter') return;
-      event.preventDefault();
       if (request.kind === 'prompt') {
+        event.preventDefault();
         const trimmed = draft.trim();
         if (trimmed) onResolve(trimmed);
         return;
@@ -138,9 +138,12 @@ export function Dialog({ request, onResolve }: DialogProps) {
       /*
        * A choice has no default answer: `onResolve(true)` is not one of its values
        * and the caller reads it as a cancellation, so pressing Enter in the detach
-       * dialog silently did nothing. Let the focused button handle the key instead.
+       * dialog silently did nothing. The focused button handles the key instead —
+       * and it only does when the event is not cancelled, which is why the
+       * `preventDefault` above is scoped to prompts.
        */
       if (request.kind === 'choice') return;
+      event.preventDefault();
       onResolve(true);
     };
     window.addEventListener('keydown', onKey);

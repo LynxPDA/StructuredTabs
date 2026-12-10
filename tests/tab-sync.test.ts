@@ -39,6 +39,40 @@ async function startSync(): Promise<void> {
   await sync.createTabSync();
 }
 
+describe('events that arrive while the worker is still booting', () => {
+  /*
+   * Chromium wakes a sleeping service worker *because* of a tab event, so the
+   * first event after a wake lands while `reconcileBindings` is still running.
+   *
+   * It has to be the first block in this file and it must not call `startSync()`:
+   * the module-level promise has to still be in flight for the window to exist at
+   * all. Every later block awaits the singleton first, which closes it.
+   */
+  it('still closes the row of a tab removed during the boot pass', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Temporary',
+      url: 'https://boot.example/',
+    });
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: 'https://boot.example/',
+      title: 'Temporary',
+      active: true,
+    });
+    await actions.bindTab(tab.id, node.id, tab);
+
+    // Neither awaited on purpose: the removal is fired inside the boot window.
+    const booting = sync.createTabSync();
+    const closing = fake.closeTab(tab.id);
+    await booting;
+    await closing;
+    await waitFor(async () => (await db.nodes.get(node.id)) === undefined);
+  });
+});
+
 describe('tab lifecycle', () => {
   it('does not create nodes for tabs that stay in the Inbox', async () => {
     await startSync();
@@ -583,37 +617,6 @@ describe('moving a row', () => {
     const ordered = rows.sort((a, b) => (a.order < b.order ? -1 : 1));
     expect(ordered[0]?.id).toBe(second.id);
     expect(fake.tabOrder(1)).toEqual([firstTab.id, secondTab.id]);
-  });
-});
-
-describe('events that arrive while the worker is still booting', () => {
-  /*
-   * Chromium wakes a sleeping service worker *because* of a tab event, so the
-   * first event after a wake always lands during `reconcileBindings`. Dropping it
-   * with an early `return` left a closed tab's row on screen until something else
-   * happened to trigger a refresh.
-   */
-  it('still closes the row of a tab removed during the boot pass', async () => {
-    const node = await actions.createNode({
-      workspaceId,
-      parentId: null,
-      type: 'tab',
-      title: 'Temporary',
-      url: 'https://boot.example/',
-    });
-    const tab = fake.seedTab({
-      windowId: 1,
-      url: 'https://boot.example/',
-      title: 'Temporary',
-      active: true,
-    });
-    await actions.bindTab(tab.id, node.id, tab);
-
-    // No `await` on purpose: the removal is fired while the sync pass is starting.
-    const closing = fake.closeTab(tab.id);
-    await startSync();
-    await closing;
-    await waitFor(async () => (await db.nodes.get(node.id)) === undefined);
   });
 
   /*

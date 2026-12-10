@@ -204,6 +204,32 @@ async function setSessionNodeId(tabId: number, nodeId: string): Promise<void> {
 
 let syncPromise: Promise<void> | null = null;
 
+/**
+ * True once the boot pass has finished.
+ *
+ * A module-level flag, not a local of `createTabSync`. `onRemoved` used to pass its
+ * own captured copy into the queued task, so a tab closed during boot was still
+ * skipped *after* the wait — the value had been frozen before the boot pass that
+ * the task was waiting for.
+ */
+let ready = false;
+
+/**
+ * Tabs whose close event has arrived but not been handled yet.
+ *
+ * The reconcile pass reads the tab list itself, so a tab that closes between that
+ * read and the queued task looks gone to the pass. Without this set the pass would
+ * drop the binding as stale and settle nothing: the row of an unpinned tab stayed
+ * on screen, and a pinned one was marked closed without running the rule that keeps
+ * user work.
+ */
+const removalsQueued = new Set<number>();
+
+/** Tab ids whose close is already waiting for the boot pass. */
+function pendingRemovals(): ReadonlySet<number> {
+  return removalsQueued;
+}
+
 /** Serialises removals so the first one settles before the next begins. */
 let removeQueue: Promise<void> = Promise.resolve();
 
@@ -220,7 +246,6 @@ function enqueueRemove(task: () => Promise<void>): Promise<void> {
  */
 export function createTabSync(): Promise<void> {
   if (syncPromise) return syncPromise;
-  let ready = false;
 
   const init = async () => {
     await loadPending();
@@ -274,7 +299,8 @@ export function createTabSync(): Promise<void> {
   /* ---------------- Tab removed ---------------- */
   browser.tabs.onRemoved.addListener((tabId) => {
     dropPending(tabId);
-    void enqueueRemove(() => handleTabRemoved(tabId, ready));
+    removalsQueued.add(tabId);
+    void enqueueRemove(() => handleTabRemoved(tabId));
   });
 
   /* ---------------- Window removed ---------------- */
@@ -473,8 +499,9 @@ export function createTabSync(): Promise<void> {
  * nothing of the user's: a tab with a title, dates, labels or a note is work,
  * and closing a window must not take it away.
  */
-async function handleTabRemoved(tabId: number, ready: boolean): Promise<void> {
+async function handleTabRemoved(tabId: number): Promise<void> {
   await syncPromise;
+  removalsQueued.delete(tabId);
   if (!ready) return;
 
   const binding = await db.bindings.get(tabId);
@@ -558,6 +585,18 @@ export async function reconcileBindings(): Promise<void> {
     tabs.filter((t) => t.id != null).map((t) => [t.id as number, t]),
   );
 
+  /*
+   * A tab whose removal is already waiting for this very pass is not a tab that
+   * disappeared: `handleTabRemoved` will settle it in a moment, and stealing its
+   * binding here leaves that task with nothing to act on.
+   *
+   * This is the whole of the "closed during boot" case. Chromium wakes the worker
+   * *because* of the close, so the binding is still on disk when the pass reads it,
+   * and a plain stale sweep would delete it and settle nothing — the row stayed on
+   * screen until something else refreshed the panel.
+   */
+  const settling = pendingRemovals();
+
   // Remember what each node was last seen on before the stale rows are dropped.
   const previousByNodeId = new Map(bindings.map((binding) => [binding.nodeId, binding]));
 
@@ -569,7 +608,9 @@ export async function reconcileBindings(): Promise<void> {
    * binding, so a browser restart with a full tree took seconds — and this pass
    * runs on every service-worker boot, every time the panel is opened.
    */
-  const stale = bindings.filter((binding) => !openByTabId.has(binding.tabId));
+  const stale = bindings.filter(
+    (binding) => !openByTabId.has(binding.tabId) && !settling.has(binding.tabId),
+  );
   if (stale.length) {
     await db.transaction('rw', db.bindings, db.nodes, async () => {
       const staleNodeIds = stale.map((binding) => binding.nodeId);
@@ -586,8 +627,7 @@ export async function reconcileBindings(): Promise<void> {
 
   // Reattach unbound open tabs to previously-active nodes by URL.
   const boundTabIds = new Set(await db.bindings.toCollection().primaryKeys());
-  const freeTabs = tabs.filter((t) => t.id != null && !boundTabIds.has(t.id));
-  // A row with a binding before the restart was a live tab and is reattached
+  const freeTabs = tabs.filter((t) => t.id != null && !boundTabIds.has(t.id));  // A row with a binding before the restart was a live tab and is reattached
   // here even though the stale-binding pass just marked it `saved`. A sleeping
   // bookmark is not a candidate: its address showing up in the strip is the user
   // opening the bookmark again, which `adoptReopenedBookmark` owns instead.

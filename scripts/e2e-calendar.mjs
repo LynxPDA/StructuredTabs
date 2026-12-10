@@ -249,9 +249,9 @@ try {
     if (!calendar) return null;
     const box = calendar.getBoundingClientRect();
     return {
+      left: Math.round(box.left),
       right: Math.round(box.right),
       viewWidth: window.innerWidth,
-      flipped: calendar.classList.contains('is-flipped-x'),
     };
   });
   check(
