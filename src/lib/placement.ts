@@ -15,6 +15,12 @@ export interface CreationSpot {
  * used to be a fallback here, so with an empty selection every new folder landed
  * inside whichever tab happened to be open and a second root folder could not be
  * created at all.
+ *
+ * A row that mirrors a Jira issue is never an anchor either. Its children are
+ * the query's, so "beside this issue" would put a hand-made row inside the
+ * response block, between two issues the next refresh reorders — and inside the
+ * issue itself is worse. Such a row stands for its folder: the new row goes to
+ * the folder's own zone, above the block.
  */
 export function creationSpotFor(
   nodes: readonly TreeNode[],
@@ -26,5 +32,6 @@ export function creationSpotFor(
   const anchor = selected.length === 1 ? selected[0] : undefined;
   if (!anchor) return { parentId: null };
   if (anchor.type === 'folder') return { parentId: anchor.id };
+  if (anchor.jiraIssue) return { parentId: anchor.parentId };
   return { parentId: anchor.parentId, afterId: anchor.id };
 }

@@ -838,4 +838,35 @@ describe('syncJiraFolder edge cases', () => {
     expect(await actions.moveNodes([parent.id, child.id], child.id)).toBe(0);
     expect((await db.nodes.get(parent.id))?.parentId).toBeNull();
   });
+
+  /*
+   * A row inside the block has no honest position: a refresh rewrites the order
+   * around it, and an issue leaving the query takes the row with it. The guard
+   * sits in `createNode`, so no caller can reintroduce the case by passing an
+   * issue id as the parent.
+   */
+  it('never creates a hand-made row inside an issue', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+    const issueRow = (await db.nodes.where('parentId').equals(folderId).toArray()).find(
+      (node) => node.jiraIssue,
+    )!;
+
+    const note = await actions.createNode({
+      workspaceId,
+      parentId: issueRow.id,
+      type: 'doc',
+      title: 'Note',
+    });
+
+    expect(note.parentId).toBe(folderId);
+    const ordered = (await db.nodes.where('parentId').equals(folderId).toArray()).sort((a, b) =>
+      compareOrder(a.order, b.order),
+    );
+    // Above the block, not between the issues.
+    expect(ordered.map((node) => node.title)).toEqual(['Note', 'AT-1 — Summary AT-1']);
+  });
 });

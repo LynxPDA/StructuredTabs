@@ -340,15 +340,18 @@ button {
  * Two zones, one folder: notes and subfolders above, the Jira block below. The
  * separator is the only thing that says where one ends, so it has to read as a
  * boundary rather than as another row — hence the hairlines and the small caps.
+ * Its indent arrives as `margin-left`, set by the panel to the depth of the issues
+ * it introduces, so the bar starts where the block does.
  */
 .jira-bundle-sep {
   display: flex;
-  width: 100%;
+  width: auto;
   align-items: center;
   gap: 4px;
   padding-top: 5px;
   padding-right: 8px;
   padding-bottom: 5px;
+  padding-left: 4px;
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   background: var(--bg-alt);
@@ -358,6 +361,17 @@ button {
   letter-spacing: 0.04em;
   text-align: left;
   text-transform: uppercase;
+}
+
+/*
+ * The closing hairline of the block. Without it the next folder in the column
+ * reads as the last issue's sibling, and a long block has no visible end.
+ */
+.jira-bundle-end {
+  height: 1px;
+  margin-top: 3px;
+  margin-bottom: 3px;
+  background: var(--border);
 }
 
 .jira-bundle-sep:hover {

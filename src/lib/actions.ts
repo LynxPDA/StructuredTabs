@@ -100,18 +100,42 @@ const DEFAULT_TITLE_KEYS: Record<NodeType, TranslationKey> = {
   tab: 'node.defaultTab',
 };
 
+/**
+ * The nearest ancestor that may hold hand-made rows.
+ *
+ * An issue row is a card for a Jira issue, and its children belong to the query.
+ * Handing back its parent is the same redirection the drop targets and the create
+ * buttons already apply, done once here so no caller can put a row inside the
+ * block by passing the wrong id.
+ */
+async function folderParentFor(parentId: string): Promise<string | null> {
+  const parent = await db.nodes.get(parentId);
+  if (!parent) return null;
+  return parent.jiraIssue ? parent.parentId : parent.id;
+}
+
 export async function createNode(input: CreateNodeInput): Promise<TreeNode> {
   const now = Date.now();
+  /*
+   * Rows live in a folder's own zone or at the root, never inside an issue.
+   *
+   * The block mirrors the query in composition *and* order, so a hand-made row
+   * under an issue has no honest position: a refresh would keep rewriting the
+   * order around it, and an issue leaving the query would drag the row out with
+   * it. Every caller already resolves the spot to the folder — this is the
+   * guard that keeps a new path from reintroducing the case.
+   */
+  const parentId = input.parentId ? await folderParentFor(input.parentId) : null;
   /*
    * A folder that mirrors a query keeps its hand-made rows above the Jira block,
    * so a new row goes in front of the first issue rather than under the list.
    */
-  const order = input.order ?? (await orderForManualAppend(input.workspaceId, input.parentId));
+  const order = input.order ?? (await orderForManualAppend(input.workspaceId, parentId));
 
   const node: TreeNode = {
     id: uid(),
     workspaceId: input.workspaceId,
-    parentId: input.parentId,
+    parentId,
     type: input.type,
     order,
     title: input.title ?? t(DEFAULT_TITLE_KEYS[input.type]),

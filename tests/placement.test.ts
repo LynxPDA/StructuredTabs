@@ -77,4 +77,24 @@ describe('creationSpotFor', () => {
   it('never anchors on a node that is merely open in the browser', () => {
     expect(creationSpotFor(nodes, new Set())).toEqual({ parentId: null });
   });
+
+  /*
+   * A block row is a card for a Jira issue: its children belong to the query, and
+   * a hand-made row dropped "beside this issue" would sit inside the response
+   * between two rows the next refresh reorders.
+   */
+  it('sends a new row to the folder, never into an issue', () => {
+    const withIssue = [
+      node('jira-folder'),
+      node('issue-1', {
+        parentId: 'jira-folder',
+        type: 'tab',
+        url: 'https://jira.example/browse/AT-1',
+        jiraIssue: { key: 'AT-1', folderNodeId: 'jira-folder' },
+      }),
+    ];
+    expect(creationSpotFor(withIssue, new Set(['issue-1']))).toEqual({
+      parentId: 'jira-folder',
+    });
+  });
 });

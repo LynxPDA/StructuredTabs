@@ -410,8 +410,14 @@ export function TreePanel(props: TreePanelProps) {
     return next;
   };
 
-  const jiraBlockStart = (parent: TreeNode, children: TreeNode[]): TreeNode | undefined =>
-    parent.jira ? children.find((child) => child.jiraIssue) : undefined;
+  /*
+   * The issues of one folder, in order. The block is a contiguous run at the end
+   * of the folder's children — that is the model's invariant, not a guess.
+   */
+  const jiraBlockOf = (children: TreeNode[]) => {
+    const issues = children.filter((child) => child.jiraIssue);
+    return { first: issues[0], count: issues.length };
+  };
 
   const renderNode = (node: TreeNode, depth: number) => {
     if (rowRefs.has(node.id)) return;
@@ -469,29 +475,56 @@ export function TreePanel(props: TreePanelProps) {
     const forceExpand = visible !== null && children.some((child) => visible.has(child.id));
     if (isCollapsed && !forceExpand) return;
 
-    const blockStart = jiraBlockStart(node, children);
-    const blockCount = children.filter((child) => child.jiraIssue).length;
-    if (blockStart && blockCount) {
-      const collapsed = jiraCollapsed.has(node.id);
-      rows.push(
-        <button
-          key={`jira-sep-${node.id}`}
-          type="button"
-          className={`jira-bundle-sep${collapsed ? ' is-collapsed' : ''}`}
-          style={{ paddingLeft: 8 + depth * 14 }}
-          aria-expanded={!collapsed}
-          title={t('tree.jiraBlockToggle')}
-          onClick={() => setJiraCollapsed((current) => toggleInSet(current, node.id))}
-        >
-          <Icon name="chevron" size={10} className={collapsed ? undefined : 'is-open'} />
-          <span className="jira-bundle-sep__label">{t('tree.jiraBlock', { count: blockCount })}</span>
-        </button>,
-      );
+    /*
+     * Children come in order, and the block is a contiguous run at the end of
+     * that order. The separator is emitted where the run begins, not before every
+     * child: drawn up front it sat above the folder's own notes and said the
+     * opposite of the truth. It is drawn even when the block is folded shut —
+     * it is the only control that opens it again.
+     */
+    const collapsed = jiraCollapsed.has(node.id);
+    const block = jiraBlockOf(children);
+    let separatorDrawn = false;
+    for (const child of children) {
+      if (child.jiraIssue) {
+        if (!separatorDrawn) {
+          separatorDrawn = true;
+          rows.push(
+            <button
+              key={`jira-sep-${node.id}`}
+              type="button"
+              className={`jira-bundle-sep${collapsed ? ' is-collapsed' : ''}`}
+              style={{ marginLeft: 4 + (depth + 1) * 14 }}
+              aria-expanded={!collapsed}
+              title={t('tree.jiraBlockToggle')}
+              onClick={() => setJiraCollapsed((current) => toggleInSet(current, node.id))}
+            >
+              <Icon name="chevron" size={10} className={collapsed ? undefined : 'is-open'} />
+              <span className="jira-bundle-sep__label">
+                {t('tree.jiraBlock', { count: block.count })}
+              </span>
+            </button>,
+          );
+        }
+        if (collapsed) continue;
+      }
+      renderNode(child, depth + 1);
     }
 
-    for (const child of children) {
-      if (child.jiraIssue && jiraCollapsed.has(node.id)) continue;
-      renderNode(child, depth + 1);
+    /*
+     * The block ends where the folder's children end, and nothing else says so:
+     * the separator above is easy to lose track of in a long list, and the next
+     * folder below then looks like the last issue's sibling.
+     */
+    if (block.first) {
+      rows.push(
+        <div
+          key={`jira-end-${node.id}`}
+          className="jira-bundle-end"
+          style={{ marginLeft: 4 + (depth + 1) * 14 }}
+          aria-hidden="true"
+        />,
+      );
     }
   };
 
