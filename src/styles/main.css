@@ -375,10 +375,23 @@ button {
 .jira-bundle-sep::after {
   content: '';
   flex: 1 1 auto;
+  /*
+   * A border, not a 1px-tall background — and the same for the closing rule.
+   *
+   * A 1px background is painted wherever its box lands, and centring it in a flex
+   * line puts it on a half pixel. At a fractional scale (1.25, 1.5) that half
+   * pixel spreads the rule across two device rows, so the opening line rendered
+   * twice as thick as the closing one, which is positioned from the top and hit a
+   * whole pixel. Borders are snapped to the device grid at every scale, so both
+   * rules stay one row. The offset is 7px: padding-top is 3px and the line box is
+   * 14px, which keeps the rule where centring used to put it.
+   */
+  align-self: flex-start;
   min-width: 12px;
-  height: 1px;
+  height: 0;
+  margin-top: 7px;
   margin-left: 4px;
-  background: var(--border-strong);
+  border-top: 1px solid var(--border-strong);
 }
 
 /* Drop indicator when a row or Inbox tab is dragged onto the separator to land
@@ -408,14 +421,15 @@ button {
   margin-right: 12px;
 }
 
+/* A border here too: see `.jira-bundle-sep::after` for why. */
 .jira-bundle-end::after {
   content: '';
   position: absolute;
   left: 0;
   right: 0;
   top: 4px;
-  height: 1px;
-  background: var(--border-strong);
+  height: 0;
+  border-top: 1px solid var(--border-strong);
 }
 
 /* Same blue rule as `.drop-after` on a row: the row will land under the block. */

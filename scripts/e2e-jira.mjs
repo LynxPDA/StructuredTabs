@@ -364,15 +364,29 @@ try {
       /*
        * The closing rule is painted by `::after` inside a taller grab strip, so
        * the hairline's own thickness comes from the pseudo-element, not from the
-       * element's box.
+       * element's box. The rule is a border rather than a 1px background, because
+       * only a border is snapped to the device grid: a 1px background centred in a
+       * flex line lands on a half pixel and is painted across two device rows at
+       * fractional scales, which made this line look twice as thick as the
+       * opening one. So the thickness is the border width plus the box height.
        */
       endHeight: endEl
-        ? +(parseFloat(getComputedStyle(endEl, '::after').height) || 0).toFixed(1)
+        ? +(
+            (parseFloat(getComputedStyle(endEl, '::after').height) || 0) +
+            (parseFloat(getComputedStyle(endEl, '::after').borderTopWidth) || 0)
+          ).toFixed(1)
         : null,
       endLineWidth: endEl
         ? +(parseFloat(getComputedStyle(endEl, '::after').width) || 0).toFixed(1)
         : null,
       endStripHeight: endBox ? +endBox.height.toFixed(1) : null,
+      // The opening rule is painted the same way: a border on `::after`.
+      sepRuleHeight: sepEl
+        ? +(
+            (parseFloat(getComputedStyle(sepEl, '::after').height) || 0) +
+            (parseFloat(getComputedStyle(sepEl, '::after').borderTopWidth) || 0)
+          ).toFixed(1)
+        : null,
     };
   });
   check(
@@ -406,6 +420,21 @@ try {
     String(block.sepBg),
   );
   check('the closing line is drawn', block.endHeight === 1, `h=${block.endHeight}`);
+  /*
+   * Both rules must be the same weight.
+   *
+   * They were: 1px of `--border-strong` each. What differed was where the paint
+   * landed. The opening rule was a 1px background centred in a flex line, so at a
+   * fractional scale it fell on a half pixel and was spread over two device rows,
+   * while the closing rule started from a whole pixel and stayed one row. On a
+   * 1.25 display the opening line was literally twice as thick. Comparing the two
+   * computed thicknesses here keeps them from drifting apart again.
+   */
+  check(
+    'both rules are the same weight',
+    block.sepRuleHeight !== null && Math.abs(block.sepRuleHeight - block.endHeight) < 0.01,
+    `top=${block.sepRuleHeight} bottom=${block.endHeight}`,
+  );
   check(
     'the closing line spans the block, not the panel',
     block.endLineWidth !== null &&
@@ -423,7 +452,10 @@ try {
     return {
       overflows: tree ? tree.scrollHeight > tree.clientHeight : false,
       height: end
-        ? +(parseFloat(getComputedStyle(end, '::after').height) || 0).toFixed(1)
+        ? +(
+            (parseFloat(getComputedStyle(end, '::after').height) || 0) +
+            (parseFloat(getComputedStyle(end, '::after').borderTopWidth) || 0)
+          ).toFixed(1)
         : null,
     };
   });
