@@ -87,6 +87,8 @@ export interface TreeRowProps {
   dragNodeIds?: readonly string[];
   /** Deletes the whole selection; the panel owns the single confirmation. */
   onDeleteSelected?: () => void;
+  /** Detaches an attached folder from its query, with the panel's own question. */
+  onDetachJira?: (node: TreeNode) => void;
 }
 
 function Favicon({ node, isActive }: { node: TreeNode; isActive: boolean }) {
@@ -160,6 +162,7 @@ export function TreeRow(props: TreeRowProps) {
     onClearSelection,
     dragNodeIds,
     onDeleteSelected,
+    onDetachJira,
   } = props;
 
   const rowRef = useRef<HTMLDivElement>(null);
@@ -212,7 +215,13 @@ export function TreeRow(props: TreeRowProps) {
        * attribute is what the browser acts on. Hence the separate effect below.
        */
       element,
-      canDrag: () => !editing,
+      /*
+       * A row of the Jira block is not the user's to move: its place is the
+       * query's `ORDER BY`, and a drag would be undone by the next refresh. The
+       * native `dragstart` below still fires, so the row can be dropped into a
+       * note page as a link — only tree dragging is off.
+       */
+      canDrag: () => !editing && !node.jiraIssue,
       getInitialData: (): DragSource => ({
         kind: 'node',
         nodeId: node.id,
@@ -222,7 +231,7 @@ export function TreeRow(props: TreeRowProps) {
       onDragStart: () => setDragging(true),
       onDrop: () => setDragging(false),
     });
-  }, [dragNodeIds, editing, node.id, node.workspaceId]);
+  }, [dragNodeIds, editing, node.id, node.jiraIssue, node.workspaceId]);
 
   /**
    * While this row is being renamed it must not be draggable at all.
@@ -270,7 +279,14 @@ export function TreeRow(props: TreeRowProps) {
     if (!element) return;
     return dropTargetForElements({
       element,
+      /*
+       * Nothing lands on or next to a block row: the question "before or after
+       * this issue" has no answer the query would keep, and inside is never right
+       * either. Dropping onto the folder works, and there the row goes above the
+       * block.
+       */
       canDrop: ({ source }) => {
+        if (node.jiraIssue) return false;
         const data = asDragSource(source.data);
         if (data.kind === 'inbox') return canContain;
         return data.nodeId !== node.id;
@@ -280,7 +296,7 @@ export function TreeRow(props: TreeRowProps) {
         position: dropPositionFor(element.getBoundingClientRect(), input.clientY, canContain),
       }),
     });
-  }, [node.id, canContain]);
+  }, [node.id, node.jiraIssue, canContain]);
 
   /**
    * The palette is a popover: a click anywhere else or an Escape must close it.
@@ -551,11 +567,6 @@ export function TreeRow(props: TreeRowProps) {
             Jira
           </span>
         )}
-        {node.jiraIssue?.stale && (
-          <span className="row-jira-error" title={t('tree.jiraStale')}>
-            {t('tree.jiraStale')}
-          </span>
-        )}
         {node.type === 'doc' && <TaskBadge done={node.tasksDone} total={node.tasksTotal} />}
 
         {node.type === 'folder' && totals ? (
@@ -678,7 +689,14 @@ export function TreeRow(props: TreeRowProps) {
                     onConfigureJira(node);
                   }}
                 >
-                  <Icon name={node.jira ? 'sliders' : 'link'} size={12} />
+                  {/*
+                    Never `sliders` here, and never `refresh`: the row already has
+                    a permanent properties button with the first glyph and, once a
+                    query is attached, an update button with the second. Two
+                    identical icons side by side read as a mistake, which is
+                    exactly how this button looked before.
+                  */}
+                  <Icon name={node.jira ? 'settings' : 'link'} size={12} />
                 </button>
               )}
               {node.type !== 'tab' && (
@@ -724,17 +742,24 @@ export function TreeRow(props: TreeRowProps) {
                   <Icon name="close" size={12} />
                 </button>
               )}
-              <button
-                type="button"
-                className="row-action row-action--danger"
-                title={t('tree.delete')}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onDelete(node);
-                }}
-              >
-                <Icon name="trash" size={12} />
-              </button>
+              {/*
+                No bin on a block row: deleting it would be undone by the next
+                refresh, which makes the button a lie. Taking an issue out of the
+                list is done by changing the query.
+              */}
+              {!node.jiraIssue && (
+                <button
+                  type="button"
+                  className="row-action row-action--danger"
+                  title={t('tree.delete')}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onDelete(node);
+                  }}
+                >
+                  <Icon name="trash" size={12} />
+                </button>
+              )}
             </>
           )}
           {/*
@@ -761,7 +786,12 @@ export function TreeRow(props: TreeRowProps) {
           >
             <Icon name="sliders" size={12} />
           </button>
-          {node.type === 'tab' && (
+          {/*
+            The lock is not offered on a block row because it cannot be released:
+            the row is the query's, and every refresh pins it again. A control
+            that only ever turns one way is worse than no control.
+          */}
+          {node.type === 'tab' && !node.jiraIssue && (
             <button
               type="button"
               className={`row-lock${node.lockUrl ? ' is-locked' : ''}`}
@@ -784,6 +814,10 @@ export function TreeRow(props: TreeRowProps) {
           node={node}
           onPatch={(patch) => onPatchNode(node, patch)}
           onClose={() => onToggleExpand(node)}
+          onConfigureJira={onConfigureJira}
+          onRefreshJira={onRefreshJira}
+          onDetachJira={onDetachJira}
+          jiraSyncing={isJiraSyncing}
         />
       )}
     </div>

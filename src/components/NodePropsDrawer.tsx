@@ -22,6 +22,14 @@ export interface NodePropsDrawerProps {
   node: TreeNode;
   onPatch: (patch: Partial<TreeNode>) => void;
   onClose: () => void;
+  /** Opens the folder's JQL dialog; folders only. */
+  onConfigureJira?: (node: TreeNode) => void;
+  /** Runs a refresh for a folder that mirrors a query. */
+  onRefreshJira?: (node: TreeNode) => void;
+  /** Detaches the folder from its query, with the usual confirmation. */
+  onDetachJira?: (node: TreeNode) => void;
+  /** True while this folder's refresh is running. */
+  jiraSyncing?: boolean;
 }
 
 /** A date field that keeps its own draft while the user is still typing. */
@@ -123,8 +131,78 @@ function DateField(props: {
   );
 }
 
+/**
+ * The Jira half of a folder's card.
+ *
+ * A folder that mirrors a query used to keep that fact entirely in its row: the
+ * query, the last error and the way to change them were reachable only through a
+ * 12px glyph. The card is where a row is described, so the query belongs here —
+ * and it is also the answer to "what is this folder actually showing".
+ */
+function JiraSection(props: {
+  node: TreeNode;
+  onConfigure?: (node: TreeNode) => void;
+  onRefresh?: (node: TreeNode) => void;
+  onDetach?: (node: TreeNode) => void;
+  syncing?: boolean;
+}) {
+  const { node, onConfigure, onRefresh, onDetach, syncing } = props;
+  const config = node.jira;
+  if (!onConfigure) return null;
+
+  return (
+    <div className="props-row props-row--jira">
+      <span className="props-label">{t('props.jira')}</span>
+      <div className="props-jira">
+        {config ? (
+          <>
+            <code className="props-jira__query" title={config.jql}>
+              {config.jql}
+            </code>
+            {config.lastError ? (
+              <span className="props-jira__error">{config.lastError}</span>
+            ) : null}
+            <div className="props-jira__actions">
+              <button
+                type="button"
+                className="props-action"
+                disabled={syncing}
+                onClick={() => onRefresh?.(node)}
+              >
+                {syncing ? t('tree.jiraSyncing') : t('tree.jiraRefresh')}
+              </button>
+              <button type="button" className="props-action" onClick={() => onConfigure(node)}>
+                {t('props.jiraEdit')}
+              </button>
+              <button
+                type="button"
+                className="props-action props-action--danger"
+                onClick={() => onDetach?.(node)}
+              >
+                {t('jira.detach')}
+              </button>
+            </div>
+          </>
+        ) : (
+          <button type="button" className="props-action" onClick={() => onConfigure(node)}>
+            {t('tree.jiraConfigure')}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function NodePropsDrawer(props: NodePropsDrawerProps) {
-  const { node, onPatch, onClose } = props;
+  const {
+    node,
+    onPatch,
+    onClose,
+    onConfigureJira,
+    onRefreshJira,
+    onDetachJira,
+    jiraSyncing,
+  } = props;
   const [note, setNote] = useState(node.inlineNote ?? '');
   const noteTimer = useRef<number | null>(null);
 
@@ -255,6 +333,16 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
           onChange={(event) => commitNote(event.target.value)}
         />
       </div>
+
+      {node.type === 'folder' && (
+        <JiraSection
+          node={node}
+          onConfigure={onConfigureJira}
+          onRefresh={onRefreshJira}
+          onDetach={onDetachJira}
+          syncing={jiraSyncing}
+        />
+      )}
 
       <div className="props-actions">
         <button type="button" className="props-action" onClick={onClose}>

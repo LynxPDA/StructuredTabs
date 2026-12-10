@@ -27,13 +27,37 @@ export interface PromptRequest {
   confirmLabel?: string;
 }
 
-export type DialogRequest = ConfirmRequest | PromptRequest;
+/** One answer of a `choice` dialog. */
+export interface ChoiceOption {
+  value: string;
+  label: string;
+  /** Paints the button red. */
+  danger?: boolean;
+}
+
+/**
+ * A question with more than two answers, and no default worth guessing.
+ *
+ * Detaching a folder is the case this exists for: "keep the rows" and "drop the
+ * rows" are both ordinary outcomes of the same click, so a yes/no box would have
+ * to call one of them 'cancel' and the user would have to decode which.
+ */
+export interface ChoiceRequest {
+  kind: 'choice';
+  title: string;
+  message?: string;
+  options: ChoiceOption[];
+}
+
+export type DialogRequest = ConfirmRequest | PromptRequest | ChoiceRequest;
 
 export interface DialogState {
   /** Asks a yes/no question; resolves false when cancelled. */
   confirm: (request: Omit<ConfirmRequest, 'kind'>) => Promise<boolean>;
   /** Asks for one line of text; resolves null when cancelled. */
   prompt: (request: Omit<PromptRequest, 'kind'>) => Promise<string | null>;
+  /** Asks which of several answers applies; resolves null when cancelled. */
+  choice: (request: Omit<ChoiceRequest, 'kind'>) => Promise<string | null>;
   /** The pending request, or null when nothing is open. */
   request: DialogRequest | null;
   resolve: (value: boolean | string | null) => void;
@@ -67,13 +91,21 @@ export function useDialog(): DialogState {
     [open],
   );
 
+  const choice = useCallback(
+    async (next: Omit<ChoiceRequest, 'kind'>) => {
+      const value = await open({ ...next, kind: 'choice' });
+      return typeof value === 'string' ? value : null;
+    },
+    [open],
+  );
+
   const resolve = useCallback((value: boolean | string | null) => {
     settle.current?.(value);
     settle.current = null;
     setRequest(null);
   }, []);
 
-  return { confirm, prompt, request, resolve };
+  return { confirm, prompt, choice, request, resolve };
 }
 
 export interface DialogProps {
@@ -93,7 +125,7 @@ export function Dialog({ request, onResolve }: DialogProps) {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
-        onResolve(request.kind === 'prompt' ? null : false);
+        onResolve(request.kind === 'confirm' ? false : null);
       }
       if (event.key === 'Enter') {
         event.preventDefault();
@@ -114,8 +146,8 @@ export function Dialog({ request, onResolve }: DialogProps) {
 
   return (
     <div
-      className="modal-backdrop"
-      onClick={() => onResolve(request.kind === 'prompt' ? null : false)}
+      className="modal-backdrop modal-backdrop--dialog"
+      onClick={() => onResolve(request.kind === 'confirm' ? false : null)}
     >
       <div
         className="modal modal--dialog"
@@ -136,21 +168,41 @@ export function Dialog({ request, onResolve }: DialogProps) {
           />
         )}
         <div className="modal__actions">
-          <button
-            type="button"
-            className="props-action"
-            onClick={() => onResolve(request.kind === 'prompt' ? null : false)}
-          >
-            {t('common.cancel')}
-          </button>
-          <button
-            type="button"
-            className={`props-action${danger ? ' props-action--danger' : ''}`}
-            disabled={confirmDisabled}
-            onClick={() => onResolve(request.kind === 'prompt' ? draft.trim() : true)}
-          >
-            {request.confirmLabel ?? t('common.confirm')}
-          </button>
+          {request.kind === 'choice' ? (
+            <>
+              {request.options.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  className={`props-action${option.danger ? ' props-action--danger' : ''}`}
+                  onClick={() => onResolve(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+              <button type="button" className="props-action" onClick={() => onResolve(null)}>
+                {t('common.cancel')}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="props-action"
+                onClick={() => onResolve(request.kind === 'prompt' ? null : false)}
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="button"
+                className={`props-action${danger ? ' props-action--danger' : ''}`}
+                disabled={confirmDisabled}
+                onClick={() => onResolve(request.kind === 'prompt' ? draft.trim() : true)}
+              >
+                {request.confirmLabel ?? t('common.confirm')}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

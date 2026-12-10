@@ -79,6 +79,25 @@ export async function orderForAppend(workspaceId: string, parentId: string | nul
 }
 
 /**
+ * Order key for a row the user makes inside a folder that mirrors a query.
+ *
+ * Such a folder has two zones: hand-made rows on top, the Jira block below. A
+ * plain append would drop a new note under the block, where it reads as part of
+ * the query's output and gets separated from its neighbours on every refresh.
+ * The new row goes immediately before the first issue instead.
+ */
+export async function orderForManualAppend(
+  workspaceId: string,
+  parentId: string | null,
+): Promise<string> {
+  const siblings = await childrenOf(workspaceId, parentId);
+  const firstIssue = siblings.findIndex((node) => node.jiraIssue);
+  if (firstIssue === -1) return newOrder(siblings.at(-1)?.order ?? null, null);
+  const prev = siblings[firstIssue - 1]?.order ?? null;
+  return newOrder(prev, siblings[firstIssue]?.order ?? null);
+}
+
+/**
  * Order key that places a node immediately after `anchorId` among the children
  * of `parentId`, sharing the anchor's parent. Used for `sibling` placement of
  * tabs opened from a structured tab.

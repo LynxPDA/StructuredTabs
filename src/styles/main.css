@@ -334,6 +334,53 @@ button {
 
 /* Rows and their properties card stack here: the row itself is a flex line,
    so the card cannot live inside it without becoming another column. */
+/*
+ * The line between a folder's own rows and the list its query brings in.
+ *
+ * Two zones, one folder: notes and subfolders above, the Jira block below. The
+ * separator is the only thing that says where one ends, so it has to read as a
+ * boundary rather than as another row — hence the hairlines and the small caps.
+ */
+.jira-bundle-sep {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 4px;
+  padding-top: 5px;
+  padding-right: 8px;
+  padding-bottom: 5px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-alt);
+  color: var(--fg-dim);
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.jira-bundle-sep:hover {
+  color: var(--fg);
+}
+
+/* `Icon` renders a bare `<svg>` with no class of its own unless one is passed. */
+.jira-bundle-sep > svg {
+  flex: 0 0 auto;
+  transition: transform 120ms ease;
+}
+
+.jira-bundle-sep > svg.is-open {
+  transform: rotate(90deg);
+}
+
+.jira-bundle-sep__label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .tree-row-wrap {
   display: block;
   /* The tree column is a flex container, so a block child would shrink to its
@@ -898,6 +945,12 @@ button {
 
 .inbox-row.is-dragging {
   opacity: 0.45;
+}
+
+/* Same paint as a selected tree row, so a batch reads the same in both lists. */
+.inbox-row.is-selected {
+  background: var(--bg-active);
+  color: var(--fg);
 }
 
 /* ---------------------------------------------------------------- markdown */
@@ -1938,6 +1991,50 @@ button {
   gap: 4px;
 }
 
+/*
+ * The Jira block of a folder's card.
+ *
+ * A query is one long line of JQL; wrapping it inside a 300px card would push
+ * every other field down, so it is truncated with the full text behind a tooltip.
+ * The buttons wrap rather than shrink, because "Detach from Jira" cut in half is
+ * not a label.
+ */
+.props-row--jira {
+  align-items: flex-start;
+}
+
+.props-jira {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.props-jira__query {
+  overflow: hidden;
+  padding: 3px 5px;
+  border-radius: 4px;
+  background: var(--bg-alt);
+  color: var(--fg-dim);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.props-jira__error {
+  color: var(--danger);
+  font-size: 11px;
+  word-break: break-word;
+}
+
+.props-jira__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .props-action {
   display: inline-flex;
   align-items: center;
@@ -2033,16 +2130,63 @@ button {
   word-break: break-word;
 }
 
+/*
+ * Wraps, and keeps a dangerous action at the far left.
+ *
+ * Five buttons in Russian total around 430px inside a 340px card, and with plain
+ * `justify-content: flex-end` the overflow ran off the *left* edge: the first
+ * button was half outside the dialog. A wrap keeps every button inside, and the
+ * destructive one is separated from the confirming pair so it cannot be hit by
+ * the same reflex.
+ */
 .modal__actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  align-items: center;
   gap: 5px;
   margin-top: 8px;
+}
+
+.modal__actions .props-action--danger {
+  margin-right: auto;
 }
 
 .modal__actions .props-action:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/*
+ * The server line in a folder's dialog.
+ *
+ * The address is shown, not edited: it is one setting for the panel, and asking
+ * for it again here is what made the two screens disagree. The line still has to
+ * lead somewhere, because a wrong address is discovered exactly when a query
+ * fails to run.
+ */
+.modal__server {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.modal__server-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+}
+
+.modal__link {
+  flex: 0 0 auto;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  font-size: 11px;
+  text-decoration: underline;
 }
 
 /* A folder whose last sync failed. */
@@ -2057,6 +2201,19 @@ button {
 }
 
 /* ------------------------------------------------------------------ dialog */
+
+/*
+ * A question always sits above whatever asked it.
+ *
+ * `JiraModal` rendered a confirmation that was physically in the same layer and
+ * earlier in the DOM, so "Remove the connection" looked like a dead button: the
+ * prompt opened underneath the dialog that summoned it. A separate, higher layer
+ * is what makes any future dialog-over-dialog correct by construction rather
+ * than by the order of two JSX siblings.
+ */
+.modal-backdrop--dialog {
+  z-index: 80;
+}
 
 .modal--dialog {
   max-width: 320px;
@@ -2176,6 +2333,13 @@ button {
  * no room for that, so the bar uses the smallest step that still reads as a
  * grid — 28px squares, 2px between them, 16px glyphs. Below that the icons stop
  * looking like a set and start looking like dots.
+ */
+/*
+ * 18px glyph in the 28px target the rest of the panel uses.
+ *
+ * The symbols are drawn on their own 24x24 grid with their own optical weight,
+ * so the scale lands on whole pixels — which is what made the old 20x20 strokes
+ * look muddy and half a size too small at 16px.
  */
 .wysiwyg__button {
   width: 28px;

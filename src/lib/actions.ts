@@ -6,6 +6,7 @@ import {
   getSettings,
   isDescendant,
   newOrder,
+  orderForManualAppend,
   saveSettings,
   uid,
 } from './db';
@@ -13,7 +14,6 @@ import { t, type TranslationKey } from './i18n';
 import type { DocRecord, JiraFolderConfig, NodeStatus, NodeType, TreeNode, Workspace } from './types';
 import { isContainerId, sessionsTabValues } from './browser-api';
 import { broadcastChange } from './sync-channel';
-import { dismissIssueKeys } from './jira-sync';
 
 export interface BrowserTab {
   id?: number;
@@ -102,8 +102,11 @@ const DEFAULT_TITLE_KEYS: Record<NodeType, TranslationKey> = {
 
 export async function createNode(input: CreateNodeInput): Promise<TreeNode> {
   const now = Date.now();
-  const siblings = await childrenOf(input.workspaceId, input.parentId);
-  const order = input.order ?? newOrder(siblings.at(-1)?.order ?? null, null);
+  /*
+   * A folder that mirrors a query keeps its hand-made rows above the Jira block,
+   * so a new row goes in front of the first issue rather than under the list.
+   */
+  const order = input.order ?? (await orderForManualAppend(input.workspaceId, input.parentId));
 
   const node: TreeNode = {
     id: uid(),
@@ -161,49 +164,105 @@ export async function updateNode(id: string, patch: Partial<TreeNode>): Promise<
  * Saves a folder's query, keeping the state that belongs to earlier runs.
  *
  * The dialog sends the fields it edits and nothing else, so a plain overwrite
- * dropped `dismissedKeys` and `lastError` on every save — hiding an issue by
- * hand was undone by the next visit to the settings, without a word. Reading
- * the stored row here, rather than trusting the panel's copy, also keeps the
- * merge correct when two documents disagree.
+ * would drop `lastError` and the timestamps and the row would look like a fresh
+ * query that never ran. Reading the stored row here, rather than trusting the
+ * panel's copy, also keeps the merge correct when two documents disagree.
  */
 export async function saveFolderJira(folderId: string, config: JiraFolderConfig): Promise<void> {
   const folder = await db.nodes.get(folderId);
   if (!folder) return;
   const existing = folder.jira;
-  // A different query describes a different set of issues, so decisions about
-  // the old set no longer apply.
-  const sameQuery = existing?.jql === config.jql;
   await db.nodes.update(folderId, {
     jira: {
       ...config,
       lastError: existing?.lastError,
-      dismissedKeys: sameQuery ? existing?.dismissedKeys : undefined,
+      lastSyncedAt: existing?.lastSyncedAt,
+      lastTotal: existing?.lastTotal,
     },
     updatedAt: Date.now(),
   });
 }
 
+/** What happens to the issues a folder brought in when it is detached. */
+export type DetachMode = 'keep' | 'removeIssues';
+
 /**
- * Detaches a folder from its query, keeping every row it created.
+ * Detaches a folder from its query.
  *
- * One transaction, because a detached folder with half its rows still marked as
- * synced is worse than either end state: those rows would show a Jira badge for
- * a query that no longer exists, and a refresh could never clear it. Reading the
- * rows from the database also means a stale panel copy cannot miss rows created
- * by a refresh a moment earlier.
+ * `keep` is the forgiving answer: the issues become ordinary pinned bookmarks,
+ * with every note, date and colour the user put on them. `removeIssues` is the
+ * cleanup answer: the query was a mistake, so the rows it created go away —
+ * but only those. Anything the user made inside the folder (notes, subfolders,
+ * plain tabs) survives, and a hand-made child of an issue is lifted to the
+ * folder rather than taken down with its parent.
+ *
+ * One transaction either way, because a detached folder with half its rows still
+ * marked as synced is worse than either end state: those rows would show a Jira
+ * badge for a query that no longer exists, and a refresh could never clear it.
+ * Reading the rows from the database also means a stale panel copy cannot miss
+ * rows created by a refresh a moment earlier.
  */
-export async function detachFolderJira(folderId: string): Promise<void> {
+export async function detachFolderJira(folderId: string, mode: DetachMode = 'keep'): Promise<void> {
   const folder = await db.nodes.get(folderId);
   if (!folder?.jira) return;
   const rows = await db.nodes.where('workspaceId').equals(folder.workspaceId).toArray();
-  const synced = rows.filter((node) => node.jiraIssue?.folderNodeId === folderId);
+  const doomed = rows.filter((node) => node.jiraIssue?.folderNodeId === folderId);
+  const doomedIds = new Set(doomed.map((node) => node.id));
   const now = Date.now();
-  await db.transaction('rw', db.nodes, async () => {
+
+  if (mode === 'keep') {
+    await db.transaction('rw', db.nodes, async () => {
+      await db.nodes.update(folderId, { jira: undefined, updatedAt: now });
+      for (const node of doomed) {
+        await db.nodes.update(node.id, { jiraIssue: undefined, updatedAt: now });
+      }
+    });
+    broadcastChange();
+    return;
+  }
+
+  /*
+   * A row the user made inside the folder is not part of the query. It is either
+   * outside the issue subtree entirely, or nested under an issue — and then the
+   * subtree is going away, so the row is lifted to the folder instead of being
+   * deleted with a card the user never asked to keep.
+   */
+  const keep = rows.filter((node) => !doomedIds.has(node.id));
+  /*
+   * `nodes` carries `&[workspaceId+parentId+order]`, so moving a row up a level
+   * with its old `order` collides with whatever already sits at that position in
+   * the folder — mutation fails with ConstraintError, before anything is deleted.
+   * Lifted rows are appended instead; their relative order is preserved because
+   * they are visited in it.
+   */
+  let liftOrder = rows
+    .filter((node) => node.parentId === folderId)
+    .map((node) => node.order)
+    .sort(compareOrder)
+    .at(-1);
+  for (const node of keep) {
+    if (!node.parentId || !doomedIds.has(node.parentId)) continue;
+    liftOrder = newOrder(liftOrder, null);
+    await db.nodes.update(node.id, { parentId: folderId, order: liftOrder, updatedAt: now });
+  }
+
+  const bindings = await db.bindings.where('nodeId').anyOf([...doomedIds]).toArray();
+  const docIds = doomed.filter((node) => node.docId).map((node) => node.docId as string);
+  await db.transaction('rw', db.nodes, db.docs, db.bindings, async () => {
     await db.nodes.update(folderId, { jira: undefined, updatedAt: now });
-    for (const node of synced) {
-      await db.nodes.update(node.id, { jiraIssue: undefined, updatedAt: now });
-    }
+    if (docIds.length) await db.docs.bulkDelete(docIds);
+    if (bindings.length) await db.bindings.bulkDelete(bindings.map((binding) => binding.tabId));
+    await db.nodes.bulkDelete([...doomedIds]);
   });
+  // Rows first, then the tabs: `tabs.onRemoved` looks up a binding and must not
+  // find one for a row this call already deleted.
+  for (const binding of bindings) {
+    try {
+      await browser.tabs.remove(binding.tabId);
+    } catch {
+      /* the tab is already closed */
+    }
+  }
   broadcastChange();
 }
 
@@ -290,32 +349,7 @@ export async function deleteNode(id: string, cascade: boolean): Promise<void> {
       /* tab already closed */
     }
   }
-  await rememberDismissed(collected);
   broadcastChange();
-}
-
-/**
- * Records issues the user deleted from a Jira folder.
- *
- * Deleting a synced row is a decision — "this issue is not part of my work" —
- * and the next refresh used to undo it by recreating the row. The keys are kept
- * on the folder so the decision survives, and `restoreDismissedIssues` makes it
- * reversible from the folder's Jira settings.
- */
-async function rememberDismissed(nodes: TreeNode[]): Promise<void> {
-  const byFolder = new Map<string, string[]>();
-  for (const node of nodes) {
-    const key = node.jiraIssue?.key;
-    if (!key) continue;
-    const folderId = node.jiraIssue?.folderNodeId;
-    if (!folderId) continue;
-    const bucket = byFolder.get(folderId) ?? [];
-    bucket.push(key);
-    byFolder.set(folderId, bucket);
-  }
-  for (const [folderId, keys] of byFolder) {
-    await dismissIssueKeys(folderId, keys);
-  }
 }
 
 /** Moves a node to a new parent / position. */
@@ -742,6 +776,8 @@ export async function closeNodeTab(nodeId: string): Promise<void> {
  * be silent data loss.
  */
 export async function dropUnpinnedNode(node: TreeNode): Promise<void> {
+  // Same reasoning as `returnNodeToInbox`: a query row is not ours to drop.
+  if (node.jiraIssue) return;
   const all = await db.nodes.where('workspaceId').equals(node.workspaceId).toArray();
   for (const child of all.filter((row) => row.parentId === node.id)) {
     await db.nodes.update(child.id, { parentId: node.parentId, updatedAt: Date.now() });
@@ -870,6 +906,12 @@ export async function setLockUrl(nodeId: string, locked: boolean): Promise<void>
 export async function returnNodeToInbox(nodeId: string): Promise<void> {
   const node = await db.nodes.get(nodeId);
   if (!node) return;
+  /*
+   * A block row belongs to the query: sending it to the Inbox would delete it
+   * here and re-create it on the next refresh, which reads as the action silently
+   * failing. The query is the way out, and it is one dialog away.
+   */
+  if (node.jiraIssue) return;
   const all = await db.nodes.where('workspaceId').equals(node.workspaceId).toArray();
   const doomed = subtreeIds(nodeId, all).filter((id) => all.some((n) => n.id === id));
   const doomedSet = new Set(doomed);
@@ -921,26 +963,123 @@ export class TabAlreadyFiledError extends Error {
   }
 }
 
-export async function adoptInboxTab(tabId: number, workspaceId: string, parentId: string | null): Promise<TreeNode> {
+/** Where a filed tab lands when it is dragged out of the Inbox. */
+export interface AdoptTarget {
+  parentId: string | null;
+  /** The row it was dropped next to, if it was dropped between rows. */
+  beforeId?: string | null;
+  afterId?: string | null;
+  /**
+   * A key the caller already computed.
+   *
+   * "Pin the active tab" works out the creation spot before calling, and that
+   * spot knows the exact neighbour it was measured against; recomputing here
+   * would lose the half-step between two equal orders.
+   */
+  order?: string;
+}
+
+/**
+ * Builds the order key for a tab about to be filed at `target`.
+ *
+ * The siblings are read once per call so a batch arrives in one order; the
+ * anchor lookups mirror `moveNode`, which is the other path that writes these
+ * keys.
+ */
+async function orderForAdopt(workspaceId: string, target: AdoptTarget): Promise<string> {
+  if (target.order) return target.order;
+  const siblings = await childrenOf(workspaceId, target.parentId);
+  if (target.afterId) {
+    const index = siblings.findIndex((node) => node.id === target.afterId);
+    const anchor = index >= 0 ? siblings[index] : undefined;
+    if (anchor) {
+      return newOrder(anchor.order, siblings[index + 1]?.order ?? null);
+    }
+  } else if (target.beforeId) {
+    const index = siblings.findIndex((node) => node.id === target.beforeId);
+    if (index >= 0) {
+      return newOrder(siblings[index - 1]?.order ?? null, siblings[index]?.order ?? null);
+    }
+  }
+  return newOrder(siblings.at(-1)?.order ?? null, null);
+}
+
+/**
+ * Files one Inbox tab at an exact spot in the tree.
+ *
+ * Filing by hand means "keep this": the row is pinned, so it survives its tab
+ * closing. That is what the gesture asked for, since the tab was dragged out of
+ * the list of unfiled things.
+ */
+export async function adoptInboxTab(
+  tabId: number,
+  workspaceId: string,
+  target: AdoptTarget | string | null,
+): Promise<TreeNode> {
   const existing = await db.bindings.get(tabId);
   if (existing) throw new TabAlreadyFiledError(existing.nodeId);
 
+  const spot: AdoptTarget = typeof target === 'string' || target === null ? { parentId: target } : target;
   const tab = (await browser.tabs.get(tabId)) as BrowserTab;
   const node = await createNode({
     workspaceId,
-    parentId,
+    parentId: spot.parentId,
     type: 'tab',
     title: tab.title || tab.url || t('node.fallbackTab'),
     url: tab.url,
     favIconUrl: tab.favIconUrl,
+    order: await orderForAdopt(workspaceId, spot),
   });
-  // Filing a tab by hand means "keep this": pinning it makes the row survive
-  // the tab closing, which is exactly what the user just asked for by dragging
-  // it out of the Inbox.
   await db.nodes.update(node.id, { lockUrl: true, updatedAt: Date.now() });
   node.lockUrl = true;
   await bindTab(tabId, node.id, tab);
   return node;
+}
+
+/**
+ * Files a whole Inbox selection in one go.
+ *
+ * A multi-row drag is one gesture, so it is one transaction: half a batch filed
+ * and half of it thrown away is the state that reads as a bug. The tabs keep the
+ * order the Inbox showed them in, and a tab that is somehow already filed is
+ * skipped rather than aborting the rest.
+ */
+export async function adoptInboxTabs(
+  tabIds: readonly number[],
+  workspaceId: string,
+  target: AdoptTarget | string | null,
+): Promise<TreeNode[]> {
+  const spot: AdoptTarget = typeof target === 'string' || target === null ? { parentId: target } : target;
+  const filed: TreeNode[] = [];
+  let order = await orderForAdopt(workspaceId, spot);
+  for (const tabId of tabIds) {
+    if (await db.bindings.get(tabId)) continue;
+    const tab = (await browser.tabs.get(tabId).catch(() => null)) as BrowserTab | null;
+    if (!tab) continue;
+    const now = Date.now();
+    const node: TreeNode = {
+      id: uid(),
+      workspaceId,
+      parentId: spot.parentId,
+      type: 'tab',
+      order,
+      title: tab.title || tab.url || t('node.fallbackTab'),
+      url: tab.url,
+      favIconUrl: tab.favIconUrl,
+      collapsed: false,
+      tabState: 'saved',
+      lockUrl: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await db.nodes.put(node);
+    // The next row of the batch goes after this one, so the Inbox order holds.
+    order = newOrder(order, null);
+    await bindTab(tabId, node.id, tab);
+    filed.push(node);
+  }
+  if (filed.length) broadcastChange();
+  return filed;
 }
 
 export async function setNodeStatus(nodeId: string, status: NodeStatus | undefined): Promise<void> {
