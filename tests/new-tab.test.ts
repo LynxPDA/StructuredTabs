@@ -125,3 +125,23 @@ describe('opening a new tab from the tree', () => {
     expect(rows.filter((row) => row.type === 'tab')).toHaveLength(1);
   });
 });
+
+describe('when the browser refuses to open a tab', () => {
+  /*
+   * The row is reserved before the tab exists, so a refused `tabs.create` would
+   * leave a dead `about:blank` line under the cursor — a row the user cannot open
+   * and would have to delete by hand.
+   */
+  it('takes the reserved row back out of the tree', async () => {
+    const api = (globalThis as { chrome?: { tabs: { create: unknown } } }).chrome;
+    const original = api?.tabs.create;
+    if (api) api.tabs.create = () => Promise.reject(new Error('no windows'));
+    try {
+      await actions.openNewTabInTree({ workspaceId, parentId: null });
+    } finally {
+      if (api) api.tabs.create = original;
+    }
+    const rows = await db.nodes.where('workspaceId').equals(workspaceId).toArray();
+    expect(rows).toHaveLength(0);
+  });
+});

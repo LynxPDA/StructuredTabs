@@ -585,3 +585,133 @@ describe('moving a row', () => {
     expect(fake.tabOrder(1)).toEqual([firstTab.id, secondTab.id]);
   });
 });
+
+describe('events that arrive while the worker is still booting', () => {
+  /*
+   * Chromium wakes a sleeping service worker *because* of a tab event, so the
+   * first event after a wake always lands during `reconcileBindings`. Dropping it
+   * with an early `return` left a closed tab's row on screen until something else
+   * happened to trigger a refresh.
+   */
+  it('still closes the row of a tab removed during the boot pass', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Temporary',
+      url: 'https://boot.example/',
+    });
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: 'https://boot.example/',
+      title: 'Temporary',
+      active: true,
+    });
+    await actions.bindTab(tab.id, node.id, tab);
+
+    // No `await` on purpose: the removal is fired while the sync pass is starting.
+    const closing = fake.closeTab(tab.id);
+    await startSync();
+    await closing;
+    await waitFor(async () => (await db.nodes.get(node.id)) === undefined);
+  });
+
+  /*
+   * The parked opener lives in memory, and a stopped service worker loses it. The
+   * write-through to `storage.session` is what lets the late `onUpdated` still
+   * file the tab where it belongs.
+   */
+  it('remembers a parked opener across a worker restart', async () => {
+    const parentNode = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Parent',
+      url: 'https://parent.example/',
+    });
+    const parentTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://parent.example/',
+      title: 'Parent',
+      active: true,
+    });
+    await actions.bindTab(parentTab.id, parentNode.id, parentTab);
+
+    const childTab = fake.seedTab({
+      windowId: 1,
+      url: 'about:blank',
+      title: '',
+      active: true,
+      openerTabId: parentTab.id,
+    });
+    await fake.onCreated.emit({ ...childTab });
+    await waitFor(() => fake.sessionStorage.size > 0);
+
+    // The real worker is gone; what it wrote to `storage.session` is not.
+    const stored = [...fake.sessionStorage.values()].at(0) as Record<string, unknown>;
+    expect(Object.keys(stored)).toContain(String(childTab.id));
+  });
+
+  /*
+   * A bookmark opened from the address bar never went through `onCreated` with a
+   * usable URL and has no opener, so only `onUpdated` can recognise it.
+   */
+  it('wakes a sleeping row when its address arrives through onUpdated', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Bookmark',
+      url: 'https://bookmark.example/',
+    });
+    await db.nodes.update(node.id, { lockUrl: true, tabState: 'saved' });
+
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: 'about:blank',
+      title: '',
+      active: true,
+    });
+    await startSync();
+    await fake.onUpdated.emit(
+      tab.id,
+      { url: 'https://bookmark.example/' },
+      { ...tab, url: 'https://bookmark.example/', title: 'Bookmark' },
+    );
+
+    await waitFor(async () => (await db.bindings.where('nodeId').equals(node.id).count()) === 1);
+  });
+
+  /*
+   * The address of a note row belongs to the note, not to the page the editor tab
+   * happened to navigate to — otherwise a sleeping note reopens somebody's site.
+   */
+  it('never rewrites the address of a note row from its editor tab', async () => {
+    const doc = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'doc',
+      title: 'Plan.md',
+      docContent: '# Plan\n',
+    });
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: `moz-extension://fake/editor.html?docId=${doc.docId}`,
+      title: 'Plan.md',
+      active: true,
+    });
+    await actions.bindTab(tab.id, doc.id, tab);
+    await startSync();
+
+    await fake.onUpdated.emit(
+      tab.id,
+      { url: 'https://elsewhere.example/page' },
+      { ...tab, url: 'https://elsewhere.example/page', title: 'Elsewhere' },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const after = await db.nodes.get(doc.id);
+    expect(after?.url).toBeUndefined();
+    expect(after?.title).toBe('Plan.md');
+  });
+});

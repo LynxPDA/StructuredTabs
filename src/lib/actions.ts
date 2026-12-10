@@ -551,21 +551,30 @@ function bindingFor(tabId: number, nodeId: string, node: TreeNode, info: Browser
  * `tabState` describes a tab row only: a note whose editor page is open is not a
  * tab, and giving it `active` used to make the tree claim a tab that does not
  * exist in the strip.
+ *
+ * The address and the icon are the tab's own, so they are written for tab rows
+ * only — a `doc` row's browser tab is this extension's note page, and copying its
+ * address onto the note would make a sleeping note reopen somebody else's page.
  */
 function nodeFieldsForTab(node: TreeNode, info: BrowserTab | null): Partial<TreeNode> {
+  const isTab = node.type === 'tab';
   return {
-    ...(node.type === 'tab' ? { tabState: 'active' as const } : {}),
+    ...(isTab ? { tabState: 'active' as const } : {}),
     // Remember the container so a sleeping tab reopens in the same identity.
     // The default store is not a container: keeping it would put
     // `firefox-default` into every export and break the tab in Chromium.
-    ...(info && 'cookieStoreId' in info && isContainerId(String(info.cookieStoreId))
+    ...(isTab && info && 'cookieStoreId' in info && isContainerId(String(info.cookieStoreId))
       ? { cookieStoreId: String(info.cookieStoreId) }
       : {}),
     // The address is the tab's, pinned or not: a pin keeps the row alive, not the
     // page it was pointing at when the user pressed the lock.
-    url: info?.url ?? node.url,
-    favIconUrl: info?.favIconUrl ?? node.favIconUrl,
-    ...(info?.favIconUrl ? { lastKnownFavIconUrl: info.favIconUrl } : {}),
+    ...(isTab
+      ? {
+          url: info?.url ?? node.url,
+          favIconUrl: info?.favIconUrl ?? node.favIconUrl,
+          ...(info?.favIconUrl ? { lastKnownFavIconUrl: info.favIconUrl } : {}),
+        }
+      : {}),
     lastAccessedAt: Date.now(),
     updatedAt: Date.now(),
   };
@@ -1242,8 +1251,43 @@ export async function openNewTabInTree(input: {
     ...(input.order ? { order: input.order } : {}),
   });
 
-  const tab = await browser.tabs.create({}).catch(() => null);
-  if (tab?.id != null) await bindTab(tab.id, node.id, tab as BrowserTab);
+  /*
+   * The window is passed explicitly: with two windows open, a sidebar in one and
+   * a click in the other's strip, a bare `tabs.create({})` puts the new tab in
+   * whichever window the browser considers current — not the one the panel is in.
+   */
+  const current = await browser.tabs.query({ active: true, currentWindow: true });
+  const windowId = current[0]?.windowId;
+  const workspace = await db.workspaces.get(input.workspaceId);
+  const payload = { ...(windowId != null ? { windowId } : {}) };
+  // Containers exist only in Firefox; `withContainer` attaches one where it can.
+  const tab = await createTabLike(withContainer(payload, workspace?.cookieStoreId));
+  if (tab?.id != null) {
+    await bindTab(tab.id, node.id, tab as BrowserTab);
+  } else {
+    // The browser refused to open a tab, so the reserved row has nothing to show:
+    // leaving it behind would put a dead `about:blank` line under the cursor.
+    await db.nodes.delete(node.id);
+  }
   broadcastChange();
   return node;
+}
+
+/**
+ * `browser.tabs.create` reduced to "did it work".
+ *
+ * Chromium validates the payload synchronously and throws before a promise exists,
+ * so `.catch()` on the result never runs; `await` inside `try` covers both shapes.
+ */
+async function createTabLike(payload: Record<string, unknown>): Promise<BrowserTab | null> {
+  try {
+    // SAFETY: the generated signature accepts a narrower object than the browser
+    // does (`windowId`, `cookieStoreId`), so the payload is widened for the call.
+    const create = browser.tabs.create as unknown as (
+      props: Record<string, unknown>,
+    ) => Promise<BrowserTab>;
+    return await create(payload);
+  } catch {
+    return null;
+  }
 }

@@ -205,7 +205,10 @@ export function App() {
     const url = editorUrl(docId);
     // Callers that just created a note pass the id: the live query may not have
     // re-rendered yet, and a stale `nodes` would open an unbound tab.
-    const node = nodes.find((n) => n.id === nodeId || n.docId === docId);
+    const node =
+      nodes.find((n) => n.id === nodeId || n.docId === docId) ??
+      (nodeId ? await db.nodes.get(nodeId) : undefined) ??
+      (await db.nodes.where('docId').equals(docId).first());
     if (!node) {
       await browser.tabs.create({ url });
       return;
@@ -222,10 +225,13 @@ export function App() {
       }
     }
     const current = await browser.tabs.query({ active: true, currentWindow: true });
+    const windowId = current[0]?.windowId;
+    // `windowId: undefined` fails schema validation in Firefox, so the key is
+    // only present when the browser actually reported a window.
     const tab = await browser.tabs.create({
       url,
       active: true,
-      windowId: current[0]?.windowId,
+      ...(windowId != null ? { windowId } : {}),
     });
     // Binding the editor tab to the node keeps the tree's active-tab highlight
     // working and lets a second click focus the page instead of opening it twice.
@@ -792,7 +798,7 @@ export function App() {
       title: t('node.defaultDoc'),
       ...(spot.order ? { order: spot.order } : {}),
     });
-    if (created.docId) await openDocPage(created.docId);
+    if (created.docId) await openDocPage(created.docId, created.id);
     selectOnly(created.id);
   }, [creationSpot, openDocPage, selectOnly, workspaceId]);
 

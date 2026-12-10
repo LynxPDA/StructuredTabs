@@ -65,8 +65,60 @@ interface BrowserTabLike {
  * Tabs whose `onCreated` fired before a URL was known (`about:blank`, or
  * `pendingUrl` still empty on a slow page). Their node can only be created once
  * `onUpdated` delivers a real URL, so the opener is remembered here.
+ *
+ * The map is mirrored in `storage.session`: Chromium stops the service worker
+ * after about thirty seconds of idleness, and an in-memory map dies with it — the
+ * late `onUpdated` then arrives at a fresh worker with nothing to remember.
  */
 const pendingCreate = new Map<number, { openerTabId: number }>();
+const PENDING_KEY = 'structuredPendingCreate';
+
+/**
+ * SAFETY: `storage.session` is MV3-only and absent from the generated types; it
+ * is also unavailable in older Chromium, so every access is optional.
+ */
+interface SessionArea {
+  get: (key: string) => Promise<Record<string, unknown>>;
+  set: (items: Record<string, unknown>) => Promise<void>;
+}
+
+function sessionArea(): SessionArea | undefined {
+  // SAFETY: `storage.session` is MV3-only and missing from the generated
+  // Chromium-flavoured types, so the namespace is probed rather than assumed.
+  const storage = (browser as unknown as { storage?: { session?: SessionArea } }).storage;
+  return storage?.session;
+}
+
+/** Writes the pending map through to the session area, best effort. */
+function persistPending(): void {
+  const area = sessionArea();
+  if (!area) return;
+  void area.set({ [PENDING_KEY]: Object.fromEntries(pendingCreate) }).catch(() => undefined);
+}
+
+/** Reloads the pending map after a service-worker restart. */
+async function loadPending(): Promise<void> {
+  const area = sessionArea();
+  if (!area) return;
+  try {
+    const stored = (await area.get(PENDING_KEY))[PENDING_KEY];
+    if (!stored || typeof stored !== 'object') return;
+    for (const [key, value] of Object.entries(stored as Record<string, { openerTabId?: number }>)) {
+      const tabId = Number(key);
+      if (!Number.isFinite(tabId)) continue;
+      if (typeof value?.openerTabId !== 'number') continue;
+      if (!pendingCreate.has(tabId)) pendingCreate.set(tabId, { openerTabId: value.openerTabId });
+    }
+  } catch {
+    /* session storage unavailable */
+  }
+}
+
+/** Forgets a tab whose pending entry is no longer useful. */
+function dropPending(tabId: number): void {
+  if (!pendingCreate.delete(tabId)) return;
+  persistPending();
+}
 
 function isBlankUrl(url: string | undefined): boolean {
   if (!url) return true;
@@ -171,12 +223,17 @@ export function createTabSync(): Promise<void> {
   let ready = false;
 
   const init = async () => {
+    await loadPending();
     await ensureInitialData();
     await reconcileBindings();
     ready = true;
   };
 
-  // Firefox: clicking the toolbar button toggles the sidebar.
+  /*
+   * Firefox: clicking the toolbar button toggles the sidebar, and Chromium opens
+   * the side panel on the same click through `setPanelBehavior`. Both are wired
+   * before the first `await` so a click that arrives during boot is not lost.
+   */
   if (isFirefox) {
     const sidebar = sidebarAction();
     toolbarAction()?.onClicked.addListener(() => {
@@ -199,6 +256,7 @@ export function createTabSync(): Promise<void> {
     if (isBlankUrl(tab.url ?? tab.pendingUrl)) {
       if (tab.openerTabId != null) {
         pendingCreate.set(tab.id, { openerTabId: tab.openerTabId });
+        persistPending();
       }
       return;
     }
@@ -215,7 +273,7 @@ export function createTabSync(): Promise<void> {
 
   /* ---------------- Tab removed ---------------- */
   browser.tabs.onRemoved.addListener((tabId) => {
-    pendingCreate.delete(tabId);
+    dropPending(tabId);
     void enqueueRemove(() => handleTabRemoved(tabId, ready));
   });
 
@@ -231,6 +289,16 @@ export function createTabSync(): Promise<void> {
 
   /* ---------------- Tab updated ---------------- */
   browser.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+    /*
+     * Wait for the boot pass rather than dropping the event.
+     *
+     * Chromium wakes a sleeping service worker *because* of a tab event, so the
+     * first event after a wake always arrives while `reconcileBindings` is still
+     * running. An early `return` there lost real work: closing an unpinned tab
+     * left its row dangling until the next reconcile, and a tab whose URL arrived
+     * in that window never got its row at all.
+     */
+    await syncPromise;
     if (!ready) return;
     const binding = await db.bindings.get(tabId);
     if (!binding) {
@@ -244,14 +312,26 @@ export function createTabSync(): Promise<void> {
           settings.newTabPlacement ?? 'child',
         );
         if (attached) {
-          pendingCreate.delete(tabId);
+          dropPending(tabId);
           return;
         }
-        if (!isBlankUrl(tab.url ?? info.url)) pendingCreate.delete(tabId);
+        if (!isBlankUrl(tab.url ?? info.url)) dropPending(tabId);
       }
       // Firefox restores the node id from the session store after a restart.
       const restoredNodeId = await nodeIdForTab(tabId);
-      if (restoredNodeId) await bindTab(tabId, restoredNodeId, tab as never);
+      if (restoredNodeId) {
+        await bindTab(tabId, restoredNodeId, tab as never);
+        return;
+      }
+      /*
+       * Neither a parked opener nor a restored session value: this is an ordinary
+       * tab whose real address has just replaced `about:blank`. A bookmark the user
+       * opened from the address bar or a new tab lands here, and without this call
+       * it stayed in the Inbox next to its own grey row in the tree.
+       */
+      if (info.url != null && !isBlankUrl(tab.url ?? info.url)) {
+        await adoptReopenedBookmark(tab as BrowserTabLike);
+      }
       return;
     }
     const node = await db.nodes.get(binding.nodeId);
@@ -262,16 +342,21 @@ export function createTabSync(): Promise<void> {
 
     const patch: Partial<TreeNode> = { updatedAt: Date.now() };
     /*
-     * The address follows the tab, pinned or not.
+     * The address and the icon follow the tab — for a tab row.
      *
-     * A pin used to hold the stored URL still, so a Mattermost tab pinned on one
-     * channel kept claiming that channel while the user talked in five others, and
-     * the panel offered a red "back" that would have thrown them out of wherever
-     * they were. A pin is about the row surviving the tab closing — the address is
-     * the tab's. What the pin keeps is the *last* address: `handleTabRemoved` copies
-     * it onto the row so a sleeping bookmark reopens where the user left it.
+     * A `doc` row is the same exception as for the title: its browser tab is this
+     * extension's own note page, and a link followed inside a note, a hash or a
+     * redirect would otherwise write a foreign address onto the note node. Then a
+     * sleeping note row would reopen somebody else's page instead of the note.
+     *
+     * A pin does not hold the address still: a Mattermost tab pinned on one channel
+     * kept claiming that channel while the user talked in five others, and the panel
+     * offered a red "back" that would have thrown them out of wherever they were. A
+     * pin is about the row surviving the tab closing — the address is the tab's. What
+     * the pin keeps is the *last* address: `handleTabRemoved` copies it onto the row
+     * so a sleeping bookmark reopens where the user left it.
      */
-    if (info.url != null && info.url !== binding.lastKnownUrl) {
+    if (node.type === 'tab' && info.url != null && info.url !== binding.lastKnownUrl) {
       patch.url = info.url;
     }
     /*
@@ -284,7 +369,7 @@ export function createTabSync(): Promise<void> {
      * the state itself rather than a diff, so it cannot lag behind like this.
      */
     const icon = tab.favIconUrl ?? info.favIconUrl;
-    if (icon != null && icon !== node.favIconUrl) {
+    if (node.type === 'tab' && icon != null && icon !== node.favIconUrl) {
       patch.favIconUrl = icon;
       // Kept on the node too: a sleeping row cannot ask a tab that no longer
       // exists for its icon, and a live icon URL dies with the previous session.
@@ -325,6 +410,7 @@ export function createTabSync(): Promise<void> {
 
   /* ---------------- Tab activated ---------------- */
   browser.tabs.onActivated.addListener(async ({ tabId }) => {
+    await syncPromise;
     if (!ready) return;
     const binding = await db.bindings.get(tabId);
     const nodeId = binding?.nodeId ?? (await nodeIdForTab(tabId));
@@ -347,14 +433,31 @@ export function createTabSync(): Promise<void> {
     await ensureInitialData();
   });
 
-  browser.commands?.onCommand.addListener(async (command) => {
+  /*
+   * `onCommand` carries the active tab in Firefox 127+ and Chromium 116+.
+   *
+   * `sidePanel.open()` is rejected unless it is called in response to a user
+   * gesture, and an `await` before it spends that gesture: asking for the current
+   * window first made the shortcut fail with "may only be called in response to a
+   * user gesture". The window id from the argument needs no round trip at all.
+   */
+  browser.commands?.onCommand.addListener((command, tab) => {
     if (command !== 'toggle-panel') return;
     if (isFirefox) {
-      await sidebarAction()?.toggle?.();
+      void sidebarAction()?.toggle?.();
       return;
     }
-    const window = await browser.windows.getCurrent();
-    if (window?.id != null) await sidePanel()?.open({ windowId: window.id });
+    const windowId = (tab as { windowId?: number } | undefined)?.windowId;
+    const panel = sidePanel();
+    if (windowId != null) {
+      void panel?.open({ windowId });
+      return;
+    }
+    // Older engines omit the argument; one round trip is still better than nothing.
+    void browser.windows
+      .getCurrent()
+      .then((window) => (window?.id != null ? panel?.open({ windowId: window.id }) : undefined))
+      .catch(() => undefined);
   });
 
   return syncPromise;
@@ -371,6 +474,7 @@ export function createTabSync(): Promise<void> {
  * and closing a window must not take it away.
  */
 async function handleTabRemoved(tabId: number, ready: boolean): Promise<void> {
+  await syncPromise;
   if (!ready) return;
 
   const binding = await db.bindings.get(tabId);
@@ -419,6 +523,7 @@ async function closeStaleNoteTabs(activeTabId: number): Promise<void> {
   const all = (await browser.tabs.query({})) as BrowserTabLike[];
   const active = all.find((tab) => tab.id === activeTabId);
   if (!active || isEditorUrl(active.url)) return;
+  let closed = 0;
   for (const tab of all) {
     if (tab.id == null || tab.id === activeTabId) continue;
     if (tab.windowId !== active.windowId) continue;
@@ -429,8 +534,11 @@ async function closeStaleNoteTabs(activeTabId: number): Promise<void> {
     } catch {
       /* already closed */
     }
+    closed += 1;
   }
-  broadcastChange();
+  // Only when something actually closed: this runs on every activation, and a
+  // broadcast per click wakes every live query in the panel for no reason.
+  if (closed > 0) broadcastChange();
 }
 
 /**

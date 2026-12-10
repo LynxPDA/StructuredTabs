@@ -56,6 +56,8 @@ class FakeEvent {
 export class FakeBrowser {
   tabs = new Map<number, FakeTab>();
   sessionValues = new Map<string, unknown>();
+  /** `storage.session` contents; survives a simulated worker restart. */
+  sessionStorage = new Map<string, unknown>();
   nextId = 1;
 
   onCreated = new FakeEvent();
@@ -134,6 +136,14 @@ export class FakeBrowser {
       local: {
         get: async () => ({}),
         set: async () => undefined,
+      },
+      session: {
+        get: async (key: string) => ({
+          ...(this.sessionStorage.has(key) ? { [key]: this.sessionStorage.get(key) } : {}),
+        }),
+        set: async (items: Record<string, unknown>) => {
+          for (const [key, value] of Object.entries(items)) this.sessionStorage.set(key, value);
+        },
       },
     },
     commands: { onCommand: this.onCommand },
