@@ -6,6 +6,7 @@ import {
   DndStateContext,
   asDragSource,
   asDropTargetData,
+  useDropState,
   type DropPosition,
   type DropState,
 } from '@/lib/dnd';
@@ -124,6 +125,58 @@ export function subtreeTotals(nodes: TreeNode[]): Map<string, SubtreeTotals> {
   return totals;
 }
 
+/**
+ * Header of a folder's Jira block: twisty, `JIRA · N` label and trailing rule.
+ *
+ * Also acts as a drop target for "end of the hand-made zone above this block":
+ * when the block is collapsed, or when a note sits below the block and is
+ * dragged back up, this bar is the visible boundary to aim at.
+ */
+function JiraBundleSep(props: {
+  folderId: string;
+  count: number;
+  collapsed: boolean;
+  offset: number;
+  onToggle: () => void;
+}) {
+  const { folderId, count, collapsed, offset, onToggle } = props;
+  const ref = useRef<HTMLButtonElement>(null);
+  const drop = useDropState();
+  const isDropOver = drop.jiraFolderId === folderId;
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    return dropTargetForElements({
+      element,
+      canDrop: ({ source }) => {
+        const data = asDragSource(source.data);
+        if (data.kind === 'inbox') return true;
+        const moving = data.nodeIds?.length ? data.nodeIds : [data.nodeId];
+        return !moving.includes(folderId);
+      },
+      getData: () => ({ jiraFolderId: folderId }),
+    });
+  }, [folderId]);
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={`jira-bundle-sep${collapsed ? ' is-collapsed' : ''}${
+        isDropOver ? ' is-drop-before' : ''
+      }`}
+      style={{ marginLeft: offset }}
+      aria-expanded={!collapsed}
+      title={t('tree.jiraBlockToggle')}
+      onClick={onToggle}
+    >
+      <Icon name="chevron" size={10} className={collapsed ? undefined : 'is-open'} />
+      <span className="jira-bundle-sep__label">{t('tree.jiraBlock', { count })}</span>
+    </button>
+  );
+}
+
 export function TreePanel(props: TreePanelProps) {
   const {
     nodes,
@@ -167,7 +220,12 @@ export function TreePanel(props: TreePanelProps) {
     onPinActiveTab,
   } = props;
 
-  const [drop, setDrop] = useState<DropState>({ targetId: null, position: 'inside', rootDrop: false });
+  const [drop, setDrop] = useState<DropState>({
+    targetId: null,
+    position: 'inside',
+    rootDrop: false,
+    jiraFolderId: null,
+  });
   const [rootOver, setRootOver] = useState(false);
   /*
    * Folders whose Jira block is folded shut, by id.
@@ -226,12 +284,18 @@ export function TreePanel(props: TreePanelProps) {
 
   /* ------------------------- drop handling ------------------------- */
   useEffect(() => {
+    const idleDrop: DropState = {
+      targetId: null,
+      position: 'inside',
+      rootDrop: false,
+      jiraFolderId: null,
+    };
     return monitorForElements({
-      onDragStart: () => setDrop({ targetId: null, position: 'inside', rootDrop: false }),
+      onDragStart: () => setDrop(idleDrop),
       onDrag: ({ source, location }) => {
         const target = location.current.dropTargets[0];
         if (!target) {
-          setDrop({ targetId: null, position: 'inside', rootDrop: false });
+          setDrop(idleDrop);
           return;
         }
         const targetData = asDropTargetData(target.data);
@@ -239,11 +303,12 @@ export function TreePanel(props: TreePanelProps) {
           targetId: targetData.targetId ?? null,
           position: targetData.position ?? 'inside',
           rootDrop: target.element === rootRef.current,
+          jiraFolderId: targetData.jiraFolderId ?? null,
         });
         void source;
       },
       onDrop: ({ source, location }) => {
-        setDrop({ targetId: null, position: 'inside', rootDrop: false });
+        setDrop(idleDrop);
         setRootOver(false);
         const target = location.current.dropTargets[0];
         const data = asDragSource(source.data);
@@ -252,6 +317,7 @@ export function TreePanel(props: TreePanelProps) {
         const targetData = asDropTargetData(target.data);
         const position: DropPosition = targetData.position ?? 'inside';
         const targetId = targetData.targetId;
+        const jiraFolderId = targetData.jiraFolderId;
         const isRoot = target.element === rootRef.current;
 
         if (data.kind === 'inbox') {
@@ -263,6 +329,10 @@ export function TreePanel(props: TreePanelProps) {
           const tabIds = data.tabIds?.length ? data.tabIds : [data.tabId];
           if (isRoot) {
             onAdoptTabs(tabIds, { parentId: null });
+            return;
+          }
+          if (jiraFolderId) {
+            onAdoptTabs(tabIds, { parentId: jiraFolderId });
             return;
           }
           if (!targetId) return;
@@ -291,6 +361,12 @@ export function TreePanel(props: TreePanelProps) {
         const moving = data.nodeIds?.length ? data.nodeIds : [data.nodeId];
         if (isRoot) {
           onMoveNode({ nodeIds: moving, parentId: null });
+          return;
+        }
+        if (jiraFolderId) {
+          if (!moving.includes(jiraFolderId)) {
+            onMoveNode({ nodeIds: moving, parentId: jiraFolderId });
+          }
           return;
         }
         if (!targetId || moving.includes(targetId)) return;
@@ -420,24 +496,24 @@ export function TreePanel(props: TreePanelProps) {
   };
 
   /**
-   * Left offset of the folder's own content.
+   * Left edge of the folder's own icon, where the Jira block frame begins.
    *
-   * A row indents by `4 + depth * 14` and shifts another 6 when it paints a colour
-   * stripe, and `TreeRow` reads the same thing from `accentStyle`. A hue inherited
-   * from an ancestor counts: the stripe is painted either way.
+   * Inside a row (`gap: 5px`), the folder icon sits after:
+   * - colour stripe: `3px` + `4px` right margin + `5px` flex gap (`2px` when
+   *   inherited from an ancestor, so `-1px`);
+   * - status dot: `8px` + `5px` flex gap;
+   * - caret slot: `14px` + `5px` flex gap.
+   * Total from `paddingLeft`: `44px` (`43px` when the stripe is inherited).
+   * Starting both the twisty and the closing hairline here indents the block
+   * under the folder's icon rather than running a full-bleed divider across the
+   * tree column.
    */
-  const contentOffset = (node: TreeNode, depth: number): number =>
-    4 + depth * 14 + (accentStyle(accents.get(node.id)).color ? 6 : 0);
-
-  /**
-   * Left edge of the folder's own twisty arrow, as an inset from its content.
-   *
-   * Inside a row the arrow sits after the colour stripe (3px + 4px margin) and the
-   * status dot (8px), each separated by the row's 5px gap: 25px in total, for every
-   * row regardless of whether a hue is painted. The block's own arrow is inset by
-   * this much so that folding the query reads as folding the folder's second zone.
-   */
-  const CARET_INSET = 25;
+  const blockOffset = (node: TreeNode, depth: number): number => {
+    const accent = accents.get(node.id);
+    const pad = 4 + depth * 14 + (accentStyle(accent).color ? 6 : 0);
+    const stripe = accent?.inherited ? 2 : 3;
+    return pad + stripe + 4 + 5 + 8 + 5 + 14 + 5;
+  };
 
   const renderNode = (node: TreeNode, depth: number) => {
     if (rowRefs.has(node.id)) return;
@@ -504,13 +580,14 @@ export function TreePanel(props: TreePanelProps) {
      */
     const collapsed = jiraCollapsed.has(node.id);
     const block = jiraBlockOf(children);
+    const offset = blockOffset(node, depth);
     let separatorDrawn = false;
     let closingDrawn = false;
     const endLine = () => (
       <div
         key={`jira-end-${node.id}`}
         className="jira-bundle-end"
-        style={{ marginLeft: contentOffset(node, depth) }}
+        style={{ marginLeft: offset }}
         aria-hidden="true"
       />
     );
@@ -519,20 +596,14 @@ export function TreePanel(props: TreePanelProps) {
         if (!separatorDrawn) {
           separatorDrawn = true;
           rows.push(
-            <button
+            <JiraBundleSep
               key={`jira-sep-${node.id}`}
-              type="button"
-              className={`jira-bundle-sep${collapsed ? ' is-collapsed' : ''}`}
-              style={{ marginLeft: contentOffset(node, depth), paddingLeft: CARET_INSET }}
-              aria-expanded={!collapsed}
-              title={t('tree.jiraBlockToggle')}
-              onClick={() => setJiraCollapsed((current) => toggleInSet(current, node.id))}
-            >
-              <Icon name="chevron" size={10} className={collapsed ? undefined : 'is-open'} />
-              <span className="jira-bundle-sep__label">
-                {t('tree.jiraBlock', { count: block.count })}
-              </span>
-            </button>,
+              folderId={node.id}
+              count={block.count}
+              collapsed={collapsed}
+              offset={offset}
+              onToggle={() => setJiraCollapsed((current) => toggleInSet(current, node.id))}
+            />,
           );
         }
         if (collapsed) continue;

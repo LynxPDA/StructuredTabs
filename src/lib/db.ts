@@ -101,6 +101,11 @@ export async function orderForManualAppend(
  * Order key that places a node immediately after `anchorId` among the children
  * of `parentId`, sharing the anchor's parent. Used for `sibling` placement of
  * tabs opened from a structured tab.
+ *
+ * When the row immediately below `anchorId` belongs to a Jira block, the upper
+ * bound is that issue's key so the new row stays above the block — and when
+ * `anchorId` itself is inside the block, the call falls back to the end of the
+ * folder's hand-made zone.
  */
 export async function orderAfterNode(
   workspaceId: string,
@@ -109,8 +114,9 @@ export async function orderAfterNode(
 ): Promise<string> {
   const siblings = await childrenOf(workspaceId, parentId);
   const index = siblings.findIndex((n) => n.id === anchorId);
-  if (index === -1) return newOrder(siblings.at(-1)?.order ?? null, null);
-  const prev = siblings[index]?.order ?? null;
+  const anchor = index >= 0 ? siblings[index] : undefined;
+  if (!anchor || anchor.jiraIssue) return orderForManualAppend(workspaceId, parentId);
+  const prev = anchor.order;
   const next = siblings[index + 1]?.order ?? null;
   return newOrder(prev, next);
 }

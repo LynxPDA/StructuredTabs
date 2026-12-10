@@ -380,42 +380,20 @@ export async function deleteNode(id: string, cascade: boolean): Promise<void> {
   broadcastChange();
 }
 
-/** Moves a node to a new parent / position. */
+/**
+ * Moves a node to a new parent / position.
+ *
+ * Delegates to `moveNodes` so single-row and multi-row moves obey one set of
+ * placement rules — in particular the Jira block boundary and the upper-bound
+ * key check.
+ */
 export async function moveNode(
   nodeId: string,
   newParentId: string | null,
   beforeId?: string | null,
   afterId?: string | null,
 ): Promise<void> {
-  const node = await db.nodes.get(nodeId);
-  if (!node) return;
-  if (newParentId === nodeId) return;
-  if (newParentId && (await isDescendant(newParentId, nodeId))) return;
-
-  const siblings = (await childrenOf(node.workspaceId, newParentId)).filter((n) => n.id !== nodeId);
-  let prev: string | null = null;
-  let next: string | null = null;
-
-  if (afterId) {
-    const idx = siblings.findIndex((n) => n.id === afterId);
-    const anchor = idx >= 0 ? siblings[idx] : undefined;
-    if (anchor) {
-      prev = anchor.order;
-      next = siblings[idx + 1]?.order ?? null;
-    }
-  } else if (beforeId) {
-    const idx = siblings.findIndex((n) => n.id === beforeId);
-    const anchor = idx >= 0 ? siblings[idx] : undefined;
-    if (anchor) {
-      prev = siblings[idx - 1]?.order ?? null;
-      next = anchor.order;
-    }
-  } else {
-    prev = siblings.at(-1)?.order ?? null;
-  }
-
-  const order = newOrder(prev, next);
-  await db.nodes.update(nodeId, { parentId: newParentId, order, updatedAt: Date.now() });
+  await moveNodes([nodeId], newParentId, beforeId, afterId);
 }
 
 /**
@@ -465,48 +443,29 @@ export async function moveNodes(
   const roots = rows.filter((row) => !nested.has(row.id));
   if (!roots.length) return 0;
 
+  const targetParentId = newParentId ? await folderParentFor(newParentId) : null;
+
   // A drop into any moving branch would put the branch inside itself.
   for (const row of roots) {
-    if (newParentId === row.id) return 0;
-    if (newParentId && (await isDescendant(newParentId, row.id))) return 0;
+    if (targetParentId === row.id) return 0;
+    if (targetParentId && (await isDescendant(targetParentId, row.id))) return 0;
   }
 
-  const siblings = (await childrenOf(workspaceId, newParentId)).filter(
+  const siblings = (await childrenOf(workspaceId, targetParentId)).filter(
     (node) => !picked.has(node.id),
   );
-  let prev: string | null = null;
-  let next: string | null = null;
-  if (afterId) {
-    const idx = siblings.findIndex((node) => node.id === afterId);
-    const anchor = idx >= 0 ? siblings[idx] : undefined;
-    if (anchor) {
-      prev = anchor.order;
-      next = siblings[idx + 1]?.order ?? null;
-    }
-  } else if (beforeId) {
-    const idx = siblings.findIndex((node) => node.id === beforeId);
-    const anchor = idx >= 0 ? siblings[idx] : undefined;
-    if (anchor) {
-      prev = siblings[idx - 1]?.order ?? null;
-      next = anchor.order;
-    }
-  } else {
-    prev = siblings.at(-1)?.order ?? null;
-  }
-
+  const start = placeAdopt(siblings, { parentId: targetParentId, beforeId, afterId });
   const orders: string[] = [];
-  let cursor = prev;
+  let order = start.order;
   for (let index = 0; index < roots.length; index += 1) {
-    const last = index === roots.length - 1;
-    const order = newOrder(cursor, last ? next : null);
     orders.push(order);
-    cursor = order;
+    order = newOrder(order, start.bound);
   }
 
   await db.transaction('rw', db.nodes, async () => {
     for (const [index, row] of roots.entries()) {
       await db.nodes.update(row.id, {
-        parentId: newParentId,
+        parentId: targetParentId,
         order: orders[index],
         updatedAt: Date.now(),
       });
@@ -1088,11 +1047,14 @@ export async function adoptInboxTab(
   const existing = await db.bindings.get(tabId);
   if (existing) throw new TabAlreadyFiledError(existing.nodeId);
 
-  const spot: AdoptTarget = typeof target === 'string' || target === null ? { parentId: target } : target;
+  const rawSpot: AdoptTarget =
+    typeof target === 'string' || target === null ? { parentId: target } : target;
+  const parentId = rawSpot.parentId ? await folderParentFor(rawSpot.parentId) : null;
+  const spot: AdoptTarget = { ...rawSpot, parentId };
   const tab = (await browser.tabs.get(tabId)) as BrowserTab;
   const node = await createNode({
     workspaceId,
-    parentId: spot.parentId,
+    parentId,
     type: 'tab',
     title: tab.title || tab.url || t('node.fallbackTab'),
     url: tab.url,
@@ -1118,7 +1080,10 @@ export async function adoptInboxTabs(
   workspaceId: string,
   target: AdoptTarget | string | null,
 ): Promise<TreeNode[]> {
-  const spot: AdoptTarget = typeof target === 'string' || target === null ? { parentId: target } : target;
+  const rawSpot: AdoptTarget =
+    typeof target === 'string' || target === null ? { parentId: target } : target;
+  const parentId = rawSpot.parentId ? await folderParentFor(rawSpot.parentId) : null;
+  const spot: AdoptTarget = { ...rawSpot, parentId };
   const filed: TreeNode[] = [];
   /*
    * `bound` is the neighbour the batch must stay above. Appending with a `null`
@@ -1136,7 +1101,7 @@ export async function adoptInboxTabs(
     const node: TreeNode = {
       id: uid(),
       workspaceId,
-      parentId: spot.parentId,
+      parentId,
       type: 'tab',
       order,
       title: tab.title || tab.url || t('node.fallbackTab'),

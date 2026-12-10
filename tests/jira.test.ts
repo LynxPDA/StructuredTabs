@@ -869,4 +869,55 @@ describe('syncJiraFolder edge cases', () => {
     // Above the block, not between the issues.
     expect(ordered.map((node) => node.title)).toEqual(['Note', 'AT-1 — Summary AT-1']);
   });
+
+  it('moves single rows and batches above the Jira block, never below it', async () => {
+    const folderId = await jiraFolder();
+    const existing = await actions.createNode({
+      workspaceId,
+      parentId: folderId,
+      type: 'doc',
+      title: 'Existing',
+    });
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1'), issue('AT-2')] })) as never,
+    );
+    const solo = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'doc',
+      title: 'Solo',
+    });
+    const batchA = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'doc',
+      title: 'Batch A',
+    });
+    const batchB = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'doc',
+      title: 'Batch B',
+    });
+
+    // Dropping a single row into the folder (e.g. onto the folder row or onto
+    // the collapsed Jira separator) must place it above the block.
+    await actions.moveNode(solo.id, folderId);
+    // Dropping a batch right after `existing` must stay bounded by `solo` /
+    // the first issue and never collide or spill under the block.
+    await actions.moveNodes([batchA.id, batchB.id], folderId, null, existing.id);
+
+    const ordered = (await db.nodes.where('parentId').equals(folderId).toArray()).sort((a, b) =>
+      compareOrder(a.order, b.order),
+    );
+    expect(ordered.map((node) => node.title)).toEqual([
+      'Existing',
+      'Batch A',
+      'Batch B',
+      'Solo',
+      'AT-1 — Summary AT-1',
+      'AT-2 — Summary AT-2',
+    ]);
+  });
 });

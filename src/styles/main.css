@@ -10,6 +10,7 @@
   --fg-dim: #5c6672;
   --fg-faint: #98a1ab;
   --border: #d8dde3;
+  --border-strong: #bec5cf;
   --accent: #2f6feb;
   --accent-fg: #fff;
   --accent-soft: rgba(47, 111, 235, 0.12);
@@ -42,6 +43,7 @@
     --fg-dim: #a2aab4;
     --fg-faint: #6f7885;
     --border: #343a43;
+    --border-strong: #48505c;
     --accent: #74a9ff;
     --accent-fg: #10141a;
     --accent-soft: rgba(116, 169, 255, 0.16);
@@ -335,28 +337,31 @@ button {
 /* Rows and their properties card stack here: the row itself is a flex line,
    so the card cannot live inside it without becoming another column. */
 /*
- * The line between a folder's own rows and the list its query brings in.
+ * The frame between a folder's own rows and the list its query brings in.
  *
- * Two zones, one folder: notes and subfolders above, the Jira block below. The bar
- * is a single hairline with a label and a twisty — no fill and no second border. A
- * grey band read as one more row of the tree, while this is furniture: it says the
- * list under it answers the query.
+ * Two zones, one folder: notes and subfolders above, the Jira block below. Both
+ * boundaries carry `flex: 0 0 auto` because `.app__tree` is a flex column —
+ * without it, an overflowing tree shrinks a 1px hairline straight to `0px` and
+ * the closing line disappears completely.
  *
- * The offset arrives as `margin-left`, measured so the twisty lands under the
- * folder's own twisty.
+ * Both `margin-left` values come from `blockOffset` (the folder icon's left
+ * edge) and both stop 12px from the right edge, so the block reads as an
+ * indented section inside the folder rather than a full-width panel divider.
+ * The top bar draws its hairline inline after the `JIRA · N` label instead of
+ * painting a second full-width `border-top` above it.
  */
 .jira-bundle-sep {
+  flex: 0 0 auto;
+  position: relative;
   display: flex;
   width: auto;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   margin-top: 2px;
-  padding-top: 4px;
-  padding-right: 8px;
-  padding-bottom: 3px;
-  padding-left: 0;
+  margin-right: 12px;
+  margin-bottom: 1px;
+  padding: 3px 0 3px 2px;
   border: none;
-  border-top: 1px solid var(--border);
   background: none;
   color: var(--fg-dim);
   font: inherit;
@@ -364,17 +369,42 @@ button {
   letter-spacing: 0.04em;
   text-align: left;
   text-transform: uppercase;
+  cursor: pointer;
+}
+
+.jira-bundle-sep::after {
+  content: '';
+  flex: 1 1 auto;
+  min-width: 12px;
+  height: 1px;
+  margin-left: 4px;
+  background: var(--border-strong);
+}
+
+/* Drop indicator when a row or Inbox tab is dragged onto the separator to land
+   at the bottom of the folder's hand-made zone (crucial when collapsed). */
+.jira-bundle-sep.is-drop-before::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -1px;
+  height: 2px;
+  background: var(--accent);
+  border-radius: 1px;
 }
 
 /*
- * The closing hairline of the block. `--border` is faint enough that the end of a
- * block was invisible in practice; the line that opens the block and the one that
- * closes it share this weight.
+ * The closing hairline of the block: same left offset, same right margin and
+ * same `--border-strong` contrast as the inline rule that opens the block.
  */
 .jira-bundle-end {
+  flex: 0 0 auto;
   height: 1px;
-  margin-top: 2px;
-  background: var(--border);
+  margin-top: 3px;
+  margin-right: 12px;
+  margin-bottom: 3px;
+  background: var(--border-strong);
 }
 
 .jira-bundle-sep:hover {
@@ -392,6 +422,7 @@ button {
 }
 
 .jira-bundle-sep__label {
+  flex: 0 0 auto;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;

@@ -303,8 +303,10 @@ try {
                 order,
               });
             // A note above the block, one issue, and a note the user keeps below.
-            put('z1', { type: 'doc', title: 'Заметка над блоком' });
-            put('z2', {
+            // Valid fractional-index keys (`a7`..`a9`) so real drag-and-drop can
+            // generate keys between them without throwing.
+            put('a7', { type: 'doc', title: 'Заметка над блоком' });
+            put('a8', {
               type: 'tab',
               title: 'AT-1 — issue',
               url: 'https://jira.example.com/browse/AT-1',
@@ -313,7 +315,7 @@ try {
               status: 'todo',
               jiraIssue: { key: 'AT-1', folderNodeId: folder.id },
             });
-            put('z3', { type: 'doc', title: 'Заметка под блоком' });
+            put('a9', { type: 'doc', title: 'Заметка под блоком' });
             tx.oncomplete = () => resolve(true);
           };
         };
@@ -326,6 +328,7 @@ try {
   const block = await panel.evaluate(() => {
     const rows = [...document.querySelectorAll('.tree-row')];
     const folder = rows.find((r) => r.textContent.includes('Проект Atlas'));
+    const tree = document.querySelector('.app__tree');
     const order = [
       ...document.querySelectorAll(
         '.app__tree .tree-row, .app__tree .jira-bundle-sep, .app__tree .jira-bundle-end',
@@ -338,27 +341,27 @@ try {
     const sepEl = document.querySelector('.jira-bundle-sep');
     const endEl = document.querySelector('.jira-bundle-end');
     const sepBox = sepEl?.getBoundingClientRect();
-    const folderBox = folder?.getBoundingClientRect();
+    const endBox = endEl?.getBoundingClientRect();
     const left = (el) => (el ? +el.getBoundingClientRect().left.toFixed(1) : null);
-    // The twisty the user aims at: the folder's own caret, and the block's.
-    const caret = (row) =>
-      [...(row?.children ?? [])].find((c) => (c.getAttribute('class') || '').includes('row-caret'));
+    const folderIcon = folder?.querySelector('.row-type-icon');
     const sepAt = order.indexOf('SEP');
     const endAt = order.indexOf('END');
     return {
       order,
+      panelRight: tree ? +tree.getBoundingClientRect().right.toFixed(1) : null,
       // The band opens immediately before the first issue and closes right after
       // the last one, so nothing hand-made can sit inside it.
       sepBeforeFirstIssue: sepAt >= 0 && order[sepAt + 1] === 'ISSUE',
       endAfterLastIssue: endAt > 0 && order[endAt - 1] === 'ISSUE',
       firstIssueBeforeEnd: sepAt >= 0 && endAt > sepAt,
-      sepLeft: sepBox?.left ?? null,
-      folderLeft: folderBox?.left ?? null,
-      endLeft: left(endEl),
+      sepLeft: sepBox ? +sepBox.left.toFixed(1) : null,
+      sepRight: sepBox ? +sepBox.right.toFixed(1) : null,
+      endLeft: endBox ? +endBox.left.toFixed(1) : null,
+      endRight: endBox ? +endBox.right.toFixed(1) : null,
       sepCaret: left(sepEl?.firstElementChild),
-      folderCaret: left(caret(folder)),
+      folderIconLeft: left(folderIcon),
       sepBg: sepEl ? getComputedStyle(sepEl).backgroundColor : null,
-      endHeight: endEl ? +endEl.getBoundingClientRect().height.toFixed(1) : null,
+      endHeight: endBox ? +endBox.height.toFixed(1) : null,
     };
   });
   check(
@@ -367,16 +370,24 @@ try {
     block.order.join(','),
   );
   check(
-    'both bands start at the folder they belong to',
-    block.sepLeft !== null && block.endLeft !== null && Math.abs(block.sepLeft - block.endLeft) < 1,
-    `sep=${block.sepLeft} end=${block.endLeft}`,
+    'both bands align with the folder icon and stop short of the panel edge',
+    block.sepLeft !== null &&
+      block.endLeft !== null &&
+      block.folderIconLeft !== null &&
+      block.panelRight !== null &&
+      Math.abs(block.sepLeft - block.folderIconLeft) <= 1 &&
+      Math.abs(block.endLeft - block.folderIconLeft) <= 1 &&
+      block.panelRight - block.sepRight >= 10 &&
+      Math.abs(block.sepRight - block.endRight) <= 1,
+    `icon=${block.folderIconLeft} sep=[${block.sepLeft},${block.sepRight}] end=[${block.endLeft},${block.endRight}] panel=${block.panelRight}`,
   );
   check(
-    "the block's twisty sits under the folder's twisty",
+    "the block's twisty sits under the folder's icon",
     block.sepCaret !== null &&
-      block.folderCaret !== null &&
-      Math.abs(block.sepCaret - block.folderCaret) <= 1,
-    `sepTwisty=${block.sepCaret} folderTwisty=${block.folderCaret}`,
+      block.folderIconLeft !== null &&
+      block.sepCaret >= block.folderIconLeft &&
+      block.sepCaret - block.folderIconLeft <= 3,
+    `sepTwisty=${block.sepCaret} folderIcon=${block.folderIconLeft}`,
   );
   check(
     'the opening band is a hairline, not a filled row',
@@ -384,6 +395,74 @@ try {
     String(block.sepBg),
   );
   check('the closing line is drawn', block.endHeight === 1, `h=${block.endHeight}`);
+
+  // Even when `.app__tree` overflows vertically, `flex: 0 0 auto` keeps the 1px
+  // closing line from collapsing to 0px.
+  await panel.setViewport({ width: 380, height: 260 });
+  await new Promise((r) => setTimeout(r, 150));
+  const overflowEndHeight = await panel.evaluate(() => {
+    const tree = document.querySelector('.app__tree');
+    const end = document.querySelector('.jira-bundle-end');
+    return {
+      overflows: tree ? tree.scrollHeight > tree.clientHeight : false,
+      height: end ? +end.getBoundingClientRect().height.toFixed(1) : null,
+    };
+  });
+  check(
+    'the closing line stays 1px tall when the tree overflows',
+    overflowEndHeight.overflows && overflowEndHeight.height === 1,
+    JSON.stringify(overflowEndHeight),
+  );
+  await panel.setViewport({ width: 380, height: 760 });
+  await new Promise((r) => setTimeout(r, 150));
+
+  // Fold the Jira block shut and drag the note onto `.jira-bundle-sep` to move
+  // it above the collapsed block.
+  await panel.click('.jira-bundle-sep');
+  await new Promise((r) => setTimeout(r, 200));
+  const dragPoints = await panel.evaluate(() => {
+    const note = [...document.querySelectorAll('.tree-row')].find((r) =>
+      r.textContent.includes('Заметка под блоком'),
+    );
+    const sep = document.querySelector('.jira-bundle-sep');
+    if (!note || !sep) return null;
+    const nb = note.getBoundingClientRect();
+    const sb = sep.getBoundingClientRect();
+    return {
+      from: { x: nb.left + 80, y: nb.top + nb.height / 2 },
+      to: { x: sb.left + 40, y: sb.top + sb.height / 2 },
+    };
+  });
+  if (dragPoints) {
+    await panel.mouse.move(dragPoints.from.x, dragPoints.from.y);
+    await panel.mouse.down();
+    for (let step = 1; step <= 15; step += 1) {
+      await panel.mouse.move(
+        dragPoints.from.x + ((dragPoints.to.x - dragPoints.from.x) * step) / 15,
+        dragPoints.from.y + ((dragPoints.to.y - dragPoints.from.y) * step) / 15,
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    await panel.mouse.up();
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  const afterCollapseDrag = await panel.evaluate(() => {
+    const items = [
+      ...document.querySelectorAll('.app__tree .tree-row, .app__tree .jira-bundle-sep'),
+    ].map((el) =>
+      el.classList.contains('jira-bundle-sep')
+        ? 'SEP'
+        : el.querySelector('.row-title')?.textContent?.trim(),
+    );
+    const noteAt = items.findIndex((t) => t?.startsWith('Заметка под блоком'));
+    const sepAt = items.indexOf('SEP');
+    return { items, noteAboveSep: noteAt >= 0 && sepAt > noteAt };
+  });
+  check(
+    'a row can be dragged above a collapsed Jira block',
+    afterCollapseDrag.noteAboveSep,
+    afterCollapseDrag.items.join(' | '),
+  );
 
   check('no page errors in panel', errors.length === 0, errors.join('; '));
 } finally {

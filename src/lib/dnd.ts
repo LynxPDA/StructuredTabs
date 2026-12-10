@@ -37,12 +37,15 @@ export interface DropState {
   position: DropPosition;
   /** True when the drop target is the empty area of the tree (append to root). */
   rootDrop: boolean;
+  /** Folder id when hovering a Jira block separator to drop above the block. */
+  jiraFolderId?: string | null;
 }
 
 export const DndStateContext = createContext<DropState>({
   targetId: null,
   position: 'inside',
   rootDrop: false,
+  jiraFolderId: null,
 });
 
 export function useDropState(): DropState {
@@ -64,6 +67,8 @@ export interface DropTargetData {
   targetId?: string;
   position?: DropPosition;
   root?: boolean;
+  /** Folder id when the target is that folder's Jira block separator. */
+  jiraFolderId?: string;
 }
 
 /**
