@@ -51,16 +51,12 @@ const paths = {
   strike: 'M3.5 10h13M6.6 6.2a3.2 3.2 0 0 1 3.2-2.2c1.8 0 3 .9 3.4 1.8M13.4 13.4c-.4 1-1.6 2-3.4 2a3.4 3.4 0 0 1-3.4-2.2',
   code: 'M7.5 6 3.5 10l4 4M12.5 6l4 4-4 4',
   list: 'M4 6h.01M4 10h.01M4 14h.01M7.5 6h9M7.5 10h9M7.5 14h9',
-  'list-ordered': 'M4 5.5h1.5V9M3.6 9h3M3.6 12h2.8l-2.8 2.5h3M7.5 6.5h9M7.5 12.5h9',
   checklist: 'M3.5 6.2l1.3 1.3 2.2-2.4M3.5 13.2l1.3 1.3 2.2-2.4M9.5 6.5h7M9.5 13.5h7',
   quote: 'M4 6.5h4.5v4a3 3 0 0 1-3 3M11.5 6.5H16v4a3 3 0 0 1-3 3',
-  'code-block': 'M3.5 5.5h13v9h-13zM7 8.5 5.5 10 7 11.5M13 8.5 14.5 10 13 11.5',
   minus: 'M4.5 10h11',
   calendar:
     'M3.75 6.25A1.75 1.75 0 0 1 5.5 4.5h9a1.75 1.75 0 0 1 1.75 1.75v8.25a1.75 1.75 0 0 1-1.75 1.75h-9a1.75 1.75 0 0 1-1.75-1.75zM3.75 8.5h12.5M7 3v3M13 3v3',
   table: 'M3.5 5.5h13v9h-13zM3.5 9h13M3.5 12.5h13M8.5 5.5v9M13 5.5v9',
-  'table-add-row': 'M3.5 4.5h13v7h-13zM3.5 8h13M10 13.5v4M8 15.5h4',
-  'table-add-col': 'M3.5 4.5h7v11h-7zM7 4.5v11M13.5 10h4M15.5 8v4',
   settings:
     'M10 12.4a2.4 2.4 0 1 0 0-4.8 2.4 2.4 0 0 0 0 4.8ZM10 2.5l1 1.6 1.9-.4.7 1.8 1.8.7-.4 1.9 1.5 1-1.5 1 .4 1.9-1.8.7-.7 1.8-1.9-.4-1 1.6-1-1.6-1.9.4-.7-1.8-1.8-.7.4-1.9-1.5-1 1.5-1-.4-1.9 1.8-.7.7-1.8 1.9.4z',
   'folder-open':
@@ -76,10 +72,39 @@ const paths = {
 } satisfies Record<string, string>;
 
 /**
+ * Material Symbols Outlined, kept as filled outlines rather than strokes.
+ *
+ * The editor toolbar used to draw 20x20 stroke icons scaled into a 30px button,
+ * and at that scale every stroke landed on half a pixel: `strike` read as a
+ * minus sign, the digits of `list-ordered` were three pixels tall, and the table
+ * turned into a grey grid. These paths are designed on a 24x24 grid with their
+ * own optical weight, so they stay legible at 18-20px (Apache-2.0, Google).
+ */
+const symbols: Record<string, { d: string; viewBox: string }> = {
+  'bold': { d: 'M272-200v-560h221q65 0 120 40t55 111q0 51-23 78.5T602-491q25 11 55.5 41t30.5 90q0 89-65 124.5T501-200H272Zm121-112h104q48 0 58.5-24.5T566-372q0-11-10.5-35.5T494-432H393v120Zm0-228h93q33 0 48-17t15-38q0-24-17-39t-44-15h-95v109Z', viewBox: '0 -960 960 960' },
+  'italic': { d: 'M200-200v-100h160l120-360H320v-100h400v100H580L460-300h140v100H200Z', viewBox: '0 -960 960 960' },
+  'strike': { d: 'M80-400v-80h800v80H80Zm340-160v-120H200v-120h560v120H540v120H420Zm0 400v-160h120v160H420Z', viewBox: '0 -960 960 960' },
+  'list': { d: 'M360-200v-80h480v80H360Zm0-240v-80h480v80H360Zm0-240v-80h480v80H360ZM200-160q-33 0-56.5-23.5T120-240q0-33 23.5-56.5T200-320q33 0 56.5 23.5T280-240q0 33-23.5 56.5T200-160Zm0-240q-33 0-56.5-23.5T120-480q0-33 23.5-56.5T200-560q33 0 56.5 23.5T280-480q0 33-23.5 56.5T200-400Zm0-240q-33 0-56.5-23.5T120-720q0-33 23.5-56.5T200-800q33 0 56.5 23.5T280-720q0 33-23.5 56.5T200-640Z', viewBox: '0 -960 960 960' },
+  'list-ordered': { d: 'M120-80v-60h100v-30h-60v-60h60v-30H120v-60h120q17 0 28.5 11.5T280-280v40q0 17-11.5 28.5T240-200q17 0 28.5 11.5T280-160v40q0 17-11.5 28.5T240-80H120Zm0-280v-110q0-17 11.5-28.5T160-510h60v-30H120v-60h120q17 0 28.5 11.5T280-560v70q0 17-11.5 28.5T240-450h-60v30h100v60H120Zm60-280v-180h-60v-60h120v240h-60Zm180 440v-80h480v80H360Zm0-240v-80h480v80H360Zm0-240v-80h480v80H360Z', viewBox: '0 -960 960 960' },
+  'quote': { d: 'm228-240 92-160q-66 0-113-47t-47-113q0-66 47-113t113-47q66 0 113 47t47 113q0 23-5.5 42.5T458-480L320-240h-92Zm360 0 92-160q-66 0-113-47t-47-113q0-66 47-113t113-47q66 0 113 47t47 113q0 23-5.5 42.5T818-480L680-240h-92ZM320-500q25 0 42.5-17.5T380-560q0-25-17.5-42.5T320-620q-25 0-42.5 17.5T260-560q0 25 17.5 42.5T320-500Zm360 0q25 0 42.5-17.5T740-560q0-25-17.5-42.5T680-620q-25 0-42.5 17.5T620-560q0 25 17.5 42.5T680-500Zm0-60Zm-360 0Z', viewBox: '0 -960 960 960' },
+  'code': { d: 'M320-240 80-480l240-240 57 57-184 184 183 183-56 56Zm320 0-57-57 184-184-183-183 56-56 240 240-240 240Z', viewBox: '0 -960 960 960' },
+  'code-block': { d: 'M560-160v-80h120q17 0 28.5-11.5T720-280v-80q0-38 22-69t58-44v-14q-36-13-58-44t-22-69v-80q0-17-11.5-28.5T680-720H560v-80h120q50 0 85 35t35 85v80q0 17 11.5 28.5T840-560h40v160h-40q-17 0-28.5 11.5T800-360v80q0 50-35 85t-85 35H560Zm-280 0q-50 0-85-35t-35-85v-80q0-17-11.5-28.5T120-400H80v-160h40q17 0 28.5-11.5T160-600v-80q0-50 35-85t85-35h120v80H280q-17 0-28.5 11.5T240-680v80q0 38-22 69t-58 44v14q36 13 58 44t22 69v80q0 17 11.5 28.5T280-240h120v80H280Z', viewBox: '0 -960 960 960' },
+  'h1': { d: 'M200-280v-400h80v160h160v-160h80v400h-80v-160H280v160h-80Zm480 0v-320h-80v-80h160v400h-80Z', viewBox: '0 -960 960 960' },
+  'h2': { d: 'M120-280v-400h80v160h160v-160h80v400h-80v-160H200v160h-80Zm400 0v-160q0-33 23.5-56.5T600-520h160v-80H520v-80h240q33 0 56.5 23.5T840-600v80q0 33-23.5 56.5T760-440H600v80h240v80H520Z', viewBox: '0 -960 960 960' },
+  'h3': { d: 'M120-280v-400h80v160h160v-160h80v400h-80v-160H200v160h-80Zm400 0v-80h240v-80H600v-80h160v-80H520v-80h240q33 0 56.5 23.5T840-600v240q0 33-23.5 56.5T760-280H520Z', viewBox: '0 -960 960 960' },
+  'minus': { d: 'M160-440v-80h640v80H160Z', viewBox: '0 -960 960 960' },
+  'checklist': { d: 'M222-200 80-342l56-56 85 85 170-170 56 57-225 226Zm0-320L80-662l56-56 85 85 170-170 56 57-225 226Zm298 240v-80h360v80H520Zm0-320v-80h360v80H520Z', viewBox: '0 -960 960 960' },
+  'table-add-row': { d: 'M200-160h560v-240H200v240Zm640 80H120v-720h160v80h-80v240h560v-240h-80v-80h160v720ZM480-480Zm0 80v-80 80Zm0 0Zm-40-240v-80h-80v-80h80v-80h80v80h80v80h-80v80h-80Z', viewBox: '0 -960 960 960' },
+  'table-add-col': { d: 'M160-760v560h240v-560H160ZM80-120v-720h720v160h-80v-80H480v560h240v-80h80v160H80Zm400-360Zm-80 0h80-80Zm0 0Zm320 120v-80h-80v-80h80v-80h80v80h80v80h-80v80h-80Z', viewBox: '0 -960 960 960' },
+  'table-row': { d: 'M760-200v-120H200v120h560Zm0-200v-160H200v160h560Zm0-240v-120H200v120h560ZM200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Z', viewBox: '0 -960 960 960' },
+  'table': { d: 'M120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200q-33 0-56.5-23.5T120-200Zm80-400h560v-160H200v160Zm213 200h134v-120H413v120Zm0 200h134v-120H413v120ZM200-400h133v-120H200v120Zm427 0h133v-120H627v120ZM200-200h133v-120H200v120Zm427 0h133v-120H627v120Z', viewBox: '0 -960 960 960' },
+};
+
+/**
  * Icon names are checked at compile time on purpose: a typo used to fall back to
  * the document glyph silently, which is why two buttons looked identical.
  */
-export type IconName = keyof typeof paths;
+export type IconName = keyof typeof paths | keyof typeof symbols;
 
 export interface IconProps {
   name: IconName;
@@ -91,7 +116,22 @@ export interface IconProps {
 }
 
 export function Icon({ name, size = 14, className, style, strokeWidth = 1.6, fill }: IconProps) {
-  const d = paths[name];
+  const symbol = name in symbols ? symbols[name as keyof typeof symbols] : undefined;
+  if (symbol) {
+    return (
+      <svg
+        aria-hidden="true"
+        width={size}
+        height={size}
+        viewBox={symbol.viewBox}
+        className={className}
+        style={{ flex: '0 0 auto', display: 'block', ...style }}
+        fill="currentColor"
+      >
+        <path d={symbol.d} />
+      </svg>
+    );
+  }
   return (
     <svg
       aria-hidden="true"
@@ -106,7 +146,7 @@ export function Icon({ name, size = 14, className, style, strokeWidth = 1.6, fil
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d={d} />
+      <path d={paths[name as keyof typeof paths]} />
     </svg>
   );
 }

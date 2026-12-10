@@ -343,7 +343,7 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => run(item.run)}
               >
-                <Icon name={item.icon} size={16} />
+                <Icon name={item.icon} size={18} />
               </button>
             ))}
           </div>
@@ -377,7 +377,7 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
               }
             }}
           >
-            <Icon name="table" size={16} />
+            <Icon name="table" size={18} />
           </button>
           {tablePicker && (
             <TablePicker

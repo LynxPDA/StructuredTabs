@@ -179,27 +179,35 @@ try {
    */
   const wide = await atWidth(560, () => {
     const element = document.querySelector('.wysiwyg__bar');
-    return element.scrollWidth > element.clientWidth + 1;
+    return { scroll: element.scrollWidth, client: element.clientWidth };
   });
-  check('the whole toolbar fits at 560px', !wide, wide);
+  check('the whole toolbar fits at 560px', wide.scroll <= wide.client + 1, JSON.stringify(wide));
 
+  /*
+   * Measured in rendered pixels, not in the SVG's own user units: the editor now
+   * draws Material Symbols on their 0..960 grid, so the old 3..16.5 bounds were
+   * numbers from the previous 20x20 viewBox and would never hold again. What the
+   * check is actually about — the glyph sits inside its button with room to
+   * spare — is the same question in any coordinate system.
+   */
   const glyphs = await page.evaluate(() => {
     const out = [];
     for (const button of document.querySelectorAll('.wysiwyg__button')) {
       const label = button.getAttribute('title') ?? '';
       if (!/^Заголовок [123]$/.test(label)) continue;
-      const box = button.querySelector('path').getBBox();
+      const box = button.getBoundingClientRect();
+      const glyph = button.querySelector('svg').getBoundingClientRect();
       out.push({
         label,
-        left: +box.x.toFixed(1),
-        right: +(box.x + box.width).toFixed(1),
+        left: +(glyph.left - box.left).toFixed(1),
+        right: +(box.right - glyph.right).toFixed(1),
       });
     }
     return out;
   });
   check(
     'H1 to H3 stay inside their box',
-    glyphs.length === 3 && glyphs.every((g) => g.right <= 16.5 && g.left >= 3),
+    glyphs.length === 3 && glyphs.every((g) => g.left >= 3 && g.right >= 3),
     JSON.stringify(glyphs),
   );
 

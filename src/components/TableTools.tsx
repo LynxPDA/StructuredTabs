@@ -271,7 +271,7 @@ export function TableMenu({
     },
     {
       label: 'note.tableToggleHeader',
-      icon: 'table',
+      icon: 'table-row',
       run: () => editor.chain().focus().toggleHeaderRow().run(),
     },
     {
