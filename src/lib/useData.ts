@@ -4,7 +4,7 @@ import { db, getSettings } from './db';
 import { t } from './i18n';
 import { contextualIdentities, type ContextualIdentity } from './browser-api';
 import type { JiraConnection } from './jira-client';
-import type { DocRecord, Settings, TabBinding, TreeNode, Workspace } from './types';
+import type { DocRecord, Settings, TreeNode, Workspace } from './types';
 
 export function useSettings(): Settings | undefined {
   return useLiveQuery<Settings | undefined>(() => getSettings(), []);
@@ -78,8 +78,21 @@ export function useNoteMatches(
   return new Set(ids ?? []);
 }
 
-export function useBindings(): TabBinding[] {
-  return useLiveQuery<TabBinding[]>(() => db.bindings.toArray(), []) ?? [];
+/**
+ * The node a live tab is filed under, or null.
+ *
+ * A single row by primary key: the panel needs this for the active tab on every
+ * activation, and loading the whole table to answer it made a sidebar with a few
+ * thousand bindings do tens of milliseconds of work per click.
+ */
+export function useBoundNodeId(tabId: number | null | undefined): string | null {
+  return (
+    useLiveQuery<string | null>(
+      async () =>
+        tabId == null ? null : ((await db.bindings.get(tabId))?.nodeId ?? null),
+      [tabId],
+    ) ?? null
+  );
 }
 
 export function useBoundTabCount(): number {

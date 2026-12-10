@@ -68,13 +68,18 @@ export function useLiveTabs(): { tabs: LiveTab[]; boundTabIds: Set<number>; acti
       const raw = (await browser.tabs.query(
         windowId != null ? { windowId } : { currentWindow: true },
       )) as (BrowserTab & { id?: number })[];
-      const bindings = await db.bindings.toArray();
+      /*
+       * Only the ids: this runs on every tab event, and `tabId` is the primary
+       * key, so `toCollection().primaryKeys()` is an index read rather than a
+       * full-table hydrate of rows carrying urls and titles the Inbox never uses.
+       */
+      const boundIds = await db.bindings.toCollection().primaryKeys();
       if (cancelled) return;
       const list = raw.map(toLiveTab).filter((t): t is LiveTab => t != null);
       // Extension pages and blank tabs are not user content.
       const visible = list.filter((t) => !INTERNAL_URL.test(t.url));
       setTabs(visible);
-      setBoundTabIds(new Set(bindings.map((b) => b.tabId)));
+      setBoundTabIds(new Set(boundIds));
       setActiveTabId(list.find((t) => t.active)?.id ?? null);
     };
 

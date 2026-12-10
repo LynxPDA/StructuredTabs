@@ -63,8 +63,16 @@ export interface NodeAccent {
 export function resolveAccents(nodes: TreeNode[]): Map<string, NodeAccent> {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const result = new Map<string, NodeAccent>();
+  /*
+   * One scratch set, cleared per walk, instead of a new set per node.
+   *
+   * The tree is re-resolved on every change, and a sidebar with a few thousand
+   * rows allocated thousands of short-lived sets per pass — measurable garbage
+   * for no benefit, since the walk only needs to know the path it is on.
+   */
+  const seen = new Set<string>();
 
-  const resolve = (id: string, seen: Set<string>): NodeAccent => {
+  const resolve = (id: string): NodeAccent => {
     const known = result.get(id);
     if (known) return known;
     const node = byId.get(id);
@@ -77,7 +85,7 @@ export function resolveAccents(nodes: TreeNode[]): Map<string, NodeAccent> {
       result.set(id, value);
       return value;
     }
-    const parent = node.parentId ? resolve(node.parentId, seen) : { inherited: false };
+    const parent = node.parentId ? resolve(node.parentId) : { inherited: false };
     const value: NodeAccent = parent.effective
       ? { effective: parent.effective, inherited: true }
       : { inherited: false };
@@ -85,7 +93,10 @@ export function resolveAccents(nodes: TreeNode[]): Map<string, NodeAccent> {
     return value;
   };
 
-  for (const node of nodes) resolve(node.id, new Set());
+  for (const node of nodes) {
+    seen.clear();
+    resolve(node.id);
+  }
   return result;
 }
 

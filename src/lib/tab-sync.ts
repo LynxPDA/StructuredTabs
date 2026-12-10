@@ -491,18 +491,31 @@ export async function reconcileBindings(): Promise<void> {
   // Remember what each node was last seen on before the stale rows are dropped.
   const previousByNodeId = new Map(bindings.map((binding) => [binding.nodeId, binding]));
 
-  // Drop stale bindings whose tabs no longer exist.
-  for (const binding of bindings) {
-    if (openByTabId.has(binding.tabId)) continue;
-    await db.bindings.delete(binding.tabId);
-    const node = await db.nodes.get(binding.nodeId);
-    if (node && node.tabState !== 'saved') {
-      await db.nodes.update(node.id, { tabState: 'saved', updatedAt: Date.now() });
-    }
+  /*
+   * Drop stale bindings whose tabs no longer exist, in one transaction.
+   *
+   * The rows are deleted and the matching tree rows put to sleep in bulk: the
+   * per-row `get` + `update` version meant two IndexedDB round trips per stale
+   * binding, so a browser restart with a full tree took seconds — and this pass
+   * runs on every service-worker boot, every time the panel is opened.
+   */
+  const stale = bindings.filter((binding) => !openByTabId.has(binding.tabId));
+  if (stale.length) {
+    await db.transaction('rw', db.bindings, db.nodes, async () => {
+      const staleNodeIds = stale.map((binding) => binding.nodeId);
+      const rows = await db.nodes.bulkGet(staleNodeIds);
+      const wake: { key: string; changes: Partial<TreeNode> }[] = [];
+      for (const node of rows) {
+        if (!node || node.tabState === 'saved') continue;
+        wake.push({ key: node.id, changes: { tabState: 'saved', updatedAt: Date.now() } });
+      }
+      await db.bindings.bulkDelete(stale.map((binding) => binding.tabId));
+      await db.nodes.bulkUpdate(wake);
+    });
   }
 
   // Reattach unbound open tabs to previously-active nodes by URL.
-  const boundTabIds = new Set((await db.bindings.toArray()).map((b) => b.tabId));
+  const boundTabIds = new Set(await db.bindings.toCollection().primaryKeys());
   const freeTabs = tabs.filter((t) => t.id != null && !boundTabIds.has(t.id));
   // A row with a binding before the restart was a live tab and is reattached
   // here even though the stale-binding pass just marked it `saved`. A sleeping
@@ -616,7 +629,11 @@ async function adoptReopenedBookmark(tab: BrowserTabLike): Promise<boolean> {
   const url = normalizeUrl(tab.url);
   if (!url) return false;
 
-  const boundNodeIds = new Set((await db.bindings.toArray()).map((b) => b.nodeId));
+  /*
+   * Only the node ids: this runs on every tab the browser opens, and hydrating
+   * the rows — urls, titles, indices — to build a set of ids is wasted work.
+   */
+  const boundNodeIds = new Set(await db.bindings.orderBy('nodeId').keys());
   const sleeping = (
     await db.nodes.filter((n) => n.type === 'tab' && n.tabState === 'saved').toArray()
   ).filter((node) => node.lockUrl && !boundNodeIds.has(node.id) && normalizeUrl(node.url) === url);
@@ -674,7 +691,7 @@ export async function attachRestoredRows(): Promise<number> {
   const candidates = await uniqueSavedRowsByUrl();
   if (candidates.size === 0) return 0;
 
-  const boundTabIds = new Set((await db.bindings.toArray()).map((binding) => binding.tabId));
+  const boundTabIds = new Set(await db.bindings.toCollection().primaryKeys());
   const free = (await browser.tabs.query({})).filter(
     (tab) => tab.id != null && !boundTabIds.has(tab.id) && normalizeUrl(tab.url ?? tab.pendingUrl) !== '',
   );

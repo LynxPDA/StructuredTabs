@@ -301,8 +301,11 @@ export function TreePanel(props: TreePanelProps) {
     if (filters.size === 0) return null;
     const byId = new Map(nodes.map((node) => [node.id, node]));
     const result = new Set<string>();
+    // Materialised once: spreading the set inside the loop allocated a fresh
+    // array per row, which on a few thousand rows is pure garbage.
+    const wanted = [...filters];
     for (const node of nodes) {
-      if (![...filters].every((filter) => matchesQuickFilter(node, filter))) continue;
+      if (!wanted.every((filter) => matchesQuickFilter(node, filter))) continue;
       let current: TreeNode | undefined = node;
       while (current) {
         if (result.has(current.id)) break;
@@ -616,7 +619,7 @@ export function TreePanel(props: TreePanelProps) {
         isSelected={selectedIds.has(node.id)}
         isActiveTab={activeTabNodeId === node.id}
         isCollapsed={isCollapsed && visible === null}
-        onToggle={() => onToggleCollapse(node)}
+        onToggleCollapse={onToggleCollapse}
         onSelect={onSelect}
         onOpen={onOpen}
         onToggleStatus={onToggleStatus}

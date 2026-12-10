@@ -31,7 +31,7 @@ import {
   subtreeIds,
   updateNode,
 } from '@/lib/actions';
-import { db, ensureInitialData, orderAfterNode, saveSettings } from '@/lib/db';
+import { countBoundNodes, db, ensureInitialData, orderAfterNode, saveSettings } from '@/lib/db';
 import { resolveLanguage, setLanguage, t, useLanguage } from '@/lib/i18n';
 import {
   BACKUP_MANIFEST,
@@ -62,7 +62,7 @@ import {
   flattenNodeIds,
   type QuickFilter,
   type SelectionState,
-  useBindings,
+  useBoundNodeId,
   useJiraConnections,
   useJiraFolderCount,
   useSettings,
@@ -132,9 +132,11 @@ export function App() {
   useLanguage();
   const settings = useSettings();
   const workspaces = useWorkspaces();
-  const bindings = useBindings();
   const containers = useContainers();
   const { tabs, boundTabIds, activeTabId } = useLiveTabs();
+  // One row by primary key, not the whole bindings table: this is read on every
+  // tab activation just to highlight one tree row.
+  const activeTabNodeId = useBoundNodeId(activeTabId);
 
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<ReadonlySet<QuickFilter>>(new Set());
@@ -157,8 +159,14 @@ export function App() {
    * from reopening after it was cancelled.
    */
   const [renameId, setRenameId] = useState<string | null>(null);
-  // Auto-snapshots are read on demand: they only change on a window close or a
-  // restore, so a live query would re-render the panel for nothing.
+  /*
+   * Auto-snapshots are read on demand, and not on every tree change.
+   *
+   * Each entry is a full copy of the database, so the ring is megabytes of JSON
+   * in one `meta` row: merely counting rows re-read and re-parsed all of it, and
+   * a row added or removed was enough to trigger that. Only a window close or a
+   * restore writes a snapshot, so those paths refresh the list themselves.
+   */
   const [autoSnapshots, setAutoSnapshots] = useState<AutoSnapshot[]>([]);
   const refreshSnapshots = useCallback(() => {
     void listAutoSnapshots().then(setAutoSnapshots);
@@ -183,14 +191,9 @@ export function App() {
 
   useEffect(() => {
     refreshSnapshots();
-  }, [refreshSnapshots, nodes.length]);
+  }, [refreshSnapshots]);
   // Tree order is needed for Shift-click ranges, so it is derived once here.
   const treeOrder = useMemo(() => flattenNodeIds(nodes), [nodes]);
-
-  const activeTabNodeId = useMemo(() => {
-    if (activeTabId == null) return null;
-    return bindings.find((b) => b.tabId === activeTabId)?.nodeId ?? null;
-  }, [bindings, activeTabId]);
 
   /* ------------------------------ settings ------------------------------ */
 
@@ -229,7 +232,7 @@ export function App() {
       await browser.tabs.create({ url });
       return;
     }
-    const existing = bindings.find((b) => b.nodeId === node.id);
+    const existing = await db.bindings.where('nodeId').equals(node.id).first();
     if (existing) {
       try {
         const tab = await browser.tabs.update(existing.tabId, { active: true });
@@ -249,7 +252,7 @@ export function App() {
     // Binding the editor tab to the node keeps the tree's active-tab highlight
     // working and lets a second click focus the page instead of opening it twice.
     if (tab?.id != null) await bindTab(tab.id, node.id, tab as never);
-  }, [bindings, nodes]);
+  }, [nodes]);
 
   const handleOpenNode = useCallback(
     (node: TreeNode) => {
@@ -572,8 +575,8 @@ export function App() {
    */
   const handleCloseSubtree = useCallback(
     async (node: TreeNode) => {
-      const ids = new Set(subtreeIds(node.id, nodes));
-      const open = bindings.filter((binding) => ids.has(binding.nodeId)).length;
+      const ids = subtreeIds(node.id, nodes);
+      const open = await countBoundNodes(ids);
       if (open === 0) return;
       if (open > 8) {
         const ok = await dialog.confirm({
@@ -585,7 +588,7 @@ export function App() {
       }
       await closeSubtree(node.id, nodes);
     },
-    [bindings, dialog, nodes],
+    [dialog, nodes],
   );
 
   /**
@@ -596,10 +599,10 @@ export function App() {
    */
   const handleOpenSubtree = useCallback(
     async (node: TreeNode) => {
-      const ids = new Set(subtreeIds(node.id, nodes));
-      const open = bindings.filter((binding) => ids.has(binding.nodeId)).length;
+      const ids = subtreeIds(node.id, nodes);
+      const open = await countBoundNodes(ids);
       const sleeping = nodes.filter(
-        (row) => ids.has(row.id) && row.type === 'tab' && row.url,
+        (row) => ids.includes(row.id) && row.type === 'tab' && row.url,
       ).length;
       const toOpen = Math.max(sleeping - open, 0);
       if (toOpen === 0) return;
@@ -613,7 +616,7 @@ export function App() {
       }
       await openSubtree(node.id, nodes);
     },
-    [bindings, dialog, nodes],
+    [dialog, nodes],
   );
 
   /** Takes a node out of the tree and returns its tab to the Inbox. */

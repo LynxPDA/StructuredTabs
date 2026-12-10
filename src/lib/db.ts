@@ -144,6 +144,19 @@ export async function allNodesOf(workspaceId: string): Promise<TreeNode[]> {
   return db.nodes.where('workspaceId').equals(workspaceId).toArray();
 }
 
+/**
+ * How many of the given nodes have a live tab right now.
+ *
+ * Counts through the `nodeId` index instead of loading the table. The panel used
+ * to `toArray()` every binding and filter it, which is fine for ten rows and a
+ * few tens of milliseconds for a few thousand — on every click of close/open, to
+ * answer one number.
+ */
+export async function countBoundNodes(ids: readonly string[]): Promise<number> {
+  if (!ids.length) return 0;
+  return db.bindings.where('nodeId').anyOf(ids as string[]).count();
+}
+
 /** Returns the node and all of its descendants. */
 export async function subtreeOf(nodeId: string): Promise<TreeNode[]> {
   const root = await db.nodes.get(nodeId);
