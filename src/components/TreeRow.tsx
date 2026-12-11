@@ -587,6 +587,10 @@ export function TreeRow(props: TreeRowProps) {
            * cover everything else. It is an indicator, not a control: the dot
            * stays on screen because the colour is the point, but the click that
            * used to cycle the status is dropped.
+           *
+           * `is-blocked` is a separate ring rather than a colour: the status name
+           * is our reading of the workflow, and repainting the dot with it showed
+           * red where the board itself shows grey.
            */
           className={`row-status${
             node.jiraIssue
@@ -594,17 +598,23 @@ export function TreeRow(props: TreeRowProps) {
               : node.status
                 ? ` row-status--${node.status}`
                 : ''
-          }${node.jiraIssue ? ' is-locked' : ''}`}
+          }${node.jiraIssue ? ' is-locked' : ''}${
+            node.jiraIssue?.blocked ? ' is-blocked' : ''
+          }`}
           title={
             node.jiraIssue?.remoteStatusName
-              ? t('props.statusFromJira', { status: node.jiraIssue.remoteStatusName })
+              ? node.jiraIssue.blocked
+                ? t('props.blockedFromJira', { status: node.jiraIssue.remoteStatusName })
+                : t('props.statusFromJira', { status: node.jiraIssue.remoteStatusName })
               : node.status
                 ? t(`status.${node.status}`)
                 : t('tree.setStatus')
           }
           aria-label={
             node.jiraIssue?.remoteStatusName
-              ? t('props.statusFromJira', { status: node.jiraIssue.remoteStatusName })
+              ? node.jiraIssue.blocked
+                ? t('props.blockedFromJira', { status: node.jiraIssue.remoteStatusName })
+                : t('props.statusFromJira', { status: node.jiraIssue.remoteStatusName })
               : node.status
                 ? t(`status.${node.status}`)
                 : t('tree.setStatus')

@@ -305,6 +305,17 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
               */}
               <span className="props-status-chip__text">{jiraStatusLabel}</span>
             </span>
+            {/*
+              A block is our reading of the status name, not something Jira states,
+              so it is a plain word beside the chip rather than a repaint of the
+              dot. Keeping the two apart is what stops a grey "On Hold" from
+              showing a red dot the board itself never showed.
+            */}
+            {node.jiraIssue.blocked && (
+              <span className="props-status-flag" title={t('props.blockedHint')}>
+                {t('props.blocked')}
+              </span>
+            )}
           </div>
         ) : (
           <div className="props-segments">

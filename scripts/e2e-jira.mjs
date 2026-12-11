@@ -356,10 +356,13 @@ try {
 
   /*
    * A row synced before colours were read carries no `remoteStatusColor`, and a
-   * restored backup can carry any string at all. A blind `'gray'` fallback made a
-   * blocked issue look brand new, so the class is derived through `dotColor` and
-   * the local status decides. Checked by rewriting the stored value and reloading,
-   * which is the same state an older build leaves behind.
+   * restored backup can carry any string at all.
+   *
+   * A synced row shows Jira's answer or nothing. Falling back to the local status
+   * painted it red on a guess, and the same guess kept overriding the board's own
+   * grey for names like "On Hold". Neutral is the honest answer when Jira did not
+   * say. Checked by rewriting the stored value and reloading, which is the same
+   * state an older build leaves behind.
    */
   await panel.evaluate(
     () =>
@@ -374,6 +377,8 @@ try {
             const row = all.result.find((n) => n.title.includes('AT-1'));
             if (!row) return resolve(false);
             row.status = 'blocked';
+            row.jiraIssue.blocked = true;
+            row.jiraIssue.remoteStatusName = 'Blocked';
             delete row.jiraIssue.remoteStatusColor;
             store.put(row);
             tx.oncomplete = () => resolve(true);
@@ -392,10 +397,43 @@ try {
     return el ? { className: el.className, color: getComputedStyle(el).backgroundColor } : null;
   });
   check(
-    'a row with no Jira colour falls back to its local status',
-    fallbackDot?.className.includes('row-status--jira-red') === true &&
-      fallbackDot?.color === 'rgb(209, 36, 47)',
+    'a synced row with no Jira colour stays neutral, not red',
+    fallbackDot?.className.includes('row-status--jira-gray') === true &&
+      fallbackDot?.color === 'rgb(92, 102, 114)',
     JSON.stringify(fallbackDot),
+  );
+
+  /*
+   * The block is a ring, not a repaint. The fill must still be Jira's grey, so the
+   * two are measured separately: a rule that tinted the fill would pass a check
+   * that only looked for the ring.
+   */
+  check(
+    'a blocked row keeps Jira\'s colour inside a red ring',
+    fallbackDot?.className.includes('is-blocked') === true,
+    JSON.stringify(fallbackDot),
+  );
+  const ring = await panel.evaluate(() => {
+    const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+      r.textContent.includes('AT-1'),
+    );
+    const el = row?.querySelector('.row-status');
+    const style = el ? getComputedStyle(el) : null;
+    return {
+      fill: style?.backgroundColor,
+      shadow: style?.boxShadow,
+      label: el?.getAttribute('aria-label'),
+    };
+  });
+  check(
+    'the ring is drawn around the fill, not over it',
+    typeof ring?.shadow === 'string' && ring.shadow.includes('rgb(209, 36, 47)'),
+    String(ring?.shadow),
+  );
+  check(
+    'a blocked row says so in the label',
+    ring?.label === 'Заблокировано в Jira: Blocked',
+    String(ring?.label),
   );
   check('the synced dot is an indicator, not a toggle', dot?.cursor === 'default', String(dot?.cursor));
   check(

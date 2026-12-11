@@ -41,6 +41,21 @@ const BLOCKED_PATTERNS: ReadonlyArray<RegExp> = [
   /\bpaused\b/,
   /\bwaiting\b/,
   /заблокирован/,
+  /*
+   * The stem without the prefix: `Блокировано` is the common short form and
+   * `/заблокирован/` never matched it, so one blocked column stayed green while
+   * its neighbour went red.
+   *
+   * No `\b` here, and this is the trap: JavaScript defines a word boundary by
+   * `\w`, which is ASCII only. Before a Cyrillic letter there is no boundary at
+   * all, so `/\bблокирован/` matched nothing and looked like a working rule.
+   *
+   * Substring matching then catches `Разблокировано` ("unblocked"), which is the
+   * same false red the English patterns were rewritten to avoid. A prefix is the
+   * only reliable anchor for an inflecting language, so the negated one is
+   * excluded explicitly.
+   */
+  /(?<!раз)блокирован/,
   /на паузе/,
   /ожидани/,
 ];
@@ -249,14 +264,20 @@ const STATUS_COLORS: Readonly<Record<string, JiraStatusColor>> = {
 /**
  * The colour the row should show for one issue.
  *
- * The category stays the source of truth for "is it finished": a closed issue is
- * green whatever its workflow calls the column. A blocked issue is red unless it
- * is done, because a block is the state a user scans for. Everything else follows
- * Jira's own `colorName`, so 260 custom statuses need no table of our own.
+ * Strictly Jira's own `colorName`, so the dot matches what the board shows and
+ * 260 custom statuses need no table of ours. A closed issue is green whatever its
+ * workflow calls the column, because that is the one state the category states
+ * outright.
+ *
+ * Whether the issue is *blocked* is deliberately not part of this: Jira has no
+ * such category, so it could only come from guessing at the status name — and a
+ * guess that repaints the dot turned "On Hold" red on a board that shows it grey,
+ * then let a neighbouring queue keep its own colour for no reason the user could
+ * see. The block is signalled beside the dot instead, where it does not have to
+ * pretend to be a colour Jira reported.
  */
 export function statusColorFromIssue(issue: JiraIssue): JiraStatusColor {
   if (issue.statusCategory === 'done') return 'green';
-  if (isBlockedIssue(issue)) return 'red';
   const mapped = STATUS_COLORS[(issue.statusColor ?? '').trim().toLowerCase()];
   if (mapped) return mapped;
   // An unknown or missing colour falls back to the category, never to nothing.
@@ -271,6 +292,7 @@ function jiraMeta(issue: JiraIssue, folderId: string): TreeNode['jiraIssue'] {
     remoteStatusName: issue.statusName,
     remoteStatusCategory: issue.statusCategory,
     remoteStatusColor: statusColorFromIssue(issue),
+    ...(isBlockedIssue(issue) ? { blocked: true } : {}),
   };
 }
 

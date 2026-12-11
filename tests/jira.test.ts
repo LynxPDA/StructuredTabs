@@ -668,11 +668,15 @@ describe('status colour', () => {
   });
 
   /*
-   * `colorName` is the category's, not the status's, so a custom column named
-   * "Blocked" still reports `inprogress` from Jira. The name is the only place
-   * the block shows, which is why it is checked before the colour.
+   * The dot follows Jira, not our guess about the name.
+   *
+   * `colorName` is the category's, so a custom column called "Blocked" reports
+   * `inprogress` from the server. Painting it red overrode the colour the board
+   * itself shows: on a real installation "On Hold" came out red while a
+   * neighbouring queue with the same grey category stayed grey, for a difference
+   * the user had no way to see. The block is marked separately now.
    */
-  it('paints a blocking status red whatever colour Jira reports', () => {
+  it('keeps the colour Jira reported for a blocking status name', () => {
     const base = { key: 'X', summary: '', labels: [], url: '' };
     expect(
       sync.statusColorFromIssue({
@@ -681,7 +685,15 @@ describe('status colour', () => {
         statusCategory: 'indeterminate',
         statusColor: 'inprogress',
       }),
-    ).toBe('red');
+    ).toBe('blue');
+    expect(
+      sync.statusColorFromIssue({
+        ...base,
+        statusName: 'On Hold',
+        statusCategory: 'indeterminate',
+        statusColor: 'default',
+      }),
+    ).toBe('gray');
   });
 
   it('lets done win over a stale blocking name', () => {
@@ -739,20 +751,28 @@ describe('dotColor', () => {
   });
 
   /*
-   * A row synced before colours were read carries no `remoteStatusColor`, and a
-   * restored backup can carry any string at all — the field is optional and
-   * stored as a plain object. Falling back to grey for both made a blocked issue
-   * look like a fresh one, so the local status decides instead.
+   * A synced row shows what Jira shows, so with no colour to show it stays
+   * neutral. Borrowing the local status would paint "On Hold" red on a board that
+   * shows it grey — the local status is our reading of the name, not the server's
+   * answer.
    */
-  it('falls back to the local status when Jira named no colour', () => {
-    expect(types.dotColor(row('blocked'))).toBe('red');
-    expect(types.dotColor(row('done'))).toBe('green');
-    expect(types.dotColor(row('in_progress'))).toBe('blue');
-    expect(types.dotColor(row('todo'))).toBe('gray');
+  it('stays neutral on a synced row whose colour is unknown', () => {
+    expect(types.dotColor(row('blocked'))).toBe('gray');
+    expect(types.dotColor(row('done'))).toBe('gray');
+    expect(types.dotColor(row('in_progress'))).toBe('gray');
   });
 
   it('ignores a colour the theme cannot paint', () => {
-    expect(types.dotColor(row('blocked', 'purple'))).toBe('red');
+    expect(types.dotColor(row('blocked', 'purple'))).toBe('gray');
+  });
+
+  /* A row that never came from Jira has nothing but its own status to go on. */
+  it('uses the local status on a row that is not synced', () => {
+    const local = (status: string) => ({ status: status as never, jiraIssue: undefined });
+    expect(types.dotColor(local('blocked'))).toBe('red');
+    expect(types.dotColor(local('done'))).toBe('green');
+    expect(types.dotColor(local('in_progress'))).toBe('blue');
+    expect(types.dotColor(local('todo'))).toBe('gray');
   });
 
   /*
@@ -801,6 +821,25 @@ describe('statusFromIssue', () => {
     for (const statusName of ['In Progress', 'Code Review', 'В работе', 'На проверке']) {
       expect(sync.statusFromIssue({ ...base, statusName }), statusName).toBe('in_progress');
     }
+  });
+
+  /*
+   * `Блокировано` is the common short form of `Заблокировано`, and a pattern
+   * anchored with `\b` cannot match it: JavaScript defines a word boundary by
+   * `\w`, which is ASCII only, so there is no boundary before a Cyrillic letter.
+   * The rule looked correct and matched nothing.
+   */
+  it('reads the unprefixed Russian block as blocked', () => {
+    const base = { key: 'X', summary: '', labels: [], url: '', statusCategory: 'indeterminate' };
+    for (const statusName of ['Блокировано', 'Заблокировано', 'Заблокирована']) {
+      expect(sync.statusFromIssue({ ...base, statusName }), statusName).toBe('blocked');
+    }
+  });
+
+  /* The mirror of "Unblocked": Russian says it with a prefix, not a suffix. */
+  it('does not read the Russian unblocked as blocked', () => {
+    const base = { key: 'X', summary: '', labels: [], url: '', statusCategory: 'indeterminate' };
+    expect(sync.statusFromIssue({ ...base, statusName: 'Разблокировано' })).toBe('in_progress');
   });
 });
 

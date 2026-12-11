@@ -49,18 +49,21 @@ const DOT_COLORS: ReadonlyArray<string> = ['gray', 'blue', 'green', 'red', 'yell
 /**
  * The colour a row's dot should be painted.
  *
- * A synced issue carries Jira's own colour, but a row synced before colours were
- * read — or one restored from such a backup — has none, and those rows fell back
- * to grey regardless of their status. The local status is the honest fallback:
- * it is still derived from the same issue.
+ * A synced row shows what Jira shows, and only that. A row synced before colours
+ * were read — or restored from such a backup — has none, and it stays neutral
+ * rather than borrowing the local status: that status is *our* reading of the
+ * name, and painting it turned "On Hold" red on a board that shows it grey. A
+ * local row is the opposite case and has nothing but its own status to go on.
  *
  * Both inputs come from a stored object and neither is validated on import, so a
- * value outside the table is possible and must end in `grey`, not `undefined`: a
+ * value outside the table is possible and must end in `gray`, not `undefined`: a
  * class called `row-status--jira-undefined` matches no rule and draws nothing.
  */
 export function dotColor(node: Pick<TreeNode, 'status' | 'jiraIssue'>): JiraStatusColor {
-  const remote = node.jiraIssue?.remoteStatusColor;
-  if (remote && DOT_COLORS.includes(remote)) return remote;
+  if (node.jiraIssue) {
+    const remote = node.jiraIssue.remoteStatusColor;
+    return remote && DOT_COLORS.includes(remote) ? remote : 'gray';
+  }
   return (node.status && STATUS_DOT[node.status]) || 'gray';
 }
 
@@ -109,6 +112,15 @@ export interface JiraIssueMeta {
    * format version does not move for a display-only field.
    */
   remoteStatusColor?: JiraStatusColor;
+  /**
+   * The status name reads as "work cannot continue".
+   *
+   * Kept apart from the colour on purpose. Jira has no `blocked` category, so this
+   * is our reading of the name, not something the server said — and a guess must
+   * not repaint a dot that is supposed to show what the board shows. Stored so
+   * the row can mark the block without re-reading the connection.
+   */
+  blocked?: boolean;
 }
 
 export interface TreeNode {

@@ -17,6 +17,9 @@
   --danger: #d1242f;
   --ok: #1a7f37;
   --warn: #bf8700;
+  /* Amber reads as a dot but not as 11px text: 3.1:1 on white. The darker
+     sibling keeps the same hue above the 4.5:1 the caption needs. */
+  --warn-text: #8a6100;
   --shadow: 0 6px 20px rgba(15, 20, 30, 0.16);
   --row-h: 26px;
   /* Aliases kept for the components that predate `--fg-*`; declared here so no
@@ -50,6 +53,7 @@
     --danger: #f85149;
     --ok: #3fb950;
     --warn: #d29922;
+    --warn-text: #e3b341;
     --shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
     --accent-border: #3b4a72;
     --status-blocked: #f85149;
@@ -774,7 +778,10 @@ button {
  * card's chip, so both views of one issue agree.
  */
 .row-status--jira-gray {
-  background: var(--fg-faint);
+  /* Not `--fg-faint`: at 8px that token reads as a smudge on the panel and the
+     dot disappears next to the coloured ones. `--fg-dim` keeps the meaning
+     "nothing is wrong" without making the row look empty. */
+  background: var(--fg-dim);
 }
 .row-status--jira-blue {
   background: var(--accent);
@@ -793,6 +800,22 @@ button {
    loses the pointer that promised a click. */
 .row-status.is-locked {
   cursor: default;
+}
+
+/*
+ * A block is a ring around the dot, not a repaint of it.
+ *
+ * Jira has no `blocked` category, so a block is only ever our reading of the
+ * status name. Painting the dot red with it overrode the colour the board itself
+ * showed — and two queues with the same grey category came out differently for a
+ * reason nothing on screen explained. The ring says "stopped" without claiming a
+ * colour Jira never sent.
+ */
+.row-status.is-blocked {
+  /* A hairline ring with a gap: the fill keeps Jira's colour and the ring reads
+     as a mark around it, not as a red dot. At 8px a solid ring or a 2px border
+     both swallowed the fill and the row went back to looking red. */
+  box-shadow: 0 0 0 1px var(--bg), 0 0 0 2px var(--danger);
 }
 
 .tree-row:hover .row-status.is-locked {
@@ -1943,16 +1966,23 @@ button {
   background: var(--chip-color, var(--fg-faint));
 }
 
-/* The text is its own box so a long status can end in an ellipsis instead of
-   being cut mid-word by the flex container's overflow. */
+/*
+ * The text is its own box so a long status can end in an ellipsis instead of
+ * being cut mid-word by the flex container's overflow, and it takes the dot's
+ * colour: a grey caption beside a red dot was the visible half of the problem
+ * where the colour was our guess and the words were the name itself.
+ */
 .props-status-chip__text {
   overflow: hidden;
+  color: var(--chip-color, var(--fg-dim));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* `--fg-faint` is a hairline token: at 11px it read as almost invisible next to
+   the other colours, which all clear 4.5:1 on the panel background. */
 .props-status-chip--gray {
-  --chip-color: var(--fg-faint);
+  --chip-color: var(--fg-dim);
 }
 .props-status-chip--blue {
   --chip-color: var(--accent);
@@ -1964,7 +1994,25 @@ button {
   --chip-color: var(--danger);
 }
 .props-status-chip--yellow {
-  --chip-color: var(--warn);
+  /* Amber on white is 3.1:1 — legible as a 7px dot, not as 11px text. */
+  --chip-color: var(--warn-text);
+}
+
+/*
+ * "Blocked" is a word, not a colour.
+ *
+ * It sits beside the chip and never replaces the dot's colour, because the name
+ * is our reading and the colour is Jira's answer.
+ */
+.props-status-flag {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border: 1px solid var(--danger);
+  border-radius: 9px;
+  color: var(--danger);
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 
 .props-segments--locked {
