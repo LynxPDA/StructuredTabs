@@ -16,7 +16,7 @@ import { CalendarPopover } from './CalendarPopover';
 import { ACCENT_COLORS, ACCENT_KEYS, accentLabel, isAccentKey } from '@/lib/colors';
 import { formatIsoDate, maskIsoDate, parseIsoDate, todayIso } from '@/lib/dates';
 import { t } from '@/lib/i18n';
-import { STATUS_ORDER, type TreeNode } from '@/lib/types';
+import { STATUS_ORDER, dotColor, type TreeNode } from '@/lib/types';
 
 export interface NodePropsDrawerProps {
   node: TreeNode;
@@ -293,7 +293,7 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
         {node.jiraIssue ? (
           <div className="props-segments props-segments--locked">
             <span
-              className={`props-status-chip props-status-chip--${node.jiraIssue.remoteStatusColor ?? 'gray'}`}
+              className={`props-status-chip props-status-chip--${dotColor(node)}`}
               title={t('props.statusFromJira', { status: jiraStatusLabel })}
             >
               <span className="props-dot" aria-hidden="true" />

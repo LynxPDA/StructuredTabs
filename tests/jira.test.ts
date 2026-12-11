@@ -12,6 +12,7 @@ let db: typeof import('@/lib/db')['db'];
 let actions: typeof import('@/lib/actions');
 let client: typeof import('@/lib/jira-client');
 let sync: typeof import('@/lib/jira-sync');
+let types: typeof import('@/lib/types');
 let compareOrder: typeof import('@/lib/db')['compareOrder'];
 let workspaceId: string;
 
@@ -54,6 +55,7 @@ beforeAll(async () => {
   actions = await import('@/lib/actions');
   client = await import('@/lib/jira-client');
   sync = await import('@/lib/jira-sync');
+  types = await import('@/lib/types');
   compareOrder = (await import('@/lib/db')).compareOrder;
 });
 
@@ -725,6 +727,35 @@ describe('status colour', () => {
   });
 });
 
+describe('dotColor', () => {
+  const row = (status: string, color?: string) => ({
+    status: status as never,
+    jiraIssue: { key: 'AT-1', folderNodeId: 'f1', remoteStatusColor: color as never },
+  });
+
+  it('uses the colour Jira reported', () => {
+    expect(types.dotColor(row('in_progress', 'yellow'))).toBe('yellow');
+    expect(types.dotColor(row('todo', 'red'))).toBe('red');
+  });
+
+  /*
+   * A row synced before colours were read carries no `remoteStatusColor`, and a
+   * restored backup can carry any string at all — the field is optional and
+   * stored as a plain object. Falling back to grey for both made a blocked issue
+   * look like a fresh one, so the local status decides instead.
+   */
+  it('falls back to the local status when Jira named no colour', () => {
+    expect(types.dotColor(row('blocked'))).toBe('red');
+    expect(types.dotColor(row('done'))).toBe('green');
+    expect(types.dotColor(row('in_progress'))).toBe('blue');
+    expect(types.dotColor(row('todo'))).toBe('gray');
+  });
+
+  it('ignores a colour the theme cannot paint', () => {
+    expect(types.dotColor(row('blocked', 'purple'))).toBe('red');
+  });
+});
+
 describe('statusFromIssue', () => {
   it('maps the three categories', () => {
     const base = { key: 'X', summary: '', statusName: '', labels: [], url: '' };
@@ -734,9 +765,9 @@ describe('statusFromIssue', () => {
   });
 
   /*
-   * Jira has no `blocked` category: a block is a workflow status name or the
-   * `Flagged` marker. Checking the category first put every blocked issue into
-   * `in_progress`, and the red dot never appeared.
+   * Jira has no `blocked` category: a block is a workflow status name. Checking
+   * the category first put every blocked issue into `in_progress`, and the red
+   * dot never appeared.
    */
   it('reads a blocking status name as blocked', () => {
     const base = { key: 'X', summary: '', labels: [], url: '' };

@@ -24,7 +24,7 @@ import {
 } from '@/lib/colors';
 import { formatIsoDayMonth, formatIsoDate, todayIso } from '@/lib/dates';
 import { t } from '@/lib/i18n';
-import { STATUS_ORDER, type TreeNode } from '@/lib/types';
+import { STATUS_ORDER, dotColor, type TreeNode } from '@/lib/types';
 
 export interface TreeRowProps {
   node: TreeNode;
@@ -590,7 +590,7 @@ export function TreeRow(props: TreeRowProps) {
            */
           className={`row-status${
             node.jiraIssue
-              ? ` row-status--jira-${node.jiraIssue.remoteStatusColor ?? 'gray'}`
+              ? ` row-status--jira-${dotColor(node)}`
               : node.status
                 ? ` row-status--${node.status}`
                 : ''

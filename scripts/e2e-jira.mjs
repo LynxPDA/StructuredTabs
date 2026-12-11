@@ -353,6 +353,50 @@ try {
     };
   });
   check('a synced row paints the dot in Jira\'s colour', dot?.color === 'rgb(47, 111, 235)', String(dot?.color));
+
+  /*
+   * A row synced before colours were read carries no `remoteStatusColor`, and a
+   * restored backup can carry any string at all. A blind `'gray'` fallback made a
+   * blocked issue look brand new, so the class is derived through `dotColor` and
+   * the local status decides. Checked by rewriting the stored value and reloading,
+   * which is the same state an older build leaves behind.
+   */
+  await panel.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const request = indexedDB.open('structuredtabs');
+        request.onsuccess = () => {
+          const db = request.result;
+          const tx = db.transaction('nodes', 'readwrite');
+          const store = tx.objectStore('nodes');
+          const all = store.getAll();
+          all.onsuccess = () => {
+            const row = all.result.find((n) => n.title.includes('AT-1'));
+            if (!row) return resolve(false);
+            row.status = 'blocked';
+            delete row.jiraIssue.remoteStatusColor;
+            store.put(row);
+            tx.oncomplete = () => resolve(true);
+          };
+        };
+      }),
+  );
+  await panel.reload({ waitUntil: 'networkidle2' });
+  await panel.waitForSelector('.tree-row');
+  await new Promise((r) => setTimeout(r, 300));
+  const fallbackDot = await panel.evaluate(() => {
+    const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+      r.textContent.includes('AT-1'),
+    );
+    const el = row?.querySelector('.row-status');
+    return el ? { className: el.className, color: getComputedStyle(el).backgroundColor } : null;
+  });
+  check(
+    'a row with no Jira colour falls back to its local status',
+    fallbackDot?.className.includes('row-status--jira-red') === true &&
+      fallbackDot?.color === 'rgb(209, 36, 47)',
+    JSON.stringify(fallbackDot),
+  );
   check('the synced dot is an indicator, not a toggle', dot?.cursor === 'default', String(dot?.cursor));
   check(
     'the dot names the real Jira status',

@@ -35,6 +35,31 @@ export function canPinActiveTab(
 
 export const STATUS_ORDER: ReadonlyArray<NodeStatus> = ['todo', 'in_progress', 'blocked', 'done'];
 
+/** The dot colour each local status stands for, used when Jira names no colour. */
+const STATUS_DOT: Record<NodeStatus, JiraStatusColor> = {
+  todo: 'gray',
+  in_progress: 'blue',
+  blocked: 'red',
+  done: 'green',
+};
+
+/** The five colours the theme paints; anything else is not a usable value. */
+const DOT_COLORS: ReadonlyArray<string> = ['gray', 'blue', 'green', 'red', 'yellow'];
+
+/**
+ * The colour a row's dot should be painted.
+ *
+ * A synced issue carries Jira's own colour, but a row synced before colours were
+ * read — or one restored from such a backup — has none, and those rows fell back
+ * to grey regardless of their status. The local status is the honest fallback:
+ * it is still derived from the same issue.
+ */
+export function dotColor(node: Pick<TreeNode, 'status' | 'jiraIssue'>): JiraStatusColor {
+  const remote = node.jiraIssue?.remoteStatusColor;
+  if (remote && DOT_COLORS.includes(remote)) return remote;
+  return node.status ? STATUS_DOT[node.status] : 'gray';
+}
+
 export interface Workspace {
   id: string;
   name: string;
