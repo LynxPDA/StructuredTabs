@@ -754,6 +754,17 @@ describe('dotColor', () => {
   it('ignores a colour the theme cannot paint', () => {
     expect(types.dotColor(row('blocked', 'purple'))).toBe('red');
   });
+
+  /*
+   * Neither `status` nor `remoteStatusColor` is validated on import, so a
+   * hand-edited backup can carry a value outside both tables. Returning
+   * `undefined` produced `row-status--jira-undefined`, a class no rule matches,
+   * and the dot disappeared instead of falling back.
+   */
+  it('falls back to grey when neither value is known', () => {
+    expect(types.dotColor({ status: 'weird' as never, jiraIssue: undefined })).toBe('gray');
+    expect(types.dotColor(row('weird', 'purple'))).toBe('gray');
+  });
 });
 
 describe('statusFromIssue', () => {

@@ -53,11 +53,15 @@ const DOT_COLORS: ReadonlyArray<string> = ['gray', 'blue', 'green', 'red', 'yell
  * read — or one restored from such a backup — has none, and those rows fell back
  * to grey regardless of their status. The local status is the honest fallback:
  * it is still derived from the same issue.
+ *
+ * Both inputs come from a stored object and neither is validated on import, so a
+ * value outside the table is possible and must end in `grey`, not `undefined`: a
+ * class called `row-status--jira-undefined` matches no rule and draws nothing.
  */
 export function dotColor(node: Pick<TreeNode, 'status' | 'jiraIssue'>): JiraStatusColor {
   const remote = node.jiraIssue?.remoteStatusColor;
   if (remote && DOT_COLORS.includes(remote)) return remote;
-  return node.status ? STATUS_DOT[node.status] : 'gray';
+  return (node.status && STATUS_DOT[node.status]) || 'gray';
 }
 
 export interface Workspace {

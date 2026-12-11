@@ -74,19 +74,6 @@ export function statusFromIssue(issue: JiraIssue): NodeStatus {
   return 'todo';
 }
 
-/**
- * The status to store for an issue that already has a row.
- *
- * A Jira issue follows Jira, always. The previous rule kept a hand-set `blocked`
- * alive across refreshes — exactly the local edit that is now impossible to make,
- * since the status of a synced row can no longer be changed in the panel. It was
- * also the only reason a second argument existed, so it is gone rather than
- * accepted and ignored.
- */
-export function nextStatus(issue: JiraIssue): NodeStatus {
-  return statusFromIssue(issue);
-}
-
 export interface SyncOutcome {
   ok: boolean;
   /** Issues present in the result. */
@@ -421,7 +408,7 @@ async function writeBlock(input: {
       const patch: Partial<TreeNode> = {
         parentId: folderId,
         order,
-        status: nextStatus(issue),
+        status: statusFromIssue(issue),
         labels: issue.labels.length ? issue.labels : undefined,
         /*
          * The address of a sleeping row always comes back to the issue itself: the
