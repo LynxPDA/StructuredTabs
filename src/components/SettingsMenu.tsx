@@ -5,6 +5,10 @@
  * workspace: where new tabs land, the language, and the backups of the whole
  * database. Keeping them out of the workspace menu is what makes that menu a list
  * of workspaces again instead of a settings dump.
+ *
+ * The Unsorted section is the one exception, and it earns its heading: the setting
+ * has that scope and nowhere else, so a heading says it once instead of a label
+ * that has to say it in every language.
  */
 import { useEffect, useRef } from 'react';
 import { Icon } from './Icon';
@@ -101,7 +105,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
     <div className="menu menu--settings" ref={menuRef} role="menu" aria-label={t('settings.title')}>
       <div className="menu__label">{t('settings.title')}</div>
 
-      <div className="menu__label menu__label--sub">{t('settings.placement')}</div>
+      <div className="menu__label">{t('settings.placement')}</div>
       {NEW_TAB_PLACEMENTS.map((option) => (
         <Choice
           key={option.value}
@@ -122,6 +126,14 @@ export function SettingsMenu(props: SettingsMenuProps) {
         on={settings.confirmDelete !== false}
         onToggle={run(() => onPatch({ confirmDelete: settings.confirmDelete === false }))}
       />
+      {/*
+        Its own section because the setting has its own scope: it decides what a
+        click does in the Unsorted list, and nothing anywhere else. Sitting between
+        two panel-wide toggles, the label read as a rule for every row in the tree —
+        where a single click opens a tab and a second click renames it instead.
+      */}
+      <div className="menu__sep" />
+      <div className="menu__label">{t('inbox.title')}</div>
       <Toggle
         label={t('settings.inboxClick')}
         on={settings.inboxClickActivates !== false}
