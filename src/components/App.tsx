@@ -527,9 +527,45 @@ export function App() {
   /** Which row has its properties card open; only one at a time. */
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
-  const handleToggleExpand = useCallback((node: TreeNode) => {
-    setExpandedId((current) => (current === node.id ? null : node.id));
-  }, []);
+  /*
+   * The card belongs to the row the user is looking at, so it closes when the
+   * selection moves on. Without this it stayed open on a row that was no longer
+   * selected: the card sat under its own row while the highlight and the actions
+   * described a different one, and the user could not tell which row the card was
+   * about.
+   *
+   * The rule is one sentence: the card is open while its row is the selection. That
+   * covers switching to another row and also building a multi-row selection, where
+   * the batch bar takes over and a single-row card beside it would disagree about
+   * what the next button affects. There is one place to check because every path —
+   * a click, a range, a keyboard action, a batch clean-up — ends in `selection`.
+   *
+   * Opening the card selects its row (see `handleToggleExpand`), so the effect never
+   * races it.
+   */
+  useEffect(() => {
+    if (!expandedId) return;
+    if (selection.ids.size !== 1 || !selection.ids.has(expandedId)) setExpandedId(null);
+  }, [selection.ids, expandedId]);
+
+  const handleToggleExpand = useCallback(
+    (node: TreeNode) => {
+      if (expandedId === node.id) {
+        setExpandedId(null);
+        return;
+      }
+      /*
+       * Opening the card selects its row, which is what keeps the effect above from
+       * closing it on the spot: the card describes the selection, so the two arrive
+       * together. Before this the button opened a card on a row that nothing
+       * highlighted, and the next click anywhere took the card away while the row it
+       * spoke about was never marked.
+       */
+      selectOnly(node.id);
+      setExpandedId(node.id);
+    },
+    [expandedId, selectOnly],
+  );
 
   const handlePatchNode = useCallback(async (node: TreeNode, patch: Partial<TreeNode>) => {
     await updateNode(node.id, patch);

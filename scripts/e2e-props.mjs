@@ -226,6 +226,72 @@ try {
     `${found.length} rows`,
   );
 
+  /*
+   * The card belongs to the selected row. It used to stay open on a row the user
+   * had navigated away from, so the card described one row while the highlight and
+   * the row actions described another.
+   */
+  const cardsOpen = () => panel.evaluate(() => document.querySelectorAll('.props-drawer').length);
+  const selectedTitles = () =>
+    panel.evaluate(() =>
+      [...document.querySelectorAll('.tree-row.is-selected')].map((r) => r.textContent),
+    );
+  const clickRow = async (title, modifiers = {}) => {
+    await panel.evaluate(
+      ({ label, mods }) => {
+        const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+          r.textContent.includes(label),
+        );
+        row?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, ...mods }));
+      },
+      { label: title, mods: modifiers },
+    );
+    await new Promise((r) => setTimeout(r, 300));
+  };
+
+  /*
+   * Clear the filter first: the check above left "release" in the search box, so
+   * the tree held no rows and nothing to click.
+   */
+  await panel.evaluate(() => {
+    const input = document.querySelector('.search input');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(input, '');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await panel.waitForFunction(() => document.querySelectorAll('.tree-row').length > 1);
+  await new Promise((r) => setTimeout(r, 400));
+
+  /*
+   * `openCard` toggles, and earlier checks leave the card open on this very row, so
+   * an unconditional open would close it. Close it through its own button first.
+   */
+  await panel.evaluate(() => {
+    const wrap = document.querySelector('.props-drawer')?.closest('.tree-row-wrap');
+    // An open card renames the button: it is a toggle, and the label says so.
+    wrap?.querySelector('[title="Свернуть свойства"], [title="Свойства"]')?.click();
+  });
+  await new Promise((r) => setTimeout(r, 300));
+  check(
+    'the card closes from its button',
+    (await panel.evaluate(() => document.querySelectorAll('.props-drawer').length)) === 0,
+  );
+
+  await openCard('План спринта');
+  const afterOpen = await selectedTitles();
+  check('the card selects its own row', afterOpen.some((t) => t.includes('План спринта')));
+
+  await clickRow('MDN');
+  check('clicking another row closes the card', (await cardsOpen()) === 0);
+
+  await openCard('План спринта');
+  await clickRow('MDN', { ctrlKey: true });
+  check('a multi-row selection closes the card', (await cardsOpen()) === 0);
+
+  await openCard('План спринта');
+  await new Promise((r) => setTimeout(r, 250));
+  check('the card stays while its row is the selection', (await cardsOpen()) === 1);
+
   check('no page errors in panel', errors.length === 0, errors.join('; '));
 } finally {
   await browser.close();
