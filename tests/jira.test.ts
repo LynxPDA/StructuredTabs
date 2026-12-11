@@ -552,52 +552,40 @@ describe('syncJiraFolder', () => {
   });
 });
 
-describe('blocked detection', () => {
-  /*
-   * A substring test over the status name read ordinary queues as blocked:
-   * "Unblocked" contains "blocked", "Threshold review" contains "hold" and
-   * "Awaiting review" contains "waiting". Whole-word patterns are what separate a
-   * genuinely stopped issue from a normal column whose name happens to embed one.
-   */
-  it('does not read an ordinary word as a block', () => {
-    const base = { key: 'X', summary: '', labels: [], url: '', statusCategory: 'indeterminate' };
-    for (const statusName of [
-      'Unblocked',
-      'Threshold review',
-      'Awaiting review',
-      'In Progress',
-      'Code Review',
-      'В работе',
-      'На проверке',
-    ]) {
-      expect(
-        sync.statusFromIssue({ ...base, statusName }),
-        statusName,
-      ).toBe('in_progress');
-    }
+/*
+ * The status name is never read as a verdict.
+ *
+ * An earlier build matched names like `Blocked`, `On Hold`, `Paused` and painted
+ * such a row red. On a board where "On Hold" means parked, that produced a red
+ * row the board itself shows grey — the extension disagreeing with the very thing
+ * it mirrors. Only the three categories Jira actually reports are used now.
+ */
+describe('status names are not verdicts', () => {
+  const base = { key: 'X', summary: '', labels: [], url: '', statusCategory: 'indeterminate' };
+
+  it.each([
+    'Blocked',
+    'On Hold',
+    'on_hold',
+    'Impeded',
+    'Paused',
+    'Waiting for review',
+    'Заблокировано',
+    'Блокировано',
+    'На паузе',
+    'Ожидание ответа',
+    'Unblocked',
+    'Threshold review',
+    'In Progress',
+    'В работе',
+  ])('reads %s from its category alone', (statusName) => {
+    expect(sync.statusFromIssue({ ...base, statusName })).toBe('in_progress');
   });
 
-  it('recognises the states that really are stopped', () => {
-    const base = { key: 'X', summary: '', labels: [], url: '', statusCategory: 'indeterminate' };
-    for (const statusName of [
-      'Blocked',
-      'Blocked by dependency',
-      'On Hold',
-      'on_hold',
-      'Impeded',
-      'Paused',
-      'Waiting for review',
-      'Заблокировано',
-      'На паузе',
-      'Ожидание ответа',
-    ]) {
-      expect(sync.statusFromIssue({ ...base, statusName }), statusName).toBe('blocked');
-    }
-  });
-
-  it('still lets done win over a name that says blocked', () => {
-    const base = { key: 'X', summary: '', labels: [], url: '', statusName: 'Blocked' };
-    expect(sync.statusFromIssue({ ...base, statusCategory: 'done' })).toBe('done');
+  it('lets done win, because the category is what decides', () => {
+    expect(
+      sync.statusFromIssue({ ...base, statusName: 'Blocked', statusCategory: 'done' }),
+    ).toBe('done');
   });
 });
 
@@ -795,25 +783,12 @@ describe('statusFromIssue', () => {
     expect(sync.statusFromIssue({ ...base, statusCategory: 'done' })).toBe('done');
   });
 
-  /*
-   * Jira has no `blocked` category: a block is a workflow status name. Checking
-   * the category first put every blocked issue into `in_progress`, and the red
-   * dot never appeared.
-   */
-  it('reads a blocking status name as blocked', () => {
-    const base = { key: 'X', summary: '', labels: [], url: '' };
+  /* The old rule turned these red; the row now follows the board's own category. */
+  it('keeps a blocked-sounding name in its real category', () => {
+    const base = { key: 'X', summary: '', labels: [], url: '', statusCategory: 'indeterminate' };
     for (const statusName of ['Blocked', 'On Hold', 'Impeded', 'Заблокировано', 'На паузе']) {
-      expect(
-        sync.statusFromIssue({ ...base, statusName, statusCategory: 'indeterminate' }),
-        statusName,
-      ).toBe('blocked');
+      expect(sync.statusFromIssue({ ...base, statusName }), statusName).toBe('in_progress');
     }
-  });
-
-  it('lets done win over a stale blocking name', () => {
-    const base = { key: 'X', summary: '', labels: [], url: '', statusName: 'Blocked' };
-    // A closed issue is not blocked any more, whatever the old name says.
-    expect(sync.statusFromIssue({ ...base, statusCategory: 'done' })).toBe('done');
   });
 
   it('does not mistake a normal name for a block', () => {
@@ -821,25 +796,6 @@ describe('statusFromIssue', () => {
     for (const statusName of ['In Progress', 'Code Review', 'В работе', 'На проверке']) {
       expect(sync.statusFromIssue({ ...base, statusName }), statusName).toBe('in_progress');
     }
-  });
-
-  /*
-   * `Блокировано` is the common short form of `Заблокировано`, and a pattern
-   * anchored with `\b` cannot match it: JavaScript defines a word boundary by
-   * `\w`, which is ASCII only, so there is no boundary before a Cyrillic letter.
-   * The rule looked correct and matched nothing.
-   */
-  it('reads the unprefixed Russian block as blocked', () => {
-    const base = { key: 'X', summary: '', labels: [], url: '', statusCategory: 'indeterminate' };
-    for (const statusName of ['Блокировано', 'Заблокировано', 'Заблокирована']) {
-      expect(sync.statusFromIssue({ ...base, statusName }), statusName).toBe('blocked');
-    }
-  });
-
-  /* The mirror of "Unblocked": Russian says it with a prefix, not a suffix. */
-  it('does not read the Russian unblocked as blocked', () => {
-    const base = { key: 'X', summary: '', labels: [], url: '', statusCategory: 'indeterminate' };
-    expect(sync.statusFromIssue({ ...base, statusName: 'Разблокировано' })).toBe('in_progress');
   });
 });
 

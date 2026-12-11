@@ -16,75 +16,20 @@ import { t } from './i18n';
 import type { JiraFolderConfig, JiraStatusColor, NodeStatus, TreeNode } from './types';
 
 /**
- * Patterns that mean "work cannot go on" in a status name.
+ * Maps a Jira status category onto the local status.
  *
- * Jira has no `blocked` status category — only `new`, `indeterminate` and `done` —
- * so a block is a workflow status whose name says so. Without this check a
- * blocked issue sat in `in_progress` and the red dot never appeared in the tree.
+ * Only the three categories Jira really has are read: `new`, `indeterminate` and
+ * `done`. Nothing is guessed from the status name.
  *
- * These are whole-word patterns, not substrings. A substring test read
- * "Unblocked" as blocked (it contains "blocked"), "Threshold review" as blocked
- * (it contains "hold") and "Awaiting review" as blocked (it contains "waiting"),
- * so ordinary queues turned red. `\b` on both sides is what separates
- * "blocked" from "unblocked" and "waiting" from "awaiting".
- *
- * The Cyrillic entries are prefixes on purpose: Russian statuses inflect
- * (Заблокировано, Заблокирована, Ожидание, Ожидает), so a word boundary after
- * the stem would never match.
+ * A guess looks tempting — Jira has no "blocked", so matching names would let the
+ * tree show one — but a name is a workflow's wording, not a verdict: on one board
+ * "On Hold" means parked, on another it means stopped, and a build that decides
+ * for the user paints a red row on a board that shows grey. The row keeps the
+ * board's own colour, and the local `blocked` state stays a manual choice for rows
+ * the user owns.
  */
-const BLOCKED_PATTERNS: ReadonlyArray<RegExp> = [
-  /\bblocked\b/,
-  /\bblock\b/,
-  /\bon hold\b/,
-  /\bimpeded\b/,
-  /\bimpediment\b/,
-  /\bpaused\b/,
-  /\bwaiting\b/,
-  /заблокирован/,
-  /*
-   * The stem without the prefix: `Блокировано` is the common short form and
-   * `/заблокирован/` never matched it, so one blocked column stayed green while
-   * its neighbour went red.
-   *
-   * No `\b` here, and this is the trap: JavaScript defines a word boundary by
-   * `\w`, which is ASCII only. Before a Cyrillic letter there is no boundary at
-   * all, so `/\bблокирован/` matched nothing and looked like a working rule.
-   *
-   * Substring matching then catches `Разблокировано` ("unblocked"), which is the
-   * same false red the English patterns were rewritten to avoid. A prefix is the
-   * only reliable anchor for an inflecting language, so the negated one is
-   * excluded explicitly.
-   */
-  /(?<!раз)блокирован/,
-  /на паузе/,
-  /ожидани/,
-];
-
-/** True when the status name says the issue cannot move. */
-export function isBlockedIssue(issue: JiraIssue): boolean {
-  /*
-   * Underscores are folded to spaces first: a workflow often names states
-   * `on_hold` or `in_hold`, and `\b` treats `_` as a word character, so the
-   * pattern would not see the word boundary.
-   */
-  const name = issue.statusName.trim().toLowerCase().replace(/[_-]+/g, ' ');
-  if (!name) return false;
-  return BLOCKED_PATTERNS.some((pattern) => pattern.test(name));
-}
-
-/** Maps a Jira status category onto the local status. */
 export function statusFromIssue(issue: JiraIssue): NodeStatus {
-  /*
-   * `done` is checked before the block markers: a closed issue is finished, and
-   * an old workflow that still calls one of its final columns "Blocked" must not
-   * paint a finished row red.
-   *
-   * The block test then comes before the category: a blocked issue is usually
-   * still in the `indeterminate` category, and checking the category first would
-   * lose it.
-   */
   if (issue.statusCategory === 'done') return 'done';
-  if (isBlockedIssue(issue)) return 'blocked';
   if (issue.statusCategory === 'indeterminate') return 'in_progress';
   return 'todo';
 }
@@ -269,12 +214,7 @@ const STATUS_COLORS: Readonly<Record<string, JiraStatusColor>> = {
  * workflow calls the column, because that is the one state the category states
  * outright.
  *
- * Whether the issue is *blocked* is deliberately not part of this: Jira has no
- * such category, so it could only come from guessing at the status name — and a
- * guess that repaints the dot turned "On Hold" red on a board that shows it grey,
- * then let a neighbouring queue keep its own colour for no reason the user could
- * see. The block is signalled beside the dot instead, where it does not have to
- * pretend to be a colour Jira reported.
+ * This is the whole rule: the dot says what the board says, and nothing else.
  */
 export function statusColorFromIssue(issue: JiraIssue): JiraStatusColor {
   if (issue.statusCategory === 'done') return 'green';
@@ -292,7 +232,6 @@ function jiraMeta(issue: JiraIssue, folderId: string): TreeNode['jiraIssue'] {
     remoteStatusName: issue.statusName,
     remoteStatusCategory: issue.statusCategory,
     remoteStatusColor: statusColorFromIssue(issue),
-    ...(isBlockedIssue(issue) ? { blocked: true } : {}),
   };
 }
 

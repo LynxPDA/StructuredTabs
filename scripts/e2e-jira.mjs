@@ -377,9 +377,8 @@ try {
             const row = all.result.find((n) => n.title.includes('AT-1'));
             if (!row) return resolve(false);
             row.status = 'blocked';
-            row.jiraIssue.blocked = true;
-            row.jiraIssue.remoteStatusName = 'Blocked';
-            delete row.jiraIssue.remoteStatusColor;
+            row.jiraIssue.remoteStatusName = 'On Hold';
+            row.jiraIssue.remoteStatusColor = 'gray';
             store.put(row);
             tx.oncomplete = () => resolve(true);
           };
@@ -394,47 +393,39 @@ try {
       r.textContent.includes('AT-1'),
     );
     const el = row?.querySelector('.row-status');
-    return el ? { className: el.className, color: getComputedStyle(el).backgroundColor } : null;
+    if (!el) return null;
+    const style = getComputedStyle(el);
+    return {
+      className: el.className,
+      color: style.backgroundColor,
+      shadow: style.boxShadow,
+      label: el.getAttribute('aria-label'),
+    };
   });
+
+  /*
+   * "On Hold" reads like a stop, and an earlier build said so: it painted the dot
+   * red, then later wrapped it in a red ring. Both disagreed with a board that
+   * shows the column grey. The name is the workflow's wording, the colour is the
+   * server's answer, and only the answer is drawn.
+   */
   check(
-    'a synced row with no Jira colour stays neutral, not red',
-    fallbackDot?.className.includes('row-status--jira-gray') === true &&
+    'a name that sounds stopped keeps the colour the board gave it',
+    fallbackDot?.className === 'row-status row-status--jira-gray is-locked' &&
       fallbackDot?.color === 'rgb(92, 102, 114)',
     JSON.stringify(fallbackDot),
   );
+  check(
+    'nothing is drawn around the dot to second-guess the board',
+    fallbackDot?.shadow === 'none',
+    String(fallbackDot?.shadow),
+  );
+  check(
+    'the label states the status without adding a verdict',
+    fallbackDot?.label === 'Статус в Jira: On Hold',
+    String(fallbackDot?.label),
+  );
 
-  /*
-   * The block is a ring, not a repaint. The fill must still be Jira's grey, so the
-   * two are measured separately: a rule that tinted the fill would pass a check
-   * that only looked for the ring.
-   */
-  check(
-    'a blocked row keeps Jira\'s colour inside a red ring',
-    fallbackDot?.className.includes('is-blocked') === true,
-    JSON.stringify(fallbackDot),
-  );
-  const ring = await panel.evaluate(() => {
-    const row = [...document.querySelectorAll('.tree-row')].find((r) =>
-      r.textContent.includes('AT-1'),
-    );
-    const el = row?.querySelector('.row-status');
-    const style = el ? getComputedStyle(el) : null;
-    return {
-      fill: style?.backgroundColor,
-      shadow: style?.boxShadow,
-      label: el?.getAttribute('aria-label'),
-    };
-  });
-  check(
-    'the ring is drawn around the fill, not over it',
-    typeof ring?.shadow === 'string' && ring.shadow.includes('rgb(209, 36, 47)'),
-    String(ring?.shadow),
-  );
-  check(
-    'a blocked row says so in the label',
-    ring?.label === 'Заблокировано в Jira: Blocked',
-    String(ring?.label),
-  );
   check('the synced dot is an indicator, not a toggle', dot?.cursor === 'default', String(dot?.cursor));
   check(
     'the dot names the real Jira status',

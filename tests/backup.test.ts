@@ -106,25 +106,17 @@ describe('parseBackup', () => {
     });
     await db.nodes.update(node.id, {
       status: 'in_progress',
-      jiraIssue: {
-        key: 'AT-1',
-        folderNodeId: node.id,
-        remoteStatusColor: 'yellow',
-        // The block flag lives beside the colour, so a restore that kept one and
-        // dropped the other would repaint the row on the next sync.
-        blocked: true,
-      },
+      jiraIssue: { key: 'AT-1', folderNodeId: node.id, remoteStatusColor: 'yellow' },
     });
 
     const backup = await createBackup();
     const saved = backup.nodes.find((row) => row.id === node.id)?.jiraIssue;
     expect(saved?.remoteStatusColor).toBe('yellow');
-    expect(saved?.blocked).toBe(true);
 
-    // And back again: a restore replaces the database, so the flag has to survive
-    // the write, not merely the read.
+    // And back again: a restore replaces the database, so the colour has to
+    // survive the write, not merely the read.
     await restoreBackup(parseBackup(JSON.parse(JSON.stringify(backup))));
-    expect((await db.nodes.get(node.id))?.jiraIssue?.blocked).toBe(true);
+    expect((await db.nodes.get(node.id))?.jiraIssue?.remoteStatusColor).toBe('yellow');
   });
 
   it('rejects a non-object', () => {

@@ -802,22 +802,6 @@ button {
   cursor: default;
 }
 
-/*
- * A block is a ring around the dot, not a repaint of it.
- *
- * Jira has no `blocked` category, so a block is only ever our reading of the
- * status name. Painting the dot red with it overrode the colour the board itself
- * showed — and two queues with the same grey category came out differently for a
- * reason nothing on screen explained. The ring says "stopped" without claiming a
- * colour Jira never sent.
- */
-.row-status.is-blocked {
-  /* A hairline ring with a gap: the fill keeps Jira's colour and the ring reads
-     as a mark around it, not as a red dot. At 8px a solid ring or a 2px border
-     both swallowed the fill and the row went back to looking red. */
-  box-shadow: 0 0 0 1px var(--bg), 0 0 0 2px var(--danger);
-}
-
 .tree-row:hover .row-status.is-locked {
   border-color: transparent;
 }
@@ -1996,23 +1980,6 @@ button {
 .props-status-chip--yellow {
   /* Amber on white is 3.1:1 — legible as a 7px dot, not as 11px text. */
   --chip-color: var(--warn-text);
-}
-
-/*
- * "Blocked" is a word, not a colour.
- *
- * It sits beside the chip and never replaces the dot's colour, because the name
- * is our reading and the colour is Jira's answer.
- */
-.props-status-flag {
-  flex: 0 0 auto;
-  padding: 2px 6px;
-  border: 1px solid var(--danger);
-  border-radius: 9px;
-  color: var(--danger);
-  font-size: 10.5px;
-  line-height: 1.4;
-  white-space: nowrap;
 }
 
 .props-segments--locked {

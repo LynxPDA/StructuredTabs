@@ -112,15 +112,6 @@ export interface JiraIssueMeta {
    * format version does not move for a display-only field.
    */
   remoteStatusColor?: JiraStatusColor;
-  /**
-   * The status name reads as "work cannot continue".
-   *
-   * Kept apart from the colour on purpose. Jira has no `blocked` category, so this
-   * is our reading of the name, not something the server said — and a guess must
-   * not repaint a dot that is supposed to show what the board shows. Stored so
-   * the row can mark the block without re-reading the connection.
-   */
-  blocked?: boolean;
 }
 
 export interface TreeNode {
