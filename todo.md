@@ -55,6 +55,7 @@
 
 Итерация 11 выполнена: синхронизация Jira больше не трогает даты (обе всегда пользовательские и переживают обновление), а точка статуса и чип в карточке берут реальное имя и цвет из `fields.status` — без дополнительных запросов и без смены `BACKUP_VERSION`.
 
-- Тесты: **366** в 30 файлах (`tests/jira.test.ts` — 57), типы чистые.
-- Проверки: `npm run check`, `npm run deploy` — зелёные; e2e в Chrome — 13 наборов / **215** проверок / 0 падений; Firefox E2E passed; `web-ext lint` — 0 ошибок, 6 предупреждений.
-- Удалено: `/rest/api/2/field`, `discoverDateFields`, `pickDateFields`, `clearFieldCache`, `toIsoDay`, `isFlagged`, `datePatch`, `dateFlags`, `synced*Date`, `DateField locked`, ключ `props.fromJira`.
+- Тесты: **370** в 30 файлах (`tests/jira.test.ts` — 61), типы чистые.
+- Проверки: `npm run check`, `npm run deploy` — зелёные; e2e в Chrome — 13 наборов / **216** проверок / 0 падений; Firefox E2E passed; `web-ext lint` — 0 ошибок, 6 предупреждений.
+- Удалено: `/rest/api/2/field`, `discoverDateFields`, `pickDateFields`, `clearFieldCache`, `toIsoDay`, `isFlagged`, `datePatch`, `dateFlags`, `nextStatus`, `synced*Date`, `DateField locked`, ключ `props.fromJira`.
+- Найдено ревью и исправлено: `dotColor` отбрасывал цвет Jira (проверка по ключам статусов вместо имён цветов), строка без цвета рисовалась серой вместо локального статуса, неизвестное значение давало класс `row-status--jira-undefined` без точки, длинное имя статуса обрезалось без многоточия.
