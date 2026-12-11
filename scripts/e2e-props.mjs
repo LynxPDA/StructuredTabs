@@ -292,6 +292,65 @@ try {
   await new Promise((r) => setTimeout(r, 250));
   check('the card stays while its row is the selection', (await cardsOpen()) === 1);
 
+  /*
+   * The dashed strip below the last row appends to the root.
+   *
+   * It lit up on hover but dropped nothing: `isRoot` compared the drop target's
+   * element against the column, while the strip is a different element that writes
+   * `root: true` into its payload. The empty workspace worked — there the column
+   * *is* the target — which is why this needed a tree with rows on screen. The
+   * gesture is replayed with the real mouse: a synthetic DragEvent never reaches
+   * Pragmatic DnD.
+   */
+  const depthOf = (pad) => (pad % 14 === 10 ? (pad - 10) / 14 : (pad - 4) / 14);
+  const rowDepths = () =>
+    panel.evaluate(() =>
+      [...document.querySelectorAll('.tree-row')].map((r) => ({
+        text: r.textContent.replace(/\s+/g, ' ').trim().slice(0, 24),
+        depth: Number.parseInt(r.style.paddingLeft) || 0,
+      })),
+    );
+
+  const deepRow = await panel.evaluate(() => {
+    const rows = [...document.querySelectorAll('.tree-row')];
+    const deep = rows.filter((r) => (Number.parseInt(r.style.paddingLeft) || 0) >= 24);
+    const source = deep[deep.length - 1] ?? rows[rows.length - 1];
+    const tail = document.querySelector('.tree-tail');
+    if (!source || !tail) return null;
+    const from = source.getBoundingClientRect();
+    const to = tail.getBoundingClientRect();
+    return {
+      text: source.textContent.replace(/\s+/g, ' ').trim().slice(0, 24),
+      pad: Number.parseInt(source.style.paddingLeft) || 0,
+      from: { x: from.x + 80, y: from.y + from.height / 2 },
+      to: { x: to.x + to.width / 2, y: to.y + 12 },
+    };
+  });
+
+  if (deepRow) {
+    const before = await rowDepths();
+    await panel.mouse.move(deepRow.from.x, deepRow.from.y);
+    await panel.mouse.down();
+    for (let step = 1; step <= 18; step += 1) {
+      await panel.mouse.move(
+        deepRow.from.x + ((deepRow.to.x - deepRow.from.x) * step) / 18,
+        deepRow.from.y + ((deepRow.to.y - deepRow.from.y) * step) / 18,
+      );
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    await panel.mouse.up();
+    await new Promise((r) => setTimeout(r, 900));
+
+    const after = await rowDepths();
+    const moved = after.find((r) => r.text === deepRow.text);
+    check('a nested row dropped on the tail moves to the root', moved !== undefined && depthOf(moved.depth) === 0, `pad ${deepRow.pad} -> ${moved?.depth}`);
+    check('and the tree keeps every row', after.length === before.length, `${before.length} -> ${after.length}`);
+    check('the row lands last', after[after.length - 1]?.text === deepRow.text);
+  } else {
+    check('a nested row was available to drag', false);
+  }
+
   check('no page errors in panel', errors.length === 0, errors.join('; '));
 } finally {
   await browser.close();

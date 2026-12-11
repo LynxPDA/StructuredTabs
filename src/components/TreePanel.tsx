@@ -369,7 +369,7 @@ export function TreePanel(props: TreePanelProps) {
         setDrop({
           targetId: targetData.targetId ?? null,
           position: targetData.position ?? 'inside',
-          rootDrop: target.element === rootRef.current,
+          rootDrop: targetData.root === true,
           jiraFolderId: targetData.jiraFolderId ?? null,
           jiraAfterFolderId: targetData.jiraAfterFolderId ?? null,
         });
@@ -387,7 +387,17 @@ export function TreePanel(props: TreePanelProps) {
         const targetId = targetData.targetId;
         const jiraFolderId = targetData.jiraFolderId;
         const jiraAfterFolderId = targetData.jiraAfterFolderId;
-        const isRoot = target.element === rootRef.current;
+        /*
+         * Read from the payload, not from the element.
+         *
+         * The root target is attached to two different elements: the column while
+         * the tree is empty, and the dashed strip below the last row once there is
+         * something to aim at. Comparing `target.element` against the column
+         * therefore matched in an empty workspace only; with rows on screen the
+         * strip lit up on hover and then dropped nothing, because the branch that
+         * appends to the root never ran. `root` is what both registrations write.
+         */
+        const isRoot = targetData.root === true;
 
         if (data.kind === 'inbox') {
           /*
