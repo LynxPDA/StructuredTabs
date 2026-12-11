@@ -1853,7 +1853,12 @@ button {
  * third class.
  */
 .props-pin:disabled {
-  cursor: not-allowed;
+  /*
+   * `default`, like every other disabled control here — the pin button in the row
+   * set the precedent. `not-allowed` draws a red crossed circle, which reads as an
+   * error the user caused; this is a value the query owns, not a mistake.
+   */
+  cursor: default;
 }
 
 .props-pin.is-on:disabled {
