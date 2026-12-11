@@ -57,8 +57,6 @@ interface BrowserTabLike {
   favIconUrl?: string;
   active: boolean;
   discarded?: boolean;
-  /** Firefox only; absent in Chromium. */
-  cookieStoreId?: string;
 }
 
 /**

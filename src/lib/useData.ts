@@ -1,8 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useState } from 'react';
 import { db, getSettings } from './db';
 import { t } from './i18n';
-import { contextualIdentities, type ContextualIdentity } from './browser-api';
 import type { JiraConnection } from './jira-client';
 import type { DocRecord, Settings, TreeNode, Workspace } from './types';
 
@@ -227,41 +225,3 @@ export function applySelection(
   return { ids: new Set([clickedId]), anchor: clickedId };
 }
 
-/**
- * Firefox containers, or an empty list where they do not exist.
- *
- * The API is Firefox-only, so a missing namespace is the normal Chromium case
- * rather than an error: the UI simply hides the container section.
- */
-export function useContainers(): ContextualIdentity[] {
-  const [containers, setContainers] = useState<ContextualIdentity[]>([]);
-  useEffect(() => {
-    const api = contextualIdentities();
-    if (!api) return;
-    let cancelled = false;
-    /*
-     * `query()` with no argument throws *synchronously* in Firefox ("Incorrect
-     * argument types"), before a promise exists — so a `.catch()` never sees it,
-     * and an uncaught throw inside an effect unmounts the whole panel. That is
-     * exactly what an empty tree looked like: a blank sidebar. The call takes an
-     * explicit empty filter and sits inside `try`.
-     */
-    try {
-      void api
-        .query({})
-        .then((list) => {
-          if (!cancelled) setContainers(list);
-        })
-        .catch(() => {
-          // Containers may be disabled by preference; an empty list is enough.
-          if (!cancelled) setContainers([]);
-        });
-    } catch {
-      setContainers([]);
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  return containers;
-}

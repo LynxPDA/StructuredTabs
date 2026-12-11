@@ -215,73 +215,64 @@ describe('restoring a backup into a window that already has those pages', () => 
 /**
  * A workspace that travels between browsers.
  *
- * Firefox stamps `firefox-default` onto every tab it captures, so a node exported
- * there carries that id. Chromium rejects `cookieStoreId` by throwing
- * synchronously from `tabs.create` — before a promise exists — which left every
- * row pressed after such a move doing nothing at all.
+ * An archive from Firefox used to carry a container id, and handing it to
+ * `tabs.create` in Chromium threw synchronously — before a promise existed — so
+ * every row pressed after such a move did nothing at all. Containers are no
+ * longer part of the payload at all, which removes the whole class of failure.
  */
-describe('a container id that came from another browser', () => {
+describe('a payload that every engine accepts', () => {
   /*
-   * Firefox stamps `firefox-default` onto every tab it captures, so an exported
-   * node carries that id. It names no container, and handing it to `tabs.create`
-   * in Chromium throws synchronously — before a promise exists — which is why
-   * pressing such a row there did nothing at all.
+   * The regression this guards is the synchronous throw: Chromium validates the
+   * payload before a promise exists, so a rejected call is not an exception the
+   * caller can catch on the result. The payload is asserted field by field
+   * because "no container key" is the actual contract now.
    */
-  it('ignores the default store instead of passing it on', async () => {
+  it('opens a sleeping row without a container field', async () => {
     const node = await actions.createNode({
       workspaceId,
       parentId: null,
       type: 'tab',
-      title: 'From Firefox',
-      url: 'https://example.com/container',
+      title: 'From another browser',
+      url: 'https://example.com/travelled',
     });
-    await db.nodes.update(node.id, {
-      tabState: 'saved',
-      lockUrl: true,
-      cookieStoreId: 'firefox-default',
-    });
-
-    const tabId = await actions.openNodeTab(node.id);
-
-    expect(tabId).not.toBeNull();
-    expect(fake.tabs.get(tabId!)?.url).toBe('https://example.com/container');
-  });
-
-  /*
-   * The engine that does throw is the one Chromium-side: validation fails
-   * synchronously, so `.catch()` on the returned value never runs and the
-   * fallback prepared in the caller is skipped.
-   */
-  it('falls back when the engine throws synchronously on the payload', async () => {
-    const node = await actions.createNode({
-      workspaceId,
-      parentId: null,
-      type: 'tab',
-      title: 'Strict engine',
-      url: 'https://example.com/strict',
-    });
-    await db.nodes.update(node.id, { tabState: 'saved', cookieStoreId: 'firefox-container-1' });
+    await db.nodes.update(node.id, { tabState: 'saved', lockUrl: true });
 
     const create = fake.api.tabs.create;
-    // Containers exist here, so the id is attached; the create call then rejects it.
-    const withContainers = fake.api as { contextualIdentities?: unknown };
-    withContainers.contextualIdentities = { query: async () => [] };
-    let calls = 0;
+    const payloads: Record<string, unknown>[] = [];
     fake.api.tabs.create = ((props: Record<string, unknown>) => {
-      calls += 1;
+      payloads.push(props);
+      /* The strict-engine behaviour, reproduced: an unknown key throws before
+         any promise exists, exactly as Chromium does at validation time. */
       if ('cookieStoreId' in props) throw new Error('Unexpected property: cookieStoreId');
       return create(props as never);
     }) as typeof create;
     try {
       const tabId = await actions.openNodeTab(node.id);
       expect(tabId).not.toBeNull();
-      expect(calls).toBe(2);
-      expect(fake.tabs.get(tabId!)?.url).toBe('https://example.com/strict');
-      // The dead container is dropped, so the next open does not retry it.
-      expect((await db.nodes.get(node.id))?.cookieStoreId).toBeUndefined();
+      expect(fake.tabs.get(tabId!)?.url).toBe('https://example.com/travelled');
+      expect(payloads).toHaveLength(1);
+      expect(payloads[0]).not.toHaveProperty('cookieStoreId');
     } finally {
       fake.api.tabs.create = create;
-      delete withContainers.contextualIdentities;
+    }
+  });
+
+  /* A new row created by the + button takes the same path. */
+  it('opens a new tab without a container field', async () => {
+    const create = fake.api.tabs.create;
+    const payloads: Record<string, unknown>[] = [];
+    fake.api.tabs.create = ((props: Record<string, unknown>) => {
+      payloads.push(props);
+      if ('cookieStoreId' in props) throw new Error('Unexpected property: cookieStoreId');
+      return create(props as never);
+    }) as typeof create;
+    try {
+      const node = await actions.openNewTabInTree({ workspaceId, parentId: null });
+      expect(node).not.toBeNull();
+      expect(payloads).toHaveLength(1);
+      expect(payloads[0]).not.toHaveProperty('cookieStoreId');
+    } finally {
+      fake.api.tabs.create = create;
     }
   });
 });

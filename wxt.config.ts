@@ -20,13 +20,12 @@ export default defineConfig({
         'storage',
         'unlimitedStorage',
         /*
-         * `contextualIdentities` alone grants the query; opening a tab inside a
-         * container needs `cookies` as well, because that tab can read and write
-         * the container's cookies. Without both, the API is absent in the
-         * extension context and every call falls back to a plain tab — the
-         * workspace container setting silently does nothing.
+         * `cookies` and `contextualIdentities` used to sit here for the workspace
+         * container setting. Both are gone with it: `cookies` granted the ability
+         * to read every site's cookies, and asking for that without using it is
+         * the kind of warning a reviewer reads as a smell.
          */
-        ...(isFirefox ? ['sessions', 'contextualIdentities', 'cookies'] : ['sidePanel']),
+        ...(isFirefox ? ['sessions'] : ['sidePanel']),
       ],
       // Jira runs on a host only the user knows, so the access is optional and
       // requested on save. Declared broadly because the install address differs

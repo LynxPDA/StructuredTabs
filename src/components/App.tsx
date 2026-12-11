@@ -59,7 +59,6 @@ import {
   useJiraConnections,
   useJiraFolderCount,
   useSettings,
-  useContainers,
   useWorkspaceNodes,
   useWorkspaces,
 } from '@/lib/useData';
@@ -125,7 +124,6 @@ export function App() {
   useLanguage();
   const settings = useSettings();
   const workspaces = useWorkspaces();
-  const containers = useContainers();
   const { tabs, boundTabIds, activeTabId } = useLiveTabs();
   // One row by primary key, not the whole bindings table: this is read on every
   // tab activation just to highlight one tree row.
@@ -1022,11 +1020,6 @@ export function App() {
         onAddFolder={() => void handleAddFolder()}
         onAddDoc={() => void handleAddDoc()}
         onCollapseAll={() => void handleCollapseAll()}
-        containers={containers}
-        onSetWorkspaceContainer={(cookieStoreId) => {
-          if (!activeWorkspace) return;
-          void renameWorkspace(activeWorkspace.id, { cookieStoreId });
-        }}
         onPatchSettings={(patch) => void patchSettings(patch)}
         onImportFolder={() => void handleImportFolder()}
         onOpenJira={() => setJiraDialog({ kind: 'connection' })}

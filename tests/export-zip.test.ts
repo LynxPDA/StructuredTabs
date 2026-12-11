@@ -245,13 +245,12 @@ describe('workspace archive round trip', () => {
     const zip = await buildWorkspaceZip(workspaceId);
     const entries = unzipSync(zip.data);
     const manifest = JSON.parse(decoder.decode(entries[WORKSPACE_MANIFEST])) as {
-      nodes: { type: string; tabState?: string; cookieStoreId?: string }[];
+      nodes: { type: string; tabState?: string }[];
     };
-    // An archive from Firefox carries `active` rows and its default store.
+    // An archive from another machine carries `active` rows.
     for (const row of manifest.nodes) {
       if (row.type !== 'tab') continue;
       row.tabState = 'active';
-      row.cookieStoreId = 'firefox-default';
     }
     const files = [
       { path: WORKSPACE_MANIFEST, content: JSON.stringify(manifest) },
@@ -270,7 +269,6 @@ describe('workspace archive round trip', () => {
     // cannot be opened, cannot be closed and blocks the real tab on its address.
     for (const tab of tabs) {
       expect(tab.tabState).toBe('saved');
-      expect(tab.cookieStoreId).toBeUndefined();
     }
   });
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
-import { SettingsMenu, type ContainerOption } from './SettingsMenu';
+import { SettingsMenu } from './SettingsMenu';
 import { WorkspaceMenu } from './WorkspaceMenu';
 import { saveSettings } from '@/lib/db';
 import { t } from '@/lib/i18n';
@@ -41,9 +41,6 @@ export interface ToolbarProps {
   onCollapseAll: () => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
-  /** Firefox containers; empty in Chromium, where the section stays hidden. */
-  containers: ContainerOption[];
-  onSetWorkspaceContainer: (cookieStoreId: string | undefined) => void;
   /** Applies a settings patch from the settings popover. */
   onPatchSettings: (patch: Partial<Settings>) => void;
   onImportFolder: () => void;
@@ -83,8 +80,6 @@ export function Toolbar(props: ToolbarProps) {
     onCollapseAll,
     onExportBackup,
     onImportBackup,
-    containers,
-    onSetWorkspaceContainer,
     onPatchSettings,
     onImportFolder,
     onOpenJira,
@@ -283,11 +278,8 @@ export function Toolbar(props: ToolbarProps) {
           {settingsOpen && (
             <SettingsMenu
               settings={settings}
-              activeWorkspace={activeWorkspace}
-              containers={containers}
               anchorRef={settingsButtonRef}
               onPatch={onPatchSettings}
-              onSetWorkspaceContainer={onSetWorkspaceContainer}
               onExportBackup={onExportBackup}
               onImportBackup={onImportBackup}
               onClose={() => setSettingsOpen(false)}

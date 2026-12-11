@@ -362,11 +362,7 @@ export async function importWorkspaceFromZip(files: ImportedFile[]): Promise<App
       updatedAt: now,
       // A moved workspace has no bindings, so every tab row is sleeping here —
       // an `active` state from the archive would claim a tab that does not exist.
-      // The container id is dropped for the same reason: it belongs to the
-      // browser the archive was made in (`firefox-default` is not a container).
-      ...(row.type === 'tab'
-        ? { tabState: 'saved' as const, cookieStoreId: undefined }
-        : {}),
+      ...(row.type === 'tab' ? { tabState: 'saved' as const } : {}),
     } as TreeNode);
   }
   const docs: DocRecord[] = [];

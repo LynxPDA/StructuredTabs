@@ -12,7 +12,7 @@ import {
 } from './db';
 import { t, type TranslationKey } from './i18n';
 import type { DocRecord, JiraFolderConfig, NodeStatus, NodeType, TreeNode, Workspace } from './types';
-import { isContainerId, sessionsTabValues } from './browser-api';
+import { sessionsTabValues } from './browser-api';
 import { broadcastChange } from './sync-channel';
 
 export interface BrowserTab {
@@ -55,7 +55,7 @@ export async function createWorkspace(name: string, icon = ''): Promise<Workspac
 
 export async function renameWorkspace(
   id: string,
-  patch: Partial<Pick<Workspace, 'name' | 'icon' | 'color' | 'cookieStoreId'>>,
+  patch: Partial<Pick<Workspace, 'name' | 'icon' | 'color'>>,
 ) {
   await db.workspaces.update(id, { ...patch, updatedAt: Date.now() });
 }
@@ -560,12 +560,6 @@ function nodeFieldsForTab(node: TreeNode, info: BrowserTab | null): Partial<Tree
   const isTab = node.type === 'tab';
   return {
     ...(isTab ? { tabState: 'active' as const } : {}),
-    // Remember the container so a sleeping tab reopens in the same identity.
-    // The default store is not a container: keeping it would put
-    // `firefox-default` into every export and break the tab in Chromium.
-    ...(isTab && info && 'cookieStoreId' in info && isContainerId(String(info.cookieStoreId))
-      ? { cookieStoreId: String(info.cookieStoreId) }
-      : {}),
     // The address is the tab's, pinned or not: a pin keeps the row alive, not the
     // page it was pointing at when the user pressed the lock.
     ...(isTab
@@ -627,18 +621,6 @@ export async function unbindTab(tabId: number): Promise<string | null> {
 
 export async function markTabSaved(nodeId: string): Promise<void> {
   await db.nodes.update(nodeId, { tabState: 'saved', updatedAt: Date.now() });
-}
-
-/**
- * Adds `cookieStoreId` to a `tabs.create` payload.
- *
- * Only a real container is attached, and only where containers exist: Firefox
- * reports `firefox-default` on every ordinary tab, and Chromium has no
- * containers at all. See `isContainerId` for why the check cannot be skipped.
- */
-function withContainer<T extends object>(payload: T, cookieStoreId?: string): T {
-  if (!isContainerId(cookieStoreId)) return payload;
-  return { ...payload, cookieStoreId };
 }
 
 /**
@@ -733,23 +715,10 @@ export async function openNodeTab(nodeId: string, options?: { active?: boolean }
 
   const current = await browser.tabs.query({ active: true, currentWindow: true });
   const windowId = current[0]?.windowId;
-  const workspace = await db.workspaces.get(node.workspaceId);
-  // A node remembers the container it was captured from; the workspace default
-  // applies to nodes that never had one (imported, or created in Chromium).
-  // `isContainerId` decides whether either is a container this engine can open.
-  const cookieStoreId = node.cookieStoreId ?? workspace?.cookieStoreId;
   // `windowId: undefined` fails schema validation in Firefox, so the key is
   // only present when the browser actually reported a window.
   const base = { url: node.url, active, ...(windowId != null ? { windowId } : {}) };
-
-  const container = isContainerId(cookieStoreId) ? cookieStoreId : undefined;
-  let tab = await createTab(withContainer(base, container));
-  if (!tab && container) {
-    // A container can be deleted while a node still points at it, and a node
-    // exported from Firefox carries the id it was captured with.
-    await db.nodes.update(nodeId, { cookieStoreId: undefined, updatedAt: Date.now() });
-    tab = await createTab(base);
-  }
+  const tab = await createTab(base);
   if (tab?.id != null) {
     await bindTab(tab.id, nodeId, tab as BrowserTab);
     return tab.id;
@@ -1252,10 +1221,8 @@ export async function openNewTabInTree(input: {
    */
   const current = await browser.tabs.query({ active: true, currentWindow: true });
   const windowId = current[0]?.windowId;
-  const workspace = await db.workspaces.get(input.workspaceId);
   const payload = { ...(windowId != null ? { windowId } : {}) };
-  // Containers exist only in Firefox; `withContainer` attaches one where it can.
-  const tab = await createTabLike(withContainer(payload, workspace?.cookieStoreId));
+  const tab = await createTabLike(payload);
   if (tab?.id != null) {
     await bindTab(tab.id, node.id, tab as BrowserTab);
   } else {
@@ -1276,7 +1243,7 @@ export async function openNewTabInTree(input: {
 async function createTabLike(payload: Record<string, unknown>): Promise<BrowserTab | null> {
   try {
     // SAFETY: the generated signature accepts a narrower object than the browser
-    // does (`windowId`, `cookieStoreId`), so the payload is widened for the call.
+    // does (`windowId`), so the payload is widened for the call.
     const create = browser.tabs.create as unknown as (
       props: Record<string, unknown>,
     ) => Promise<BrowserTab>;

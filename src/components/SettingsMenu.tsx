@@ -2,19 +2,14 @@
  * The settings popover behind the gear button.
  *
  * These are the choices that belong to the panel as a whole rather than to one
- * workspace: where new tabs land, which container its tabs open in, the language,
- * and the backups of the whole database. Keeping them out of the workspace menu
- * is what makes that menu a list of workspaces again instead of a settings dump.
+ * workspace: where new tabs land, the language, and the backups of the whole
+ * database. Keeping them out of the workspace menu is what makes that menu a list
+ * of workspaces again instead of a settings dump.
  */
 import { useEffect, useRef } from 'react';
 import { Icon } from './Icon';
 import { LANGUAGES, t } from '@/lib/i18n';
-import type {
-  LanguageSetting,
-  NewTabPlacement,
-  Settings,
-  Workspace,
-} from '@/lib/types';
+import type { LanguageSetting, NewTabPlacement, Settings } from '@/lib/types';
 
 /** Menu entries for `settings.newTabPlacement`, in display order. */
 const NEW_TAB_PLACEMENTS: ReadonlyArray<{
@@ -26,17 +21,8 @@ const NEW_TAB_PLACEMENTS: ReadonlyArray<{
   { value: 'inbox', label: 'settings.placement.inbox' },
 ];
 
-export interface ContainerOption {
-  cookieStoreId: string;
-  name: string;
-  color: string;
-}
-
 export interface SettingsMenuProps {
   settings: Settings;
-  activeWorkspace: Workspace | undefined;
-  /** Firefox containers; empty in Chromium, where the section stays hidden. */
-  containers: ContainerOption[];
   /**
    * The gear button that opened this menu.
    *
@@ -46,7 +32,6 @@ export interface SettingsMenuProps {
    */
   anchorRef?: React.RefObject<HTMLElement | null>;
   onPatch: (patch: Partial<Settings>) => void;
-  onSetWorkspaceContainer: (cookieStoreId: string | undefined) => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
   onClose: () => void;
@@ -64,17 +49,12 @@ function Toggle(props: { label: string; on: boolean; onToggle: () => void }) {
 }
 
 /** A row that is selected among several; the dot marks the active value. */
-function Choice(props: { label: string; on: boolean; onSelect: () => void; dot?: string }) {
-  const { label, on, onSelect, dot } = props;
+function Choice(props: { label: string; on: boolean; onSelect: () => void }) {
+  const { label, on, onSelect } = props;
   return (
     <button type="button" className="menu__item" role="menuitemradio" aria-checked={on} onClick={onSelect}>
-      {dot ? (
-        <span className="container-dot" style={{ background: dot }} aria-hidden="true" />
-      ) : (
-        <span>{on ? '•' : ''}</span>
-      )}
+      <span>{on ? '•' : ''}</span>
       <span className="menu__item-text">{label}</span>
-      {dot && on && <Icon name="check" size={12} />}
     </button>
   );
 }
@@ -82,11 +62,8 @@ function Choice(props: { label: string; on: boolean; onSelect: () => void; dot?:
 export function SettingsMenu(props: SettingsMenuProps) {
   const {
     settings,
-    activeWorkspace,
-    containers,
     anchorRef,
     onPatch,
-    onSetWorkspaceContainer,
     onExportBackup,
     onImportBackup,
     onClose,
@@ -133,27 +110,6 @@ export function SettingsMenu(props: SettingsMenuProps) {
           onSelect={run(() => onPatch({ newTabPlacement: option.value }))}
         />
       ))}
-
-      {containers.length > 0 && (
-        <>
-          <div className="menu__sep" />
-          <div className="menu__label">{t('settings.container')}</div>
-          <Choice
-            label={t('settings.noContainer')}
-            on={!activeWorkspace?.cookieStoreId}
-            onSelect={run(() => onSetWorkspaceContainer(undefined))}
-          />
-          {containers.map((container) => (
-            <Choice
-              key={container.cookieStoreId}
-              label={container.name}
-              dot={container.color}
-              on={activeWorkspace?.cookieStoreId === container.cookieStoreId}
-              onSelect={run(() => onSetWorkspaceContainer(container.cookieStoreId))}
-            />
-          ))}
-        </>
-      )}
 
       <div className="menu__sep" />
       <Toggle

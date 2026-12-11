@@ -34,8 +34,6 @@ StructuredTabs keeps a tree instead. A folder can hold folders, tabs and notes t
 
 **Multi-select.** Ctrl/Cmd-click toggles a row, Shift-click takes a run, and a batch bar closes, reopens, files or deletes the whole selection.
 
-**Firefox containers.** A tab remembers the container it was opened in and returns there; a workspace can set a default for tabs that never had one. Hidden on Chromium, which has no containers.
-
 **Backup and exchange.** One JSON file holds every workspace, row and note. A folder exports as an Obsidian-ready ZIP, and a folder of `.md` files imports as a new workspace. A restore validates the file first and asks before replacing anything.
 
 **English and Russian.** Follows the browser's language on first run and switches from the workspace menu.

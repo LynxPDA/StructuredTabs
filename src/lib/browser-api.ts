@@ -36,45 +36,6 @@ export function sessionsTabValues(): SessionsTabValues | undefined {
   return (browser as unknown as { sessions?: SessionsTabValues }).sessions;
 }
 
-export interface ContextualIdentity {
-  cookieStoreId: string;
-  name: string;
-  color: string;
-  icon: string;
-  public: boolean;
-}
-
-export interface ContextualIdentitiesApi {
-  query: (details?: { cookieStoreIds?: string[] }) => Promise<ContextualIdentity[]>;
-}
-
-/**
- * Firefox Containers. Chromium has no equivalent, so callers treat `undefined`
- * as "containers unavailable" and fall back to a normal tab.
- *
- * SAFETY: the namespace is Firefox-only and absent from the generated types.
- */
-export function contextualIdentities(): ContextualIdentitiesApi | undefined {
-  // `browser` itself is missing under a plain Node test runner, so the probe
-  // starts from the namespace rather than from a known-present object.
-  const api = (browser as unknown as { contextualIdentities?: ContextualIdentitiesApi } | undefined)
-    ?.contextualIdentities;
-  return api && typeof api.query === 'function' ? api : undefined;
-}
-
-/**
- * Whether an id names a container this engine can actually open.
- *
- * Firefox stamps `firefox-default` on every ordinary tab, and that string travels
- * with a node through an export; handing it to `tabs.create` in Chromium throws
- * before a promise exists. Only the `firefox-container-N` form is a container,
- * and only where the API is present at all.
- */
-export function isContainerId(id: string | undefined): id is string {
-  if (!id) return false;
-  return contextualIdentities() !== undefined && /^firefox-container-\d+$/.test(id);
-}
-
 /**
  * SAFETY: `sidebarAction` is Firefox-only and absent from the generated types.
  */
