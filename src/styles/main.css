@@ -1943,6 +1943,14 @@ button {
   background: var(--chip-color, var(--fg-faint));
 }
 
+/* The text is its own box so a long status can end in an ellipsis instead of
+   being cut mid-word by the flex container's overflow. */
+.props-status-chip__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .props-status-chip--gray {
   --chip-color: var(--fg-faint);
 }

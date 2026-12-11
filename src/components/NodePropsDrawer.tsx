@@ -297,7 +297,13 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
               title={t('props.statusFromJira', { status: jiraStatusLabel })}
             >
               <span className="props-dot" aria-hidden="true" />
-              {jiraStatusLabel}
+              {/*
+                The label needs its own element. `text-overflow` only reaches text
+                that lives in a block-level box; the chip is a flex container, so
+                the bare string became an anonymous item and was cut mid-word with
+                no ellipsis on a long workflow status.
+              */}
+              <span className="props-status-chip__text">{jiraStatusLabel}</span>
             </span>
           </div>
         ) : (
