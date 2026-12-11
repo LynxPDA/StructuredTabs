@@ -265,8 +265,15 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
         Pinning decides what happens when the tab closes, which makes it the most
         consequential switch on a tab row. The 10px lock in the row is the toggle,
         but a glyph does not explain itself; here it is a labelled switch.
+
+        Not on a block row. `dropUnpinnedNode` returns early for a synced issue, so
+        the switch cannot do the one thing its label promises: it reads "Delete when
+        the tab closes" while the row survives regardless, kept by the query and by
+        the status the sync writes. The row's own lock button is hidden for the same
+        reason, and a control whose two states mean the same thing is worse than no
+        control at all.
       */}
-      {node.type === 'tab' && (
+      {node.type === 'tab' && !node.jiraIssue && (
         <div className="props-row">
           <span className="props-label">{t('props.pin')}</span>
           <button
