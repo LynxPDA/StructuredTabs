@@ -96,6 +96,31 @@ describe('parseBackup', () => {
     expect(parsed.nodes.find((node) => node.id === 'n3')?.jiraIssue?.remoteStatusColor).toBeUndefined();
   });
 
+  /*
+   * Version 2 removed the Firefox container ids. A file written by version 1
+   * carries them on workspaces and on tab rows; the fields are dropped on read so
+   * nothing downstream has to know they once existed. Dropping a field is exactly
+   * the case the format version exists for — a new optional field would not move
+   * it.
+   */
+  it('drops the container ids a version 1 file still carries', () => {
+    const older = {
+      ...valid,
+      version: 1,
+      workspaces: [{ ...valid.workspaces[0], cookieStoreId: 'firefox-container-1' }],
+      nodes: [
+        { ...valid.nodes[0] },
+        { ...valid.nodes[1], cookieStoreId: 'firefox-container-2' },
+      ],
+    };
+    const parsed = parseBackup(older);
+    expect(parsed.workspaces[0]).not.toHaveProperty('cookieStoreId');
+    expect(parsed.nodes[1]).not.toHaveProperty('cookieStoreId');
+    // Everything else survives untouched.
+    expect(parsed.workspaces[0]?.name).toBe('W');
+    expect(parsed.nodes).toHaveLength(2);
+  });
+
   it('keeps a status colour through a round trip', async () => {
     const workspaceId = await makeWorkspace();
     const node = await createNode({

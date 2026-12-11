@@ -12,7 +12,15 @@ import { broadcastChange } from './sync-channel';
 import { t } from './i18n';
 import type { DocRecord, TreeNode, Workspace } from './types';
 
-export const BACKUP_VERSION = 1;
+/**
+ * Archive format version.
+ *
+ * Not the extension version. It rises only when a stored field is removed,
+ * renamed, or changes meaning — version 2 dropped the Firefox container ids,
+ * because the workspace container setting is gone and a restored file must not
+ * carry a field the code no longer reads.
+ */
+export const BACKUP_VERSION = 2;
 
 export interface BackupFile {
   format: 'structuredtabs-backup';
@@ -42,6 +50,20 @@ export async function createBackup(): Promise<BackupFile> {
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
+
+/**
+ * Normalises one stored row from an older archive.
+ *
+ * Version 2 removed the container ids: a workspace could name a Firefox
+ * container for its tabs, and a tab row remembered the one it was captured in.
+ * Both settings are gone, so a file written by an older build is read without
+ * them rather than carrying a field nothing consults any more.
+ */
+function dropContainerId<T extends object>(row: T): T {
+  if (!('cookieStoreId' in row)) return row;
+  const { cookieStoreId: _dropped, ...rest } = row as T & { cookieStoreId?: string };
+  return rest as T;
+}
 
 function fail(message: string): never {
   throw new Error(message);
@@ -166,8 +188,8 @@ export function parseBackup(raw: unknown): BackupFile {
     format: 'structuredtabs-backup',
     version: raw.version as number,
     exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : '',
-    workspaces: workspaces as Workspace[],
-    nodes: nodes as TreeNode[],
+    workspaces: workspaces.map(dropContainerId) as Workspace[],
+    nodes: nodes.map(dropContainerId) as TreeNode[],
     docs: docs as DocRecord[],
   };
 }
