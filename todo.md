@@ -1,87 +1,60 @@
-# Итерация 10. Полировка панели и более точная синхронизация Jira
+# Итерация 11. Jira: даты у пользователя, реальные статусы и цвета из Jira
 
-Убираем лишнюю кнопку в тулбаре, приводим в порядок меню и переключение вкладок из «Нераспределённых», а в Jira-блоке добавляем поддержку дат начала/окончания и пересматриваем маппинг статусов и права редактирования подтянутых полей.
+Упрощаем и делаем синхронизацию Jira универсальной для любых инсталляций Server/DC: убираем хрупкое угадывание кастомных полей дат (обе даты всегда принадлежат пользователю и свободно редактируются), а для статусов в Jira-блоке подтягиваем реальные имена и цвета прямо из системного `fields.status` — без единого лишнего HTTP-запроса и без смены `BACKUP_VERSION`.
 
-## Принятые решения и ответы на открытые вопросы
+## Принятые решения
 
-- **Кнопка «Показать нераспределённые вкладки» в тулбаре.** Удаляем кнопку из `Toolbar.tsx`, соответствующую подпись `toolbar.inbox` из обоих словарей `i18n.ts` и условный рендер `{settings.showInbox && ...}` в `App.tsx` — панель «Нераспределённые» всегда присутствует внизу и сворачивается в одну компактную полоску своим заголовком (`settings.inboxOpen`). Поле `showInbox` в `Settings` можно оставить необязательным/устаревшим или убрать из `DEFAULT_SETTINGS`, но чтение старых профилей и бэкапов не должно ломаться.
-
-- **Переключение на вкладку кликом в «Нераспределённых».** Сейчас клик без модификаторов вызывает `browser.tabs.update(tab.id, { active: true })`, при этом вкладка в другом окне не выводит окно на передний план, а само переключение не отключается. Добавляем булеву настройку `inboxClickActivates` (дефолт `true` в `DEFAULT_SETTINGS`) в `SettingsMenu`: при `true` обычный клик по строке активирует вкладку (и фокусирует её окно, если оно не текущее), при `false` — только выделяет строку без переключения. Модифицированные клики (`Ctrl`/`Shift`) по-прежнему только управляют выделением.
-
-- **Повторный клик по «Пространствам» и «Настройкам» закрывает меню.** Причина нынешнего бага: `WorkspaceMenu` и `SettingsMenu` слушают `document` на `mousedown` и закрываются, если `target` вне самого меню — а кнопка-якорь находится вне меню. На `mousedown` по кнопке меню закрывается, а на `click` по ней же `setOpen(open => !open)` тут же открывает его обратно. Решение: передавать в оба меню `anchorRef` (кнопку-триггер) и не закрывать меню из `mousedown`, если клик пришёл по самой кнопке — тогда `onClick` кнопки честно сработает как переключатель (открыто → закрыть, закрыто → открыть).
-
-- **Даты из Jira (`Due date`, `Start date`, `End date`) и блокировка ручного переопределения.**
-  - В Jira Server/DC `duedate` — встроенное поле; `Start date` и `End date` — кастомные поля (`customfield_*`), чьи ID зависят от конкретной инсталляции. Получать их надёжно через `GET /rest/api/2/field` (кэшировать список полей на уровне подключения или сессии, искать по стандартным схемам/именам: `Start date` / `Target start` / `Дата начала`, `End date` / `Target end` / `Дата окончания`, с нормализацией `YYYY-MM-DD` из `YYYY-MM-DDTHH:mm...`). **Приоритет финала (решено): встроенный `duedate` главнее `End date`**; `End date` берётся только когда `duedate` пуст. `Start date` → `startDate`.
-  - **Запрещать ли переопределять подтянутые даты?** Да, если конкретная дата пришла из Jira — в `NodePropsDrawer` делать это поле только для чтения (с понятной подсказкой «из Jira», без кнопки календаря и без `onPatch`), а на узле хранить флаг источника (`jiraIssue.syncedStartDate`, `jiraIssue.syncedDueDate`). Если поле в Jira **пустое**, пользователь по-прежнему может задать свою локальную дату (и при обновлении синхронизация её не затрёт, пока в Jira не появится своё значение). Так нет ложного ощущения, что правка сохранится, и при этом пустые поля остаются полезными.
-
-- **Статусы из Jira, маппинг и блокировка ручного переопределения.**
-  - Сейчас в коде: `statusCategory === 'done' → done`, `'indeterminate' → in_progress` (с сохранением локального `blocked`), всё остальное (`'new'` и прочее) → `todo`. Проблема в том, что в Jira нет отдельной `statusCategory` для `blocked` — блокировка бывает только именем статуса (например, `Blocked`, `On Hold`, `Impeded`, `Заблокировано`, `На паузе`, `Ожидание`) либо флагом `Flagged` (`customfield_*` с `com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes`, значение `Impediment`).
-  - Решение по маппингу: сначала проверять явные признаки блокировки (имя статуса по списку/паттерну или поле `Flagged`, если инсталляция его отдаёт) → `blocked`, затем `statusCategory` (`done` → `done`, `indeterminate` → `in_progress`, `new` → `todo`), а неизвестные категории/имена — аккуратно в `todo` без потери `remoteStatusName` (и показывать оригинальное имя статуса Jira в подсказке/`title` точки статуса и карточки свойств).
-  - **Статус из Jira — полностью read-only (решено).** У задачи из Jira статус есть всегда, и Jira — источник правды: локальная правка либо молча откатится при следующем обновлении, либо разойдётся с реальной доской. Поэтому для любых узлов с `jiraIssue` блокируются и клик по точке статуса в `TreeRow`, и кнопки статуса в `NodePropsDrawer`; локальное ручное переключение в `blocked` тоже убирается (включая текущее правило «сохранять локальный `blocked`» — его больше не будет). В подсказке показывается оригинальное имя статуса из Jira.
+- **Даты полностью у пользователя (вариант 1).** В Jira нет универсальных системных полей для начала и окончания работы — на каждой инсталляции они называются по-своему, а эвристика по `/rest/api/2/field` хрупкая и может заблокировать поле чужим значением. Поэтому синхронизация Jira больше не трогает `startDate` и `dueDate`: обе даты в карточке свойств всегда редактируются вручную и переживают любые обновления папки. Убираем `/rest/api/2/field`, `discoverDateFields`, `pickDateFields`, `clearFieldCache`, `toIsoDay`, `datePatch`, `dateFlags` и блокировку `DateField`; старые поля `syncedStartDate`/`syncedDueDate` в существующих базах и бэкапах просто игнорируются (`BACKUP_VERSION` остаётся `1`).
+- **Реальные статусы и их цвета из системного `fields.status`.** Поле `fields.status` есть в каждой Jira Server/DC и уже приходит в ответе `/rest/api/2/search` с `name`, `statusCategory.key` и `statusCategory.colorName`. Поддерживаем оба набора `colorName` в Jira: современный (`default`, `inprogress`, `success`, `removed`, `moved`) и классический (`blue-gray`, `medium-gray`, `yellow`, `green`, `warm-red`, `red`), нормализуя их в палитру `gray` / `blue` / `green` / `red` / `yellow` на существующих CSS-переменных (светлая и тёмная темы работают автоматически). Явные имена-блокеры (`Blocked`, `On Hold`, `Заблокировано`, `На паузе` и т. д.) при не-`done` статусе по-прежнему дают красный.
+- **Отображение только для Jira-блока.** Сохраняем цвет в необязательном поле `jiraIssue.remoteStatusColor`, а `node.status` оставляем 4-значной категорией (`todo` / `in_progress` / `blocked` / `done`) для совместимости подсчётов и фильтров. В `TreeRow` точка статуса у Jira-строки красится по `remoteStatusColor` (с откатом на `node.status`), а в `NodePropsDrawer` вместо дубля «В работе + имя из Jira» показывается один read-only чип: `[цветная точка] <реальное имя статуса из Jira>`. Обычные строки дерева не меняются.
 
 ---
 
-## Этап 1. Тулбар, меню и «Нераспределённые»
+## Этап 1. Убрать подтягивание и блокировку дат из Jira
 
-- [x] **Убрать кнопку «Показать нераспределённые вкладки» из тулбара.**
-  1. Удалить кнопку `toolbar.inbox` из `src/components/Toolbar.tsx` и ключ `toolbar.inbox` из обоих словарей в `src/lib/i18n.ts`.
-  2. В `src/components/App.tsx` рендерить `InboxPanel` всегда (убрать условие `settings.showInbox &&`), оставив сворачивание/разворачивание через заголовок `settings.inboxOpen`.
-  3. Проверить совместимость со старыми профилями и бэкапами (убрать лишнее поле из `DEFAULT_SETTINGS` или оставить безвредно игнорируемым при чтении) и обновить тесты/скрипты, если где-то затронуто.
+- [x] **Упростить клиент и синхронизацию (`src/lib/jira-client.ts`, `src/lib/jira-sync.ts`, `src/components/App.tsx`).**
+  1. В `src/lib/jira-client.ts` удалить обнаружение кастомных полей (`/rest/api/2/field`, `JiraDateFields`, `pickDateFields`, `discoverDateFields`, `clearFieldCache`, `toIsoDay`, `isFlagged`), убрать `duedate` из `FIELDS` и поля `dueDate`/`startDate`/`endDate`/`flagged` из `JiraIssue`.
+  2. В `src/lib/jira-sync.ts` удалить `datePatch`, `dateFlags` и вызов `discoverDateFields`; при создании и обновлении узлов в `writeBlock` не трогать `startDate` и `dueDate` (локальные даты пользователя сохраняются всегда).
+  3. В `src/components/App.tsx` убрать импорт и вызов `clearFieldCache()`.
 
-- [x] **Сделать повторное нажатие по «Пространствам» и «Настройкам» закрытием меню.**
-  1. В `src/components/Toolbar.tsx` завести `workspaceButtonRef` и `settingsButtonRef` и передавать их в `WorkspaceMenu` и `SettingsMenu` как `anchorRef`.
-  2. В `src/components/WorkspaceMenu.tsx` и `src/components/SettingsMenu.tsx` в обработчике `mousedown` на `document` игнорировать клики внутри `anchorRef.current`, чтобы `onClick` кнопки честно переключал состояние `open` без эффекта «закрыл на mousedown → открыл на click».
-  3. Проверить, что клик по пустому месту, `Escape`, выбор пункта меню и переключение между двумя меню («Пространства» ↔ «Настройки») по-прежнему закрывают открытое меню.
-
-- [x] **Настройка переключения на вкладку по клику в «Нераспределённых».**
-  1. Добавить `inboxClickActivates: boolean` в `Settings` с дефолтом `true` в `DEFAULT_SETTINGS` (`src/lib/types.ts`).
-  2. Добавить переключатель в `src/components/SettingsMenu.tsx` и ключи перевода в оба словаря `src/lib/i18n.ts`.
-  3. В `src/components/InboxPanel.tsx` и `src/components/App.tsx` передавать флаг `clickActivates`: при `true` обычный клик переключает вкладку и фокусирует её окно (`browser.tabs.update(tab.id, { active: true })` + `browser.windows.update(tab.windowId, { focused: true })`), при `false` — только выделяет строку. Модифицированные клики (`Ctrl`/`Cmd`/`Shift`) всегда только выделяют.
+- [x] **Убрать режим «только для чтения» у полей дат (`NodePropsDrawer.tsx`, `types.ts`, `i18n.ts`, `main.css`).**
+  1. В `src/components/NodePropsDrawer.tsx` убрать `locked` у `DateField` — поля «Начало» и «Срок» снова всегда доступны для ручного ввода и выбора в календаре.
+  2. В `src/lib/types.ts` убрать `syncedStartDate` и `syncedDueDate` из `JiraIssueMeta` (старые записи в IndexedDB и бэкапах остаются совместимыми, `BACKUP_VERSION` не меняется).
+  3. В `src/lib/i18n.ts` удалить неиспользуемый ключ `props.fromJira` из обоих словарей; в `src/styles/main.css` удалить ставшие ненужными правила `.props-date.is-locked` и `.props-input--locked`.
 
 ---
 
-## Этап 2. Jira: даты (`Start Date`, `End Date`, `Due Date`), статусы и защита подтянутых полей
+## Этап 2. Реальные имена и цвета статусов из Jira
 
-- [x] **Обнаружение полей дат и `Flagged` на сервере Jira (`src/lib/jira-client.ts`).**
-  1. Добавить запрос `GET /rest/api/2/field` (с кэшированием по `connection.id` / `baseUrl` и безопасным откатом при ошибке прав или нестандартном ответе) для определения кастомных полей `Start date` / `Target start`, `End date` / `Target end` и `Flagged`.
-  2. Передавать найденные ID полей в `fields` запроса `jiraSearch` вместе со стандартными полями (`duedate`, `status` и т. д.) и аккуратно парсить ISO-даты (`YYYY-MM-DD` из `YYYY-MM-DD` и `YYYY-MM-DDTHH:mm...`) в `toIssue`:
-     - `startDate` ← кастомное поле начала;
-     - `dueDate` ← `duedate`, а если оно пустое — `End date` (решено: `duedate` главнее, `End date` только как запасной вариант).
-  3. Проверить обработку `status` и `Flagged`: расширить `JiraIssue` полями `startDate?: string`, `endDate?: string`, `flagged?: boolean`.
+- [x] **Забирать и нормализовать `statusCategory.colorName` (`types.ts`, `jira-client.ts`, `jira-sync.ts`).**
+  1. В `src/lib/types.ts` добавить `JiraStatusColor = 'gray' | 'blue' | 'green' | 'red' | 'yellow'` и необязательное поле `remoteStatusColor?: JiraStatusColor` в `JiraIssueMeta`.
+  2. В `src/lib/jira-client.ts` расширить `JiraIssue` полем `statusColor?: string` и читать `fields.status.statusCategory.colorName` в `toIssue`.
+  3. В `src/lib/jira-sync.ts` добавить чистую функцию `statusColorFromIssue(issue): JiraStatusColor`: `done` → `green`, `isBlockedIssue` → `red`, далее маппинг `colorName` (`default`/`blue-gray`/`medium-gray` → `gray`, `inprogress` → `blue`, `yellow` → `yellow`, `success`/`green` → `green`, `warm-red`/`red`/`removed` → `red`), с откатом на `statusCategory`, если `colorName` неизвестен или пуст. Записывать `remoteStatusColor` в `jiraIssue` в `writeBlock`.
 
-- [x] **Пересмотреть маппинг статусов и синхронизацию полей (`src/lib/jira-sync.ts`, `src/lib/types.ts`).**
-  1. Расширить `JiraIssueMeta` флагами происхождения полей (`syncedStartDate?: boolean`, `syncedDueDate?: boolean` — необязательные, `BACKUP_VERSION` не поднимаем).
-  2. Уточнить `statusFromIssue` / `nextStatus`:
-     - имя статуса или `flagged === true` указывает на блокировку (`blocked`, `on hold`, `impeded`, `заблок*`, `на паузе`, `ожидани*`) → `'blocked'`;
-     - иначе `statusCategory === 'done'` → `'done'`;
-     - иначе `statusCategory === 'indeterminate'` → `'in_progress'`;
-     - иначе (`'new'` и неизвестные) → `'todo'`.
-     Поведение `nextStatus` упрощается: для `jiraIssue` статус всегда пересчитывается из Jira при каждом обновлении (правило «сохранять локальный `blocked`» удаляется, раз ручная правка запрещена).
-  3. При синхронизации (`writeBlock`):
-     - записывать `startDate` и `dueDate` из Jira, выставляя `syncedStartDate` / `syncedDueDate`;
-     - если поле пришло из Jira раньше, а потом в Jira его очистили (`syncedStartDate === true`, а в новом ответе `undefined`) — очищать дату и снимать флаг; если дата была задана локально пользователем (`syncedStartDate !== true`), а в Jira поля нет — **не затирать** пользовательскую дату;
-     - если в Jira появилось значение — оно перезаписывает локальное и выставляет флаг `synced*`.
-
-- [x] **Запретить ручное переопределение полей, подтянутых из Jira (`NodePropsDrawer.tsx`, `TreeRow.tsx`).**
-  1. В `src/components/NodePropsDrawer.tsx`:
-     - для узла с `jiraIssue`: статус только для чтения — кнопки `disabled`, показать подпись с оригинальным `remoteStatusName` из Jira;
-     - для `startDate` (при `jiraIssue?.syncedStartDate`) и `dueDate` (при `jiraIssue?.syncedDueDate`): `DateField` только для чтения (`disabled` / `readOnly`, без кнопки календаря, с подсказкой «Из Jira»).
-  2. В `src/components/TreeRow.tsx`:
-     - для узла с `jiraIssue`: отключить переключение статуса по клику на точку статуса (курсор `default`, без обработчика) и показывать в `title` оригинальный статус из Jira (например, «В работе (Jira: Code Review)»).
-  3. Добавить переводы подсказок в оба словаря `src/lib/i18n.ts` и стили для read-only полей в `src/styles/main.css`.
+- [x] **Отображать цвет и реальное имя статуса в UI Jira-блока (`TreeRow.tsx`, `NodePropsDrawer.tsx`, `main.css`).**
+  1. В `src/components/TreeRow.tsx` для узлов с `jiraIssue` применять цветовой класс от `remoteStatusColor` (с откатом на `node.status`), сохраняя реальное имя статуса в `title` и `aria-label`.
+  2. В `src/components/NodePropsDrawer.tsx` для узлов с `jiraIssue` показывать один read-only чип с цветной точкой (`remoteStatusColor`) и реальным именем `remoteStatusName` (без дублирующего чипа с нашими 4 категориями; если `remoteStatusName` пуст — откат на `t('status.*')`).
+  3. В `src/styles/main.css` добавить цветовые модификаторы для точки статуса в дереве и в карточке (`gray`, `blue`, `green`, `red`, `yellow`) поверх существующих CSS-переменных для светлой и тёмной темы.
 
 ---
 
-## Этап 3. Тесты, проверки, скриншоты и документация
+## Этап 3. Тесты, проверки и документация
 
-- [x] **Покрыть все изменения тестами.**
-  1. Unit-тесты в `tests/jira.test.ts`: обнаружение `Start date` / `End date` / `Flagged` через `/rest/api/2/field`, приоритет `duedate` и `End date`, сохранение локальной `startDate` при пустом поле в Jira, очистка ранее подтянутой даты при её удалении в Jira, маппинг статусов (`new`, `indeterminate`, `done`, `Blocked`, `Flagged`, русские названия).
-  2. Unit-тесты в `tests/i18n.test.ts` (паритет словарей) и проверка поведения `DEFAULT_SETTINGS` / бэкапа.
-  3. E2E-проверки в `scripts/`: повторный клик по «Пространствам» и «Настройкам» закрывает меню, отсутствие кнопки «Входящих» в тулбаре, настройка переключения вкладки в «Нераспределённых», read-only статус и даты у Jira-задач.
+- [x] **Обновить тесты (`tests/jira.test.ts`, `tests/backup.test.ts`).**
+  1. В `tests/jira.test.ts` убрать тесты на `/rest/api/2/field` и `synced*Date`; добавить тесты, что синхронизация не затирает ручные `startDate`/`dueDate` пользователя, и тесты на `statusColorFromIssue` (оба набора `colorName`: `default`/`inprogress`/`success`/`removed` и `blue-gray`/`yellow`/`green`/`warm-red`/`red`, приоритет `done` и имени-блокера, сохранение `remoteStatusColor` при синхронизации).
+  2. В `tests/backup.test.ts` убедиться, что старые бэкапы без `remoteStatusColor` (и с устаревшими `synced*Date`) читаются, а новые сохраняют `remoteStatusColor`.
 
-- [x] **Прогнать полный цикл проверок и обновить скриншоты.**
-  1. `npm run check`, `npm run deploy`, `npx web-ext lint --source-dir .output/firefox-mv3` (0 ошибок, 6 вендорных предупреждений).
-  2. `npm run e2e` и `npm run e2e:firefox`.
-  3. Переснять `npm run screens` на обоих языках (включая `npm run screens -- --lang=en --out=docs/img`) и посмотреть PNG глазами — тулбар стал чище, меню настроек и карточка свойств Jira-задачи выглядят аккуратно.
+- [x] **Прогнать полный цикл проверок и обновить документацию.**
+  1. `npm run check`, `npm run deploy`, `npm run e2e`, `npm run e2e:firefox`, `npx web-ext lint --source-dir .output/firefox-mv3` (0 ошибок, 6 предупреждений).
+  2. Обновить `README.md`, `docs/ARCHITECTURE.md` и `AGENTS.md` (убрать упоминания обнаружения дат/блокировки дат из Jira; описать, что даты всегда принадлежат пользователю, а Jira-блок подтягивает реальные имена и цвета статусов из `fields.status`).
+  3. Отметить выполненные пункты в `todo.md`.
 
-- [x] **Обновить документацию и отметить задачи.** Актуализировать `README.md` и `docs/ARCHITECTURE.md` (убрана кнопка Inbox, настройка клика в Inbox, поддержка `Start date` / `End date` и статусов Jira, режим только для чтения для подтянутых полей), затем отметить выполненные пункты в `todo.md`.
+---
+
+## Итог
+
+Итерация 11 выполнена: синхронизация Jira больше не трогает даты (обе всегда пользовательские и переживают обновление), а точка статуса и чип в карточке берут реальное имя и цвет из `fields.status` — без дополнительных запросов и без смены `BACKUP_VERSION`.
+
+- Тесты: **366** в 30 файлах (`tests/jira.test.ts` — 57), типы чистые.
+- Проверки: `npm run check`, `npm run deploy` — зелёные; e2e в Chrome — 13 наборов / **215** проверок / 0 падений; Firefox E2E passed; `web-ext lint` — 0 ошибок, 6 предупреждений.
+- Удалено: `/rest/api/2/field`, `discoverDateFields`, `pickDateFields`, `clearFieldCache`, `toIsoDay`, `isFlagged`, `datePatch`, `dateFlags`, `synced*Date`, `DateField locked`, ключ `props.fromJira`.
