@@ -1838,6 +1838,30 @@ button {
   background: var(--accent-soft);
 }
 
+/*
+ * A locked value, not a broken control: the fill stays, so the row still reads as
+ * "kept", and only the cursor and the label's tone say it cannot be pressed.
+ * `opacity` on the whole button would take the accent with it and the state would
+ * look like the off one. A tooltip explains where the value comes from.
+ */
+/*
+ * A locked value, not a broken control. The state lives in the text and the icon,
+ * with no fill to fight over — `.props-segment.is-on` paints the accent fill and
+ * sits later in this file with equal specificity, so an override on `:disabled`
+ * alone lost and the button looked pressable while it was not. Measured, not
+ * guessed: the computed background stayed accent before this selector gained its
+ * third class.
+ */
+.props-pin:disabled {
+  cursor: not-allowed;
+}
+
+.props-pin.is-on:disabled {
+  color: var(--fg-dim);
+  background: transparent;
+  border-color: var(--border);
+}
+
 .props-segment.is-on {
   border-color: var(--accent);
   background: var(--accent-soft);

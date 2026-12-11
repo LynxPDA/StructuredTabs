@@ -266,25 +266,41 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
         consequential switch on a tab row. The 10px lock in the row is the toggle,
         but a glyph does not explain itself; here it is a labelled switch.
 
-        Not on a block row. `dropUnpinnedNode` returns early for a synced issue, so
-        the switch cannot do the one thing its label promises: it reads "Delete when
-        the tab closes" while the row survives regardless, kept by the query and by
-        the status the sync writes. The row's own lock button is hidden for the same
-        reason, and a control whose two states mean the same thing is worse than no
-        control at all.
+        On a block row it is shown but disabled, which is the same treatment the
+        status gets below: the value is a fact about the row, and a disabled switch
+        states it. Leaving it live was worse — the label promised deletion that
+        `dropUnpinnedNode` never performs for a synced issue — but hiding it again
+        would drop a real detail: `lockUrl` on a block row is what lets
+        `adoptReopenedBookmark` bind a reopened issue back to its row instead of
+        leaving a duplicate in Unsorted. Switching it off would break that, so the
+        control is locked rather than offered.
       */}
-      {node.type === 'tab' && !node.jiraIssue && (
+      {node.type === 'tab' && (
         <div className="props-row">
           <span className="props-label">{t('props.pin')}</span>
-          <button
-            type="button"
-            className={`props-segment props-pin${node.lockUrl ? ' is-on' : ''}`}
-            aria-pressed={node.lockUrl === true}
-            onClick={() => onPatch({ lockUrl: node.lockUrl ? undefined : true })}
-          >
-            <Icon name={node.lockUrl ? 'lock' : 'unlock'} size={11} />
-            {node.lockUrl ? t('props.pinOn') : t('props.pinOff')}
-          </button>
+          {node.jiraIssue ? (
+            <button
+              type="button"
+              className="props-segment props-pin is-on"
+              aria-pressed
+              aria-disabled
+              disabled
+              title={t('props.pinFromJira')}
+            >
+              <Icon name="lock" size={11} />
+              {t('props.pinOn')}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={`props-segment props-pin${node.lockUrl ? ' is-on' : ''}`}
+              aria-pressed={node.lockUrl === true}
+              onClick={() => onPatch({ lockUrl: node.lockUrl ? undefined : true })}
+            >
+              <Icon name={node.lockUrl ? 'lock' : 'unlock'} size={11} />
+              {node.lockUrl ? t('props.pinOn') : t('props.pinOff')}
+            </button>
+          )}
         </div>
       )}
 

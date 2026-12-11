@@ -1,16 +1,16 @@
 /**
- * The properties card must not offer a switch that cannot change anything.
- *
  * A synced issue carries `lockUrl: true` because it is a bookmark that has to
- * outlive any tab. The card rendered "Keep" anyway, with both states spelled out as
- * "Stays when the tab closes" and "Delete when the tab closes" — but
- * `dropUnpinnedNode` returns early for a row with `jiraIssue`, so turning the
- * switch off never deleted it. A control whose two states have the same effect is
- * worse than no control: it invites the user to fix something that is not wrong,
- * and then quietly ignores them.
+ * outlive any tab, and the card has to say so without pretending the switch works.
  *
- * The row already hides its own lock button on a block row; this keeps the card in
- * step with it.
+ * Two wrong answers came first. Leaving it live promised deletion on the "off"
+ * state, which `dropUnpinnedNode` never performs for a row with `jiraIssue`. Hiding
+ * it dropped a fact the user should see: that same `lockUrl` is what lets
+ * `adoptReopenedBookmark` bind a reopened issue back to its row instead of leaving
+ * a duplicate in Unsorted — measured, not assumed: with `lockUrl: false` the tab
+ * stayed unbound.
+ *
+ * So the value is stated and locked, which is exactly how the status chip next to
+ * it already behaves.
  */
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
@@ -40,6 +40,12 @@ function renderCard(node: Partial<TreeNode>): string {
   );
 }
 
+/** The `props-pin` button, so assertions cannot match a status segment instead. */
+function pinButton(html: string): string | null {
+  const match = /<button[^>]*props-pin[^>]*>/.exec(html);
+  return match ? match[0] : null;
+}
+
 /** A block row as the sync writes one: pinned, sleeping, owned by the query. */
 const BLOCK_ROW: Partial<TreeNode> = {
   tabState: 'saved',
@@ -53,25 +59,41 @@ const BLOCK_ROW: Partial<TreeNode> = {
   },
 };
 
-describe('the properties card of a synced issue', () => {
-  it('does not offer the pin switch', () => {
+describe('the pin switch on a synced issue', () => {
+  it('is shown, states the real value, and cannot be pressed', () => {
     setLanguage('ru');
     const html = renderCard(BLOCK_ROW);
-    // The card itself still works: the status chip is there, read-only.
-    expect(html).toContain(t('props.statusFromJira', { status: 'In Progress' }));
-    expect(html).not.toContain(t('props.pinOn'));
+    const button = pinButton(html);
+    expect(button).not.toBeNull();
+    // The value is stated, not hidden.
+    expect(button).toContain('is-on');
+    expect(html).toContain(t('props.pinOn'));
+    // And it is locked, in the markup as well as for the eye.
+    expect(button).toContain('disabled');
+    expect(button).toContain('aria-disabled');
+    // The tooltip says where the value comes from, and is not the status one:
+    // the chip next to it explains the colour, not why the row is kept.
+    expect(button).toContain(`title="${t('props.pinFromJira')}"`);
+    expect(button).not.toContain(t('props.statusFromJira', { status: 'In Progress' }));
+  });
+
+  /* Reading it as "off" would be a lie: the row is kept. */
+  it('never offers the delete state on a block row', () => {
+    setLanguage('ru');
+    const html = renderCard(BLOCK_ROW);
     expect(html).not.toContain(t('props.pinOff'));
-    expect(html).not.toContain('props-pin');
   });
 
   /*
-   * An ordinary tab keeps the switch: for it the promise is real, and
+   * An ordinary tab keeps a live switch: for it the promise is real, and
    * `dropUnpinnedNode` does delete a row with nothing of the user's on it.
    */
-  it('still offers it to an ordinary tab', () => {
+  it('stays live on an ordinary tab', () => {
     setLanguage('ru');
     const html = renderCard({ lockUrl: true });
-    expect(html).toContain('props-pin');
+    const button = pinButton(html);
+    expect(button).not.toBeNull();
+    expect(button).not.toContain('disabled');
     expect(html).toContain(t('props.pinOn'));
   });
 });
