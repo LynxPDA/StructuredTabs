@@ -101,7 +101,14 @@ export interface JiraDateFields {
  * mistaken for the end date.
  */
 const START_NAMES = ['start date', 'target start', 'date de d\u00e9but', '\u0434\u0430\u0442\u0430 \u043d\u0430\u0447\u0430\u043b\u0430'];
-const END_NAMES = ['end date', 'target end', 'due date', 'date de fin', '\u0434\u0430\u0442\u0430 \u043e\u043a\u043e\u043d\u0447\u0430\u043d\u0438\u044f'];
+/*
+ * "due date" is deliberately absent. `duedate` is a system field with a stable
+ * id and is already requested; a custom field that happens to share the name
+ * would be picked as the end-date fallback and could then fill `dueDate` from a
+ * field Jira does not consider the deadline — the exact opposite of the rule
+ * that `duedate` wins.
+ */
+const END_NAMES = ['end date', 'target end', 'date de fin', '\u0434\u0430\u0442\u0430 \u043e\u043a\u043e\u043d\u0447\u0430\u043d\u0438\u044f'];
 
 interface RawField {
   id?: string;
@@ -112,7 +119,14 @@ interface RawField {
 /** True when a field's schema stores a calendar day (not a timestamp or text). */
 function isDateField(field: RawField): boolean {
   const type = field.schema?.type ?? '';
-  return type === 'date' || type === 'datetime';
+  if (type === 'date' || type === 'datetime') return true;
+  /*
+   * The custom key is the fallback, not a duplicate check: some installations and
+   * proxies omit `schema.type` while keeping `schema.custom`, and a date field
+   * without the picker type would then be invisible to discovery.
+   */
+  const custom = field.schema?.custom ?? '';
+  return custom.includes('datepicker') || custom.includes('datetime');
 }
 
 /** True when the field is the multicheckbox Jira uses for "Flagged". */
@@ -172,9 +186,16 @@ export async function discoverDateFields(
   return picked;
 }
 
-/** Clears the discovered field list; tests and a changed connection use it. */
-export function clearFieldCache(): void {
-  fieldCache.clear();
+/**
+ * Forgets the discovered fields of one installation, or of all of them.
+ *
+ * Keyed by URL, so saving a different address for the same connection id would
+ * otherwise keep answering with the old server's field ids — and every test in a
+ * suite shares the module cache. Called from `saveJiraConnection`.
+ */
+export function clearFieldCache(baseUrl?: string): void {
+  if (baseUrl === undefined) fieldCache.clear();
+  else fieldCache.delete(normalizeBaseUrl(baseUrl));
 }
 
 /**
@@ -366,7 +387,19 @@ export async function jiraSearch(
   }, fetchImpl);
 
   if (!result.ok && (result.status === 404 || result.status === 405 || result.status === 500)) {
-    const query = new URLSearchParams({ jql, maxResults: String(maxResults) });
+    /*
+     * The GET fallback has to carry `fields` as well.
+     *
+     * Leaving it out made Jira answer with its default field set, which does not
+     * include the discovered `customfield_*` ids: on an installation that rejects
+     * POST (older proxies do) the start date, end date and flag were silently
+     * missing from every answer, and nothing said why.
+     */
+    const query = new URLSearchParams({
+      jql,
+      maxResults: String(maxResults),
+      fields: fields.join(','),
+    });
     result = await jiraRequest(
       connection,
       `/rest/api/2/search?${query.toString()}`,

@@ -1903,6 +1903,21 @@ button {
   padding-left: 0;
 }
 
+/*
+ * Overdue still wins over locked.
+ *
+ * Both classes sit on the same wrapper, and the locked rule above cleared the
+ * border — so a synced due date that had already passed lost the one signal that
+ * matters most about it. The frame is gone either way; the colour is not.
+ */
+.props-date.is-overdue.is-locked {
+  border-color: transparent;
+}
+
+.props-date.is-overdue .props-input--locked {
+  color: var(--danger);
+}
+
 .props-input--locked {
   display: flex;
   align-items: center;
@@ -1931,6 +1946,44 @@ button {
 
 .props-segments--locked .props-segment {
   cursor: default;
+}
+
+/* A read-only status row shows the same colour the tree dot has, so the card and
+   the row cannot disagree about what the state is. */
+.props-segment--locked {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  /*
+   * Neutral, not accent. The chip shares `.is-on` with the clickable segments,
+   * and `.is-on` paints accent text on an accent-soft background — which reads as
+   * a pressed button, i.e. as something that accepted a click. A read-only value
+   * has to look like a value.
+   */
+  border-color: var(--border);
+  background: transparent;
+  color: var(--fg-dim);
+}
+
+.props-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-faint);
+}
+
+.props-dot--todo {
+  background: var(--status-todo);
+}
+.props-dot--in_progress {
+  background: var(--accent);
+}
+.props-dot--blocked {
+  background: var(--danger);
+}
+.props-dot--done {
+  background: var(--ok);
 }
 
 /* The wrapper owns the frame now, so the input inside must not repeat it. */

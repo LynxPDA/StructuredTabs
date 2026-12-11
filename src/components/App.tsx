@@ -71,6 +71,7 @@ import { JiraConnectionModal, JiraFolderModal } from './JiraModal';
 import { Dialog, Notice, useDialog } from './Dialog';
 import { syncJiraFolder, type SyncOutcome } from '@/lib/jira-sync';
 import type { JiraConnection } from '@/lib/jira-client';
+import { clearFieldCache } from '@/lib/jira-client';
 import type { JiraFolderConfig } from '@/lib/types';
 import { canPinActiveTab } from '@/lib/types';
 import type { NodeStatus, Settings, TreeNode, Workspace } from '@/lib/types';
@@ -374,6 +375,14 @@ export function App() {
   >(null);
 
   const handleSaveJiraConnection = useCallback(async (connection: JiraConnection) => {
+    /*
+     * The custom `Start date` / `End date` ids belong to a server, and they are
+     * cached by address. Saving a different address — or re-pointing an existing
+     * connection — has to drop the old answer, or the next refresh asks the new
+     * server for field ids that do not exist there and every date comes back
+     * empty with no error to show.
+     */
+    clearFieldCache();
     await db.jiraConnections.put(connection);
   }, []);
 

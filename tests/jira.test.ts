@@ -56,6 +56,12 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  /*
+   * The discovered-field cache is module level and keyed by address, so without
+   * this reset the first test to reach `/field` decides what every later test
+   * sees, and a test that never stubs `/field` still gets an answer.
+   */
+  client.clearFieldCache();
   fake.tabs.clear();
   fake.sessionValues.clear();
   await Promise.all([
@@ -547,6 +553,55 @@ describe('syncJiraFolder', () => {
   });
 });
 
+describe('blocked detection', () => {
+  /*
+   * A substring test over the status name read ordinary queues as blocked:
+   * "Unblocked" contains "blocked", "Threshold review" contains "hold" and
+   * "Awaiting review" contains "waiting". Whole-word patterns are what separate a
+   * genuinely stopped issue from a normal column whose name happens to embed one.
+   */
+  it('does not read an ordinary word as a block', () => {
+    const base = { key: 'X', summary: '', labels: [], url: '', statusCategory: 'indeterminate' };
+    for (const statusName of [
+      'Unblocked',
+      'Threshold review',
+      'Awaiting review',
+      'In Progress',
+      'Code Review',
+      'В работе',
+      'На проверке',
+    ]) {
+      expect(
+        sync.statusFromIssue({ ...base, statusName }),
+        statusName,
+      ).toBe('in_progress');
+    }
+  });
+
+  it('recognises the states that really are stopped', () => {
+    const base = { key: 'X', summary: '', labels: [], url: '', statusCategory: 'indeterminate' };
+    for (const statusName of [
+      'Blocked',
+      'Blocked by dependency',
+      'On Hold',
+      'on_hold',
+      'Impeded',
+      'Paused',
+      'Waiting for review',
+      'Заблокировано',
+      'На паузе',
+      'Ожидание ответа',
+    ]) {
+      expect(sync.statusFromIssue({ ...base, statusName }), statusName).toBe('blocked');
+    }
+  });
+
+  it('still lets done win over a name that says blocked', () => {
+    const base = { key: 'X', summary: '', labels: [], url: '', statusName: 'Blocked' };
+    expect(sync.statusFromIssue({ ...base, statusCategory: 'done' })).toBe('done');
+  });
+});
+
 describe('custom date fields', () => {
   /*
    * Jira Server has no built-in start or end date: both are custom fields whose
@@ -629,6 +684,29 @@ describe('custom date fields', () => {
     );
     expect(withArray.flagged).toBe(true);
     expect(withEmpty.flagged).toBe(false);
+  });
+
+  /*
+   * Older proxies reject POST /search with 405, and the GET fallback used to drop
+   * `fields` entirely: Jira answered with its default field set, which has no
+   * customfield_* in it, so start date, end date and the flag were silently empty
+   * on such an installation with no error to point at.
+   */
+  it('keeps the requested fields on the GET fallback', async () => {
+    const seen: { url: string; method: string }[] = [];
+    const fetchMock = vi.fn(async (url: string, init?: { method?: string }) => {
+      seen.push({ url, method: init?.method ?? 'GET' });
+      if ((init?.method ?? 'GET') === 'POST') return jsonResponse({}, 405);
+      return jsonResponse({ issues: [] });
+    });
+    await client.jiraSearch(CONNECTION, 'project = X', 10, fetchMock as never, {
+      start: 'customfield_1',
+    });
+    const fallback = seen.at(-1);
+    expect(fallback?.method).toBe('GET');
+    expect(fallback?.url).toContain('fields=');
+    expect(decodeURIComponent(fallback?.url ?? '')).toContain('customfield_1');
+    expect(decodeURIComponent(fallback?.url ?? '')).toContain('duedate');
   });
 
   it('asks for the discovered custom fields in the search', async () => {
@@ -720,7 +798,15 @@ describe('syncJiraFolder edge cases', () => {
   it('runs one search for two clicks at once', async () => {
     const folderId = await jiraFolder();
     let calls = 0;
-    const fetchImpl = vi.fn(async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      /*
+       * Only the search is counted. Discovery of the custom date fields is a
+       * second request that runs once per installation, and its presence here is
+       * not what this test is about.
+       */
+      if (!String(url).includes('/rest/api/2/search')) {
+        return jsonResponse([]);
+      }
       calls += 1;
       // Slow enough that the second call lands while the first is in flight.
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -897,6 +983,31 @@ describe('syncJiraFolder edge cases', () => {
     );
 
     expect((await db.nodes.get(row!.id))?.dueDate).toBeUndefined();
+  });
+
+  /*
+   * `dateFlags` writes a fresh object rather than merging, so the keys that are
+   * absent have to disappear with it. If a stale `syncedDueDate: true` survived,
+   * the field would stay read-only forever after Jira emptied it — the value is
+   * gone, the lock is not, and the user cannot enter their own date.
+   */
+  it('drops the read-only flag together with the value', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+    const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
+    expect(row?.jiraIssue?.syncedDueDate).toBe(true);
+
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1', { duedate: null })] })) as never,
+    );
+
+    const after = await db.nodes.get(row!.id);
+    expect(after?.dueDate).toBeUndefined();
+    expect('syncedDueDate' in (after?.jiraIssue ?? {})).toBe(false);
   });
 
   it('picks up the only connection after a restore into a new browser', async () => {

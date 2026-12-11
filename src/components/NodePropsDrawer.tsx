@@ -317,7 +317,16 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
         */}
         {node.jiraIssue ? (
           <div className="props-segments props-segments--locked">
-            <span className={`props-segment is-on props-segment--${node.status ?? 'todo'}`}>
+            {/*
+              The dot beside the label is the same colour the row shows, so the
+              card and the tree agree. `props-segment--<status>` was a class with
+              no rule behind it; `props-dot--<status>` is the one that exists.
+            */}
+            <span className="props-segment props-segment--locked">
+              <span
+                className={`props-dot props-dot--${node.status ?? 'todo'}`}
+                aria-hidden="true"
+              />
               {node.status ? t(`status.${node.status}`) : t('status.todo')}
             </span>
             {node.jiraIssue.remoteStatusName && (

@@ -21,33 +21,47 @@ import { t } from './i18n';
 import type { JiraFolderConfig, JiraIssueMeta, NodeStatus, TreeNode } from './types';
 
 /**
- * Status names that mean "work cannot go on".
+ * Patterns that mean "work cannot go on" in a status name.
  *
  * Jira has no `blocked` status category — only `new`, `indeterminate` and `done` —
  * so a block is expressed either by the name of a workflow status or by the
  * `Flagged` marker. Without this check a blocked issue sat in `in_progress` and
  * the red dot never appeared in the tree.
+ *
+ * These are whole-word patterns, not substrings. A substring test read
+ * "Unblocked" as blocked (it contains "blocked"), "Threshold review" as blocked
+ * (it contains "hold") and "Awaiting review" as blocked (it contains "waiting"),
+ * so ordinary queues turned red. `\b` on both sides is what separates
+ * "blocked" from "unblocked" and "waiting" from "awaiting".
+ *
+ * The Cyrillic entries are prefixes on purpose: Russian statuses inflect
+ * (Заблокировано, Заблокирована, Ожидание, Ожидает), so a word boundary after
+ * the stem would never match.
  */
-const BLOCKED_NAMES = [
-  'blocked',
-  'block',
-  'on hold',
-  'hold',
-  'impeded',
-  'impediment',
-  'waiting',
-  'paused',
-  '\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043d',
-  '\u043d\u0430 \u043f\u0430\u0443\u0437\u0435',
-  '\u043e\u0436\u0438\u0434\u0430\u043d\u0438',
+const BLOCKED_PATTERNS: ReadonlyArray<RegExp> = [
+  /\bblocked\b/,
+  /\bblock\b/,
+  /\bon hold\b/,
+  /\bimpeded\b/,
+  /\bimpediment\b/,
+  /\bpaused\b/,
+  /\bwaiting\b/,
+  /заблокирован/,
+  /на паузе/,
+  /ожидани/,
 ];
 
 /** True when Jira says the issue cannot move: a flag, or a blocking status name. */
 export function isBlockedIssue(issue: JiraIssue): boolean {
   if (issue.flagged) return true;
-  const name = issue.statusName.trim().toLowerCase();
+  /*
+   * Underscores are folded to spaces first: a workflow often names states
+   * `on_hold` or `in_hold`, and `\b` treats `_` as a word character, so the
+   * pattern would not see the word boundary.
+   */
+  const name = issue.statusName.trim().toLowerCase().replace(/[_-]+/g, ' ');
   if (!name) return false;
-  return BLOCKED_NAMES.some((needle) => name.includes(needle));
+  return BLOCKED_PATTERNS.some((pattern) => pattern.test(name));
 }
 
 /** Maps a Jira status category onto the local status. */
@@ -72,8 +86,9 @@ export function statusFromIssue(issue: JiraIssue): NodeStatus {
  *
  * A Jira issue follows Jira, always. The previous rule kept a hand-set `blocked`
  * alive across refreshes — exactly the local edit that is now impossible to make,
- * since the status of a synced row can no longer be changed in the panel. The
- * second argument is gone rather than ignored: every caller now passes nothing.
+ * since the status of a synced row can no longer be changed in the panel. It was
+ * also the only reason a second argument existed, so it is gone rather than
+ * accepted and ignored.
  */
 export function nextStatus(issue: JiraIssue): NodeStatus {
   return statusFromIssue(issue);
