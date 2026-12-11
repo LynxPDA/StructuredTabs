@@ -37,6 +37,14 @@ export interface SettingsMenuProps {
   activeWorkspace: Workspace | undefined;
   /** Firefox containers; empty in Chromium, where the section stays hidden. */
   containers: ContainerOption[];
+  /**
+   * The gear button that opened this menu.
+   *
+   * Clicks inside it must not close the menu from `document`: the button's own
+   * `onClick` is the toggle, and a `mousedown` that closed first made the
+   * following `click` reopen the menu — it never shut.
+   */
+  anchorRef?: React.RefObject<HTMLElement | null>;
   onPatch: (patch: Partial<Settings>) => void;
   onSetWorkspaceContainer: (cookieStoreId: string | undefined) => void;
   onExportBackup: () => void;
@@ -76,6 +84,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
     settings,
     activeWorkspace,
     containers,
+    anchorRef,
     onPatch,
     onSetWorkspaceContainer,
     onExportBackup,
@@ -89,7 +98,11 @@ export function SettingsMenu(props: SettingsMenuProps) {
   // `mousedown`, so the gear button that opened it toggles instead of reopening.
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) onClose();
+      const target = event.target as Node;
+      if (menuRef.current?.contains(target)) return;
+      // The anchor toggles on `click`; closing here first would reopen it.
+      if (anchorRef?.current?.contains(target)) return;
+      onClose();
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
@@ -100,7 +113,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
-  }, [onClose]);
+  }, [anchorRef, onClose]);
 
   const run = (action: () => void) => () => {
     action();
@@ -152,6 +165,11 @@ export function SettingsMenu(props: SettingsMenuProps) {
         label={t('settings.confirmDelete')}
         on={settings.confirmDelete !== false}
         onToggle={run(() => onPatch({ confirmDelete: settings.confirmDelete === false }))}
+      />
+      <Toggle
+        label={t('settings.inboxClick')}
+        on={settings.inboxClickActivates !== false}
+        onToggle={run(() => onPatch({ inboxClickActivates: settings.inboxClickActivates === false }))}
       />
 
       <div className="menu__sep" />

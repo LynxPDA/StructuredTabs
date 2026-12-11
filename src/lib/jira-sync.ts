@@ -3,46 +3,80 @@
  *
  * Sync is idempotent: an issue is matched to an existing node by its key, so a
  * refresh updates titles and properties instead of piling up duplicates. Local
- * edits win where they cannot be derived from Jira — a custom title, a note, a
- * manual status — because losing the user's own words on every refresh would
- * make the feature unusable.
+ * edits win where they cannot be derived from Jira — a custom title and a note —
+ * because losing the user's own words on every refresh would make the feature
+ * unusable. Fields Jira owns — the status and any date it actually holds — are
+ * read-only in the panel and are rewritten from the answer every time.
  */
 import { broadcastChange } from './sync-channel';
 import { compareOrder, db, newOrder } from './db';
-import { jiraSearch, normalizeBaseUrl, type JiraConnection, type JiraIssue } from './jira-client';
+import {
+  discoverDateFields,
+  jiraSearch,
+  normalizeBaseUrl,
+  type JiraConnection,
+  type JiraIssue,
+} from './jira-client';
 import { t } from './i18n';
-import type { JiraFolderConfig, NodeStatus, TreeNode } from './types';
+import type { JiraFolderConfig, JiraIssueMeta, NodeStatus, TreeNode } from './types';
+
+/**
+ * Status names that mean "work cannot go on".
+ *
+ * Jira has no `blocked` status category — only `new`, `indeterminate` and `done` —
+ * so a block is expressed either by the name of a workflow status or by the
+ * `Flagged` marker. Without this check a blocked issue sat in `in_progress` and
+ * the red dot never appeared in the tree.
+ */
+const BLOCKED_NAMES = [
+  'blocked',
+  'block',
+  'on hold',
+  'hold',
+  'impeded',
+  'impediment',
+  'waiting',
+  'paused',
+  '\u0437\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u043d',
+  '\u043d\u0430 \u043f\u0430\u0443\u0437\u0435',
+  '\u043e\u0436\u0438\u0434\u0430\u043d\u0438',
+];
+
+/** True when Jira says the issue cannot move: a flag, or a blocking status name. */
+export function isBlockedIssue(issue: JiraIssue): boolean {
+  if (issue.flagged) return true;
+  const name = issue.statusName.trim().toLowerCase();
+  if (!name) return false;
+  return BLOCKED_NAMES.some((needle) => name.includes(needle));
+}
 
 /** Maps a Jira status category onto the local status. */
-export function statusFromIssue(issue: JiraIssue, current?: NodeStatus): NodeStatus {
+export function statusFromIssue(issue: JiraIssue): NodeStatus {
+  /*
+   * `done` is checked before the block markers: a closed issue is finished, and
+   * an old workflow that still calls one of its final columns "Blocked" must not
+   * paint a finished row red.
+   *
+   * The block test then comes before the category: a blocked issue is usually
+   * still in the `indeterminate` category, and checking the category first would
+   * lose it.
+   */
   if (issue.statusCategory === 'done') return 'done';
-  if (issue.statusCategory === 'indeterminate') {
-    // A locally blocked issue stays blocked until it is actually finished.
-    return current === 'blocked' ? 'blocked' : 'in_progress';
-  }
-  return current === 'done' ? 'done' : 'todo';
+  if (isBlockedIssue(issue)) return 'blocked';
+  if (issue.statusCategory === 'indeterminate') return 'in_progress';
+  return 'todo';
 }
 
 /**
  * The status to store for an issue that already has a row.
  *
- * The local status is the user's as long as Jira has not moved the issue: that
- * is what keeps a hand-set `blocked` from being overwritten on every refresh.
- * Once the remote category changes, Jira has spoken — including the
- * reopened `done → new` case, which used to stay `done` forever because the
- * mapping could not tell a reopened issue from a hand-finished one.
+ * A Jira issue follows Jira, always. The previous rule kept a hand-set `blocked`
+ * alive across refreshes — exactly the local edit that is now impossible to make,
+ * since the status of a synced row can no longer be changed in the panel. The
+ * second argument is gone rather than ignored: every caller now passes nothing.
  */
-export function nextStatus(
-  issue: JiraIssue,
-  existing: { status?: NodeStatus; remoteStatusCategory?: string },
-): NodeStatus {
-  const moved = existing.remoteStatusCategory !== issue.statusCategory;
-  if (!moved) return statusFromIssue(issue, existing.status);
-  if (issue.statusCategory === 'done') return 'done';
-  if (issue.statusCategory === 'indeterminate') {
-    return existing.status === 'blocked' ? 'blocked' : 'in_progress';
-  }
-  return 'todo';
+export function nextStatus(issue: JiraIssue): NodeStatus {
+  return statusFromIssue(issue);
 }
 
 export interface SyncOutcome {
@@ -124,7 +158,13 @@ async function refreshFolder(
   const boundConfig =
     connection.id === config.connectionId ? config : { ...config, connectionId: connection.id };
 
-  const result = await jiraSearch(connection, config.jql, config.maxResults, fetchImpl);
+  const result = await jiraSearch(
+    connection,
+    config.jql,
+    config.maxResults,
+    fetchImpl,
+    await discoverDateFields(connection, fetchImpl),
+  );
   if (!result.ok) {
     await db.nodes.update(folderId, {
       jira: { ...boundConfig, lastError: result.message, lastSyncedAt: Date.now() },
@@ -193,6 +233,35 @@ async function refreshFolder(
   });
   broadcastChange();
   return { ok: true, total: issues.length, created, updated, removed };
+}
+
+/**
+ * The date fields to write for one issue.
+ *
+ * A date Jira holds always wins and is marked as synced, so the panel shows it
+ * read-only. A date Jira does not hold is left as it is: the user may have set
+ * their own, and silently replacing it with nothing on every refresh would lose
+ * work. The one case that clears is a date that *was* synced and has since been
+ * emptied in Jira — Jira has spoken, and the field becomes editable again.
+ */
+function datePatch(
+  issue: JiraIssue,
+  existing: Pick<TreeNode, 'startDate' | 'dueDate'> & { jiraIssue?: JiraIssueMeta } | undefined,
+): Partial<TreeNode> {
+  const patch: Partial<TreeNode> = {};
+  if (issue.startDate) patch.startDate = issue.startDate;
+  else if (existing?.jiraIssue?.syncedStartDate) patch.startDate = undefined;
+  if (issue.dueDate) patch.dueDate = issue.dueDate;
+  else if (existing?.jiraIssue?.syncedDueDate) patch.dueDate = undefined;
+  return patch;
+}
+
+/** The `synced*` flags that make those dates read-only in the panel. */
+function dateFlags(issue: JiraIssue): Partial<JiraIssueMeta> {
+  return {
+    ...(issue.startDate ? { syncedStartDate: true } : {}),
+    ...(issue.dueDate ? { syncedDueDate: true } : {}),
+  };
 }
 
 /**
@@ -311,12 +380,13 @@ async function writeBlock(input: {
           collapsed: false,
           status: statusFromIssue(issue),
           labels: issue.labels.length ? issue.labels : undefined,
-          dueDate: issue.dueDate,
+          ...datePatch(issue, undefined),
           jiraIssue: {
             key: issue.key,
             folderNodeId: folderId,
             remoteStatusName: issue.statusName,
             remoteStatusCategory: issue.statusCategory,
+            ...dateFlags(issue),
           },
           createdAt: Date.now(),
           updatedAt: Date.now(),
@@ -326,21 +396,19 @@ async function writeBlock(input: {
       }
 
       /*
-       * Only derived fields are rewritten. `customTitle`, `inlineNote`, `color`,
-       * `startDate` and a hand-set `blocked` belong to the user and outlive every
-       * refresh. The block's order is the query's `ORDER BY`, so a row that
-       * drifted is put back in its place.
+       * Only fields the user owns are left alone: `customTitle`, `inlineNote`,
+       * `color` and a date Jira does not hold. The status and any date Jira
+       * actually has are read-only in the panel, so the answer wins every time.
+       * The block's order is the query's `ORDER BY`, so a row that drifted is put
+       * back in its place.
        */
       const live = await db.bindings.where('nodeId').equals(existing.id).first();
       const patch: Partial<TreeNode> = {
         parentId: folderId,
         order,
-        status: nextStatus(issue, {
-          status: existing.status,
-          remoteStatusCategory: existing.jiraIssue?.remoteStatusCategory,
-        }),
+        status: nextStatus(issue),
         labels: issue.labels.length ? issue.labels : undefined,
-        dueDate: issue.dueDate,
+        ...datePatch(issue, existing),
         /*
          * The address of a sleeping row always comes back to the issue itself: the
          * row is a card for an issue, and an open tab is the only place a detour
@@ -352,6 +420,7 @@ async function writeBlock(input: {
           folderNodeId: folderId,
           remoteStatusName: issue.statusName,
           remoteStatusCategory: issue.statusCategory,
+          ...dateFlags(issue),
         },
         updatedAt: Date.now(),
       };

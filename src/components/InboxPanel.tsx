@@ -12,6 +12,13 @@ export interface InboxPanelProps {
   boundTabIds: Set<number>;
   activeTabId: number | null;
   open: boolean;
+  /**
+   * Whether a plain click switches to the browser tab.
+   *
+   * Off makes the row select-only: filing a batch of tabs should not pull the
+   * user through every page they click on. Modified clicks never activate.
+   */
+  clickActivates: boolean;
   onToggleOpen: () => void;
   /** Called with every dragged row when rows are dropped here to leave the tree. */
   onSendToInbox: (nodeIds: readonly string[]) => void;
@@ -46,11 +53,20 @@ interface InboxRowProps {
   isSelected: boolean;
   /** Tab ids that travel with this row when it is dragged. */
   dragTabIds?: readonly number[];
+  clickActivates: boolean;
   onSelect: (tab: LiveTab, modifiers?: { additive?: boolean; range?: boolean }) => void;
   onActivate: (tab: LiveTab) => void;
 }
 
-function InboxRow({ tab, isActive, isSelected, dragTabIds, onSelect, onActivate }: InboxRowProps) {
+function InboxRow({
+  tab,
+  isActive,
+  isSelected,
+  dragTabIds,
+  clickActivates,
+  onSelect,
+  onActivate,
+}: InboxRowProps) {
   const ref = useRef<HTMLButtonElement>(null);
   const [dragging, setDragging] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -95,7 +111,7 @@ function InboxRow({ tab, isActive, isSelected, dragTabIds, onSelect, onActivate 
           return;
         }
         onSelect(tab);
-        onActivate(tab);
+        if (clickActivates) onActivate(tab);
       }}
       title={tab.url}
     >
@@ -125,6 +141,7 @@ export function InboxPanel({
   boundTabIds,
   activeTabId,
   open,
+  clickActivates,
   onToggleOpen,
   onSendToInbox,
 }: InboxPanelProps) {
@@ -160,8 +177,19 @@ export function InboxPanel({
     [order],
   );
 
-  const activate = useCallback((tab: LiveTab) => {
-    void browser.tabs.update(tab.id, { active: true });
+  const activate = useCallback(async (tab: LiveTab) => {
+    /*
+     * Focusing the window as well as the tab: a tab in a background window was
+     * switched to and stayed invisible behind the panel, which read as a click
+     * that did nothing.
+     */
+    try {
+      const updated = await browser.tabs.update(tab.id, { active: true });
+      const windowId = updated?.windowId ?? tab.windowId;
+      if (windowId != null) await browser.windows.update(windowId, { focused: true });
+    } catch {
+      // The tab already closed; the live list drops it on the next event.
+    }
   }, []);
 
   const dropRef = useRef<HTMLElement>(null);
@@ -232,6 +260,7 @@ export function InboxPanel({
                 isActive={tab.id === activeTabId}
                 isSelected={selection.ids.has(String(tab.id))}
                 dragTabIds={selection.ids.has(String(tab.id)) ? travelling : undefined}
+                clickActivates={clickActivates}
                 onSelect={handleSelect}
                 onActivate={activate}
               />

@@ -99,6 +99,9 @@ export function Toolbar(props: ToolbarProps) {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** The two menu anchors; a click on one toggles instead of closing twice. */
+  const workspaceButtonRef = useRef<HTMLButtonElement>(null);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   /** Set by `/` so the field is focused on open, not on every panel mount. */
   const focusSearch = useRef(false);
@@ -139,6 +142,7 @@ export function Toolbar(props: ToolbarProps) {
       <div className="toolbar__row">
         <div className="toolbar__menu-anchor toolbar__menu-anchor--grow">
           <button
+            ref={workspaceButtonRef}
             type="button"
             className="workspace-select"
             onClick={() => setMenuOpen((open) => !open)}
@@ -158,6 +162,7 @@ export function Toolbar(props: ToolbarProps) {
             <WorkspaceMenu
               workspaces={workspaces}
               activeWorkspace={activeWorkspace}
+              anchorRef={workspaceButtonRef}
               onSwitch={onSwitchWorkspace}
               onCreate={onCreateWorkspace}
               onRename={(name) => {
@@ -241,14 +246,6 @@ export function Toolbar(props: ToolbarProps) {
             <Icon name="refresh" size={16} className={jiraBusy ? 'is-spinning' : undefined} />
           </button>
         )}
-        <button
-          type="button"
-          className={`icon-button${settings.showInbox ? ' is-active' : ''}`}
-          title={t('toolbar.inbox')}
-          onClick={() => void saveSettings({ showInbox: !settings.showInbox })}
-        >
-          <Icon name="inbox" size={16} />
-        </button>
         {/*
           The pair at the far right is deliberately set apart from the others:
           filing the current tab and opening settings are the two actions that
@@ -270,6 +267,7 @@ export function Toolbar(props: ToolbarProps) {
         </div>
         <div className="toolbar__menu-anchor toolbar__menu-anchor--end">
           <button
+            ref={settingsButtonRef}
             type="button"
             className={`icon-button${settingsOpen ? ' is-active' : ''}`}
             /* Dropped while the menu is open: a native tooltip floats above the
@@ -287,6 +285,7 @@ export function Toolbar(props: ToolbarProps) {
               settings={settings}
               activeWorkspace={activeWorkspace}
               containers={containers}
+              anchorRef={settingsButtonRef}
               onPatch={onPatchSettings}
               onSetWorkspaceContainer={onSetWorkspaceContainer}
               onExportBackup={onExportBackup}

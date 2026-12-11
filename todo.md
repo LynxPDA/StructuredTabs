@@ -1,91 +1,87 @@
-# Итерация 9. Аудит надёжности и кроссбраузерные исправления (Firefox 140+ и Chromium 138+)
+# Итерация 10. Полировка панели и более точная синхронизация Jira
 
-Подробный план устранения проблем, найденных при аудите кодовой базы. Приоритет — надёжная работа данных, жизненного цикла вкладок, прав манифеста и интерфейса в обоих поддерживаемых браузерах (Firefox в приоритете, затем Chromium) без нарушения обратной совместимости бэкапов и существующих профилей.
+Убираем лишнюю кнопку в тулбаре, приводим в порядок меню и переключение вкладок из «Нераспределённых», а в Jira-блоке добавляем поддержку дат начала/окончания и пересматриваем маппинг статусов и права редактирования подтянутых полей.
 
-## Принятые архитектурные решения
+## Принятые решения и ответы на открытые вопросы
 
-- **Контейнеры Firefox (`contextualIdentities` и `cookies`).** Функциональность контейнеров уже реализована и покрыта тестами, но не работает в живом Firefox из-за отсутствия прав в манифесте. Решение: добавить `contextualIdentities` и `cookies` в `permissions` только для Firefox-сборки в `wxt.config.ts` (в Chromium-манифест они не попадают). В Firefox без host-permissions право `cookies` открывает доступ к `cookieStoreId` и API контейнеров, не требуя отдельной ручной активации. Проверить сборку через `web-ext lint` (0 ошибок, 6 вендорных предупреждений) и через `npm run e2e:firefox`.
+- **Кнопка «Показать нераспределённые вкладки» в тулбаре.** Удаляем кнопку из `Toolbar.tsx`, соответствующую подпись `toolbar.inbox` из обоих словарей `i18n.ts` и условный рендер `{settings.showInbox && ...}` в `App.tsx` — панель «Нераспределённые» всегда присутствует внизу и сворачивается в одну компактную полоску своим заголовком (`settings.inboxOpen`). Поле `showInbox` в `Settings` можно оставить необязательным/устаревшим или убрать из `DEFAULT_SETTINGS`, но чтение старых профилей и бэкапов не должно ломаться.
 
-- **Кнопка панели инструментов в Firefox (`action` + `sidebar_action`).** В `src/lib/tab-sync.ts` уже написан обработчик клика по кнопке расширения для переключения сайдбара, но в Firefox-манифесте отсутствует `action`. Решение: объявить `action: { default_title: 'StructuredTabs' }` и для Firefox-сборки, чтобы клик по иконке расширения в панели инструментов переключал сайдбар одинаково в обоих браузерах. Вызов `sidebarAction()?.toggle?.()` выполнять синхронно в обработчике события, не расходуя user gesture на `await`.
+- **Переключение на вкладку кликом в «Нераспределённых».** Сейчас клик без модификаторов вызывает `browser.tabs.update(tab.id, { active: true })`, при этом вкладка в другом окне не выводит окно на передний план, а само переключение не отключается. Добавляем булеву настройку `inboxClickActivates` (дефолт `true` в `DEFAULT_SETTINGS`) в `SettingsMenu`: при `true` обычный клик по строке активирует вкладку (и фокусирует её окно, если оно не текущее), при `false` — только выделяет строку без переключения. Модифицированные клики (`Ctrl`/`Shift`) по-прежнему только управляют выделением.
 
-- **Защита IndexedDB в Firefox (`navigator.storage.persist()`).** При наличии `unlimitedStorage` в манифесте Firefox переводит базу из `best-effort` в `persistent` мгновенно и без показа диалога, но только после явного вызова `navigator.storage.persist()`. Решение: вызывать `navigator.storage.persist()` один раз при инициализации хранилища (безопасно с проверкой наличия API, чтобы не мешать тестам в Node и Chromium).
+- **Повторный клик по «Пространствам» и «Настройкам» закрывает меню.** Причина нынешнего бага: `WorkspaceMenu` и `SettingsMenu` слушают `document` на `mousedown` и закрываются, если `target` вне самого меню — а кнопка-якорь находится вне меню. На `mousedown` по кнопке меню закрывается, а на `click` по ней же `setOpen(open => !open)` тут же открывает его обратно. Решение: передавать в оба меню `anchorRef` (кнопку-триггер) и не закрывать меню из `mousedown`, если клик пришёл по самой кнопке — тогда `onClick` кнопки честно сработает как переключатель (открыто → закрыть, закрыто → открыть).
 
-- **Поповеры (`CalendarPopover` и `row-palette`).** По правилам проекта (`AGENTS.md` §12) любой поповер рендерится через `createPortal` в `document.body` и позиционируется от `getBoundingClientRect()` якоря с переворотом у правого и нижнего краёв. Сейчас так сделан только `TableTools.tsx`, а календарь и палитра цвета строки рендерятся в потоке DOM и рискуют обрезаться границами `.app__tree` или перекрываться панелью «Нераспределённых». Решение: перевести оба поповера на `createPortal` в `document.body` с пересчётом координат при `scroll` и `resize`.
+- **Даты из Jira (`Due date`, `Start date`, `End date`) и блокировка ручного переопределения.**
+  - В Jira Server/DC `duedate` — встроенное поле; `Start date` и `End date` — кастомные поля (`customfield_*`), чьи ID зависят от конкретной инсталляции. Получать их надёжно через `GET /rest/api/2/field` (кэшировать список полей на уровне подключения или сессии, искать по стандартным схемам/именам: `Start date` / `Target start` / `Дата начала`, `End date` / `Target end` / `Дата окончания`, с нормализацией `YYYY-MM-DD` из `YYYY-MM-DDTHH:mm...`). **Приоритет финала (решено): встроенный `duedate` главнее `End date`**; `End date` берётся только когда `duedate` пуст. `Start date` → `startDate`.
+  - **Запрещать ли переопределять подтянутые даты?** Да, если конкретная дата пришла из Jira — в `NodePropsDrawer` делать это поле только для чтения (с понятной подсказкой «из Jira», без кнопки календаря и без `onPatch`), а на узле хранить флаг источника (`jiraIssue.syncedStartDate`, `jiraIssue.syncedDueDate`). Если поле в Jira **пустое**, пользователь по-прежнему может задать свою локальную дату (и при обновлении синхронизация её не затрёт, пока в Jira не появится своё значение). Так нет ложного ощущения, что правка сохранится, и при этом пустые поля остаются полезными.
 
----
-
-## Этап 1. Целостность данных, хранилище и права манифеста
-
-- [x] **Включить права Firefox Containers и кнопку тулбара в `wxt.config.ts`.** Добавить для Firefox-сборки `'contextualIdentities'` и `'cookies'` в `permissions`, а также секцию `action: { default_title: 'StructuredTabs' }`. Проверить, что Chromium-манифест остался без лишних прав, `tests/manifest.test.ts` зелёный, а `npx web-ext lint --source-dir .output/firefox-mv3` даёт 0 ошибок и ровно 6 вендорных предупреждений.
-
-- [x] **Запрашивать `persistent`-режим IndexedDB при старте.** Добавить в `src/lib/db.ts` идемпотентную функцию запроса `navigator.storage?.persist?.()` (с проверкой `persisted()` и подавлением ошибок в средах без `StorageManager`) и вызывать её из `ensureInitialData()`.
-
-- [x] **Исправить `ConstraintError` при подъёме дочерних строк в `src/lib/actions.ts`.** В `dropUnpinnedNode` и `deleteNode(id, false)` при подъёме детей на уровень `node.parentId` назначать им новые уникальные ключи `order` через `newOrder` (с учётом границы перед Jira-блоком в родительской папке, чтобы поднятые ручные строки не попадали ниже JQL-блока) и выполнять подъём и удаление в одной транзакции `db.transaction('rw', ...)`. Покрыть тестом в `tests/data-safety.test.ts` (случай, когда у родителя и у удаляемой строки совпадают начальные `order` `a0`).
-
-- [x] **Устранить утечку `BroadcastChannel` в `src/lib/sync-channel.ts`.** Заменить создание `new BroadcastChannel(CHANNEL)` на каждый вызов `broadcastChange()` на лениво инициализируемый общий канал модуля (с защитой на случай закрытия/недоступности API).
-
-- [x] **Защитить импорт бэкапов и папок от циклов и бинарных файлов.**
-  1. В `src/lib/backup.ts` (`assertParentLinks`) добавить проверку на циклические ссылки `parentId` (самоссылка и многошаговый цикл `A -> B -> A`), а в `src/components/TreePanel.tsx` (`subtreeTotals`) добавить `visited`-множество, чтобы даже повреждённая база не уходила в бесконечную рекурсию.
-  2. В `src/lib/import-folder.ts` (`readDirectoryFiles`) фильтровать выбранные файлы по поддерживаемым именам (`.md`, `.url`, `.gitkeep`) до вызова `await file.text()`, чтобы импорт хранилища Obsidian с изображениями и PDF не читал в память бинарные файлы. Покрыть тестами в `tests/backup.test.ts` и `tests/import-folder.test.ts`.
+- **Статусы из Jira, маппинг и блокировка ручного переопределения.**
+  - Сейчас в коде: `statusCategory === 'done' → done`, `'indeterminate' → in_progress` (с сохранением локального `blocked`), всё остальное (`'new'` и прочее) → `todo`. Проблема в том, что в Jira нет отдельной `statusCategory` для `blocked` — блокировка бывает только именем статуса (например, `Blocked`, `On Hold`, `Impeded`, `Заблокировано`, `На паузе`, `Ожидание`) либо флагом `Flagged` (`customfield_*` с `com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes`, значение `Impediment`).
+  - Решение по маппингу: сначала проверять явные признаки блокировки (имя статуса по списку/паттерну или поле `Flagged`, если инсталляция его отдаёт) → `blocked`, затем `statusCategory` (`done` → `done`, `indeterminate` → `in_progress`, `new` → `todo`), а неизвестные категории/имена — аккуратно в `todo` без потери `remoteStatusName` (и показывать оригинальное имя статуса Jira в подсказке/`title` точки статуса и карточки свойств).
+  - **Статус из Jira — полностью read-only (решено).** У задачи из Jira статус есть всегда, и Jira — источник правды: локальная правка либо молча откатится при следующем обновлении, либо разойдётся с реальной доской. Поэтому для любых узлов с `jiraIssue` блокируются и клик по точке статуса в `TreeRow`, и кнопки статуса в `NodePropsDrawer`; локальное ручное переключение в `blocked` тоже убирается (включая текущее правило «сохранять локальный `blocked`» — его больше не будет). В подсказке показывается оригинальное имя статуса из Jira.
 
 ---
 
-## Этап 2. Синхронизация вкладок и надёжность Chrome MV3 / Firefox
+## Этап 1. Тулбар, меню и «Нераспределённые»
 
-- [x] **Исключить потерю событий при пробуждении фонового воркера в `src/lib/tab-sync.ts`.** Во всех слушателях (`onUpdated`, `onRemoved`, `onActivated`, `onMoved`) дожидаться завершения инициализации через `await syncPromise` вместо раннего `if (!ready) return;` (для `onRemoved` — внутри `enqueueRemove`, чтобы сохранялась строгая очерёдность). Проверить, что повторные пробуждения Service Worker в Chrome MV3 больше не теряют закрытия и обновления вкладок.
+- [x] **Убрать кнопку «Показать нераспределённые вкладки» из тулбара.**
+  1. Удалить кнопку `toolbar.inbox` из `src/components/Toolbar.tsx` и ключ `toolbar.inbox` из обоих словарей в `src/lib/i18n.ts`.
+  2. В `src/components/App.tsx` рендерить `InboxPanel` всегда (убрать условие `settings.showInbox &&`), оставив сворачивание/разворачивание через заголовок `settings.inboxOpen`.
+  3. Проверить совместимость со старыми профилями и бэкапами (убрать лишнее поле из `DEFAULT_SETTINGS` или оставить безвредно игнорируемым при чтении) и обновить тесты/скрипты, если где-то затронуто.
 
-- [x] **Сохранять `pendingCreate` в `browser.storage.session` для переживания засыпания Service Worker.** Дублировать записи ожидающих URL вкладок (`tabId -> openerTabId`) в `browser.storage.session` (если пространство доступно) и очищать их при привязке или закрытии вкладки, сохраняя быстрый кэш в памяти.
+- [x] **Сделать повторное нажатие по «Пространствам» и «Настройкам» закрытием меню.**
+  1. В `src/components/Toolbar.tsx` завести `workspaceButtonRef` и `settingsButtonRef` и передавать их в `WorkspaceMenu` и `SettingsMenu` как `anchorRef`.
+  2. В `src/components/WorkspaceMenu.tsx` и `src/components/SettingsMenu.tsx` в обработчике `mousedown` на `document` игнорировать клики внутри `anchorRef.current`, чтобы `onClick` кнопки честно переключал состояние `open` без эффекта «закрыл на mousedown → открыл на click».
+  3. Проверить, что клик по пустому месту, `Escape`, выбор пункта меню и переключение между двумя меню («Пространства» ↔ «Настройки») по-прежнему закрывают открытое меню.
 
-- [x] **Починить автопривязку закладок (`adoptReopenedBookmark`) и защиту `doc`-узлов в `tabs.onUpdated`.**
-  1. Если в `onUpdated` приходит реальный URL для непривязанной вкладки без `pendingCreate` и без `nodeIdForTab` (например, открытой из новой пустой вкладки или закладки браузера), вызывать `adoptReopenedBookmark(tab)`.
-  2. Обновлять `patch.url` и `patch.favIconUrl` в `onUpdated` только при `node.type === 'tab'`, чтобы переходы внутри открытой страницы редактора заметки не переписывали URL `doc`-узла.
-  3. В `closeStaleNoteTabs` вызывать `broadcastChange()` только если реально закрыта хотя бы одна вкладка-заметка, избегая лишних обновлений при каждом переключении вкладки.
-
-- [x] **Починить горячую клавишу `toggle-panel` (`Alt+Shift+S`) в Chrome и Firefox.** В `browser.commands?.onCommand.addListener((command, tab) => ...)` в Firefox вызывать `sidebarAction()?.toggle?.()` синхронно; в Chrome брать `tab?.windowId` прямо из аргумента `onCommand` и синхронно вызывать `sidePanel()?.open({ windowId: tab.windowId })`, используя `browser.windows.getLastFocused()` только как запасной путь при отсутствии `tab?.windowId`.
-
-- [x] **Исправить `openDocPage` (`src/components/App.tsx`) и `openNewTabInTree` (`src/lib/actions.ts`).**
-  1. В `openDocPage` не передавать явный ключ `windowId: undefined` в `browser.tabs.create` (схема Firefox отвечает `TypeError`), искать узел в `db.nodes` (по `nodeId` или индексу `docId`) вместо React-состояния `nodes`, и передавать `created.id` из `handleAddDoc` — чтобы свежесозданная заметка всегда сразу получала привязку.
-  2. В `openNewTabInTree` передавать `windowId` активного окна (условно) и контейнер рабочего пространства через `withContainer` (с откатом на обычную вкладку при удалённом контейнере), а при сбое `tabs.create` удалять заранее созданную пустую строку `node.id`.
-
-- [x] **Покрыть все сценарии этапа тестами.** Добавить unit-тесты в `tests/tab-sync.test.ts` и `tests/new-tab.test.ts` на: обработку событий до завершения `reconcileBindings`, `adoptReopenedBookmark` через `onUpdated`, сохранность полей `doc` при `onUpdated`, откат `openNewTabInTree` при ошибке `tabs.create`, работу с контейнером рабочего пространства.
+- [x] **Настройка переключения на вкладку по клику в «Нераспределённых».**
+  1. Добавить `inboxClickActivates: boolean` в `Settings` с дефолтом `true` в `DEFAULT_SETTINGS` (`src/lib/types.ts`).
+  2. Добавить переключатель в `src/components/SettingsMenu.tsx` и ключи перевода в оба словаря `src/lib/i18n.ts`.
+  3. В `src/components/InboxPanel.tsx` и `src/components/App.tsx` передавать флаг `clickActivates`: при `true` обычный клик переключает вкладку и фокусирует её окно (`browser.tabs.update(tab.id, { active: true })` + `browser.windows.update(tab.windowId, { focused: true })`), при `false` — только выделяет строку. Модифицированные клики (`Ctrl`/`Cmd`/`Shift`) всегда только выделяют.
 
 ---
 
-## Этап 3. Перетаскивание, диалоги, карточка свойств и редактор заметок
+## Этап 2. Jira: даты (`Start Date`, `End Date`, `Due Date`), статусы и защита подтянутых полей
 
-- [x] **Починить перетаскивание выделенной группы во «Входящие» и бросок из «Входящих» на заметки.**
-  1. В `src/components/InboxPanel.tsx` при `onDrop` передавать в `onSendToInbox` весь массив `data.nodeIds?.length ? data.nodeIds : [data.nodeId]`; в `src/components/App.tsx` возвращать все выбранные строки (пропуская строки с `jiraIssue` и вложенные в уже возвращаемого родителя).
-  2. В `src/components/TreeRow.tsx` в `dropTargetForElements.canDrop` разрешить приём `data.kind === 'inbox'` и на строках `doc` (позиция `before`/`after` уже рассчитывается в `dropPositionFor` с `canContain === false`).
+- [x] **Обнаружение полей дат и `Flagged` на сервере Jira (`src/lib/jira-client.ts`).**
+  1. Добавить запрос `GET /rest/api/2/field` (с кэшированием по `connection.id` / `baseUrl` и безопасным откатом при ошибке прав или нестандартном ответе) для определения кастомных полей `Start date` / `Target start`, `End date` / `Target end` и `Flagged`.
+  2. Передавать найденные ID полей в `fields` запроса `jiraSearch` вместе со стандартными полями (`duedate`, `status` и т. д.) и аккуратно парсить ISO-даты (`YYYY-MM-DD` из `YYYY-MM-DD` и `YYYY-MM-DDTHH:mm...`) в `toIssue`:
+     - `startDate` ← кастомное поле начала;
+     - `dueDate` ← `duedate`, а если оно пустое — `End date` (решено: `duedate` главнее, `End date` только как запасной вариант).
+  3. Проверить обработку `status` и `Flagged`: расширить `JiraIssue` полями `startDate?: string`, `endDate?: string`, `flagged?: boolean`.
 
-- [x] **Исправить поведение `Enter` в диалоге выбора (`Dialog.tsx`).** В `src/components/Dialog.tsx` не перехватывать клавишу `Enter` с вызовом `onResolve(true)`, когда `request.kind === 'choice'` — пусть срабатывает нативный клик по кнопке в фокусе.
+- [x] **Пересмотреть маппинг статусов и синхронизацию полей (`src/lib/jira-sync.ts`, `src/lib/types.ts`).**
+  1. Расширить `JiraIssueMeta` флагами происхождения полей (`syncedStartDate?: boolean`, `syncedDueDate?: boolean` — необязательные, `BACKUP_VERSION` не поднимаем).
+  2. Уточнить `statusFromIssue` / `nextStatus`:
+     - имя статуса или `flagged === true` указывает на блокировку (`blocked`, `on hold`, `impeded`, `заблок*`, `на паузе`, `ожидани*`) → `'blocked'`;
+     - иначе `statusCategory === 'done'` → `'done'`;
+     - иначе `statusCategory === 'indeterminate'` → `'in_progress'`;
+     - иначе (`'new'` и неизвестные) → `'todo'`.
+     Поведение `nextStatus` упрощается: для `jiraIssue` статус всегда пересчитывается из Jira при каждом обновлении (правило «сохранять локальный `blocked`» удаляется, раз ручная правка запрещена).
+  3. При синхронизации (`writeBlock`):
+     - записывать `startDate` и `dueDate` из Jira, выставляя `syncedStartDate` / `syncedDueDate`;
+     - если поле пришло из Jira раньше, а потом в Jira его очистили (`syncedStartDate === true`, а в новом ответе `undefined`) — очищать дату и снимать флаг; если дата была задана локально пользователем (`syncedStartDate !== true`), а в Jira поля нет — **не затирать** пользовательскую дату;
+     - если в Jira появилось значение — оно перезаписывает локальное и выставляет флаг `synced*`.
 
-- [x] **Устранить потерю `inlineNote` в `src/components/NodePropsDrawer.tsx`.** Хранить черновик и флаг несохранённых изменений в ref и сбрасывать (flush) текст при `onBlur`, при переключении `node.id` и при размонтировании компонента вместо молчаливого `clearTimeout`.
-
-- [x] **Починить реактивность кнопки «Ссылка» и гонку чекбоксов в редакторе.**
-  1. В `src/components/WysiwygEditor.tsx` заменить `editor.isActive('link')` в рендере на реактивное значение из `toolbarState` (`useEditorState`).
-  2. В `src/components/EditorPage.tsx` в `onToggleTask` (режим `split`) отменять отложенный таймер `timer.current`, обновлять `draftRef.current = next` и сбрасывать `dirty.current = false` перед `updateDocContent(doc.id, next)`, чтобы дебаунс или `flush()` не откатывали переключённый чекбокс.
-
-- [x] **Перевести `CalendarPopover` и `row-palette` на `createPortal` в `document.body`.** Вынести общую логику позиционирования поповера от `anchor.getBoundingClientRect()` (переворот у правого и нижнего краёв, обновление при `scroll` и `resize`, закрытие по клику снаружи и `Escape`) и применить её в `src/components/CalendarPopover.tsx` и палитре цвета в `src/components/TreeRow.tsx`. Проверить на скриншотах и в `scripts/e2e-calendar.mjs`, что поповеры не обрезаются у границ панели и при прокрутке.
+- [x] **Запретить ручное переопределение полей, подтянутых из Jira (`NodePropsDrawer.tsx`, `TreeRow.tsx`).**
+  1. В `src/components/NodePropsDrawer.tsx`:
+     - для узла с `jiraIssue`: статус только для чтения — кнопки `disabled`, показать подпись с оригинальным `remoteStatusName` из Jira;
+     - для `startDate` (при `jiraIssue?.syncedStartDate`) и `dueDate` (при `jiraIssue?.syncedDueDate`): `DateField` только для чтения (`disabled` / `readOnly`, без кнопки календаря, с подсказкой «Из Jira»).
+  2. В `src/components/TreeRow.tsx`:
+     - для узла с `jiraIssue`: отключить переключение статуса по клику на точку статуса (курсор `default`, без обработчика) и показывать в `title` оригинальный статус из Jira (например, «В работе (Jira: Code Review)»).
+  3. Добавить переводы подсказок в оба словаря `src/lib/i18n.ts` и стили для read-only полей в `src/styles/main.css`.
 
 ---
 
-## Этап 4. Гигиена кода и мелкие недочёты интерфейса
+## Этап 3. Тесты, проверки, скриншоты и документация
 
-- [x] **Починить сброс иконки в `InboxRow` и фокус поиска в `Toolbar`.**
-  1. В `src/components/InboxPanel.tsx` (`InboxRow`) сбрасывать состояние `failed` при изменении `tab.favIconUrl` (аналогично `Favicon` в `TreeRow.tsx`).
-  2. В `src/components/Toolbar.tsx` фокусировать поле поиска только по явному действию пользователя (нажатие `/` или открытие панели фильтра), а не при каждом начальном монтировании панели с сохранённым `settings.showFilter === true`.
+- [x] **Покрыть все изменения тестами.**
+  1. Unit-тесты в `tests/jira.test.ts`: обнаружение `Start date` / `End date` / `Flagged` через `/rest/api/2/field`, приоритет `duedate` и `End date`, сохранение локальной `startDate` при пустом поле в Jira, очистка ранее подтянутой даты при её удалении в Jira, маппинг статусов (`new`, `indeterminate`, `done`, `Blocked`, `Flagged`, русские названия).
+  2. Unit-тесты в `tests/i18n.test.ts` (паритет словарей) и проверка поведения `DEFAULT_SETTINGS` / бэкапа.
+  3. E2E-проверки в `scripts/`: повторный клик по «Пространствам» и «Настройкам» закрывает меню, отсутствие кнопки «Входящих» в тулбаре, настройка переключения вкладки в «Нераспределённых», read-only статус и даты у Jira-задач.
 
-- [x] **Убрать мёртвый код, дубли и устаревшие ключи словаря.**
-  1. Удалить неиспользуемые `saveOrderForNode` (`src/lib/actions.ts`), `useBoundTabCount` (`src/lib/useData.ts`), `addRootFolder` (`src/components/Toolbar.tsx`), `isFirefoxRuntime` (`src/lib/browser-api.ts`).
-  2. Удалить неиспользуемые ключи переводов из обоих словарей `src/lib/i18n.ts` (`workspace.placement*`, `workspace.container`, `workspace.noContainer`, `workspace.exportBackup`, `workspace.importBackup`, `workspace.confirmDelete`, `tree.dropHere`, `tree.rootDrop`) и проверить `tests/i18n.test.ts`.
-  3. В `src/components/App.tsx` убрать двойной вызов `parseBackup(parsed)` в `handleImportBackup`, обновить устаревший комментарий над `handleExportBackup` (ZIP, не JSON) и добавить `workspaceId` в массив зависимостей `pinActiveTab`.
+- [x] **Прогнать полный цикл проверок и обновить скриншоты.**
+  1. `npm run check`, `npm run deploy`, `npx web-ext lint --source-dir .output/firefox-mv3` (0 ошибок, 6 вендорных предупреждений).
+  2. `npm run e2e` и `npm run e2e:firefox`.
+  3. Переснять `npm run screens` на обоих языках (включая `npm run screens -- --lang=en --out=docs/img`) и посмотреть PNG глазами — тулбар стал чище, меню настроек и карточка свойств Jira-задачи выглядят аккуратно.
 
----
-
-## Этап 5. Проверка, скриншоты и документация
-
-- [x] **Прогнать полный набор автоматических проверок.** Выполнить `npm run check` (`tsc`, все unit-тесты, обе сборки), `npm run deploy`, `npx web-ext lint --source-dir .output/firefox-mv3` (0 ошибок, 6 вендорных предупреждений), `npm run e2e` (все наборы в Chrome) и `npm run e2e:firefox` (включая проверку доступности контейнеров и `navigator.storage.persisted()` в реальном Firefox).
-
-- [x] **Переснять и проверить глазами скриншоты на обоих языках.** Запустить `npm run screens` и при визуальных изменениях обновить витрину `npm run screens -- --lang=en --out=docs/img`, просмотрев PNG глазами (в том числе поповер календаря и палитру цвета внизу прокрученного дерева).
-
-- [x] **Обновить документацию и закрыть задачи.** Актуализировать `docs/ARCHITECTURE.md` (права контейнеров и `action` в Firefox, `navigator.storage.persist()`, устойчивость MV3-слушателей и портальные поповеры) и при необходимости `README.md`; отметить выполненные пункты в `todo.md` отдельным коммитом.
+- [x] **Обновить документацию и отметить задачи.** Актуализировать `README.md` и `docs/ARCHITECTURE.md` (убрана кнопка Inbox, настройка клика в Inbox, поддержка `Start date` / `End date` и статусов Jira, режим только для чтения для подтянутых полей), затем отметить выполненные пункты в `todo.md`.

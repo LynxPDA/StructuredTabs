@@ -1082,16 +1082,15 @@ export function App() {
           syncingJiraIds={syncingJiraIds}
         />
 
-        {settings.showInbox && (
-          <InboxPanel
-            tabs={tabs}
-            boundTabIds={boundTabIds}
-            activeTabId={activeTabId}
-            open={settings.inboxOpen}
-            onToggleOpen={() => void patchSettings({ inboxOpen: !settings.inboxOpen })}
-            onSendToInbox={(nodeIds) => void handleSendToInbox(nodeIds)}
-          />
-        )}
+        <InboxPanel
+          tabs={tabs}
+          boundTabIds={boundTabIds}
+          activeTabId={activeTabId}
+          open={settings.inboxOpen}
+          clickActivates={settings.inboxClickActivates !== false}
+          onToggleOpen={() => void patchSettings({ inboxOpen: !settings.inboxOpen })}
+          onSendToInbox={(nodeIds) => void handleSendToInbox(nodeIds)}
+        />
       </main>
 
       <Notice text={notice} onDismiss={() => setNotice(null)} />

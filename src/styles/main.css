@@ -765,6 +765,16 @@ button {
   background: var(--ok);
 }
 
+/* A synced status is an indicator, not a toggle: the dot keeps its colour and
+   loses the pointer that promised a click. */
+.row-status.is-locked {
+  cursor: default;
+}
+
+.tree-row:hover .row-status.is-locked {
+  border-color: transparent;
+}
+
 /*
  * The empty state fills the column, but only its frame stretches.
  *
@@ -1878,6 +1888,49 @@ button {
 
 .props-date.is-invalid {
   border-color: var(--danger);
+}
+
+/*
+ * A date that came from Jira is shown, not edited.
+ *
+ * It keeps the field's footprint so the pair of dates still lines up, but drops
+ * the frame and the caret: the caption in the `title` says where the value comes
+ * from, and there is no control to type into and lose the edit on the next sync.
+ */
+.props-date.is-locked {
+  border-color: transparent;
+  background: transparent;
+  padding-left: 0;
+}
+
+.props-input--locked {
+  display: flex;
+  align-items: center;
+  min-height: 18px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+
+/* The real Jira status beside the local dot: the four local states are coarser
+   than a workflow, so the exact column is named next to them. */
+.props-jira__status {
+  color: var(--fg-faint);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.props-segments--locked {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.props-segments--locked .props-segment {
+  cursor: default;
 }
 
 /* The wrapper owns the frame now, so the input inside must not repeat it. */

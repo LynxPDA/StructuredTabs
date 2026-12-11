@@ -65,6 +65,16 @@ export interface JiraIssueMeta {
   folderNodeId: string;
   remoteStatusName?: string;
   remoteStatusCategory?: string;
+  /**
+   * The date in the row came from Jira and cannot be edited in the panel.
+   *
+   * Only set while Jira actually holds a value: an empty field in Jira leaves
+   * the local date editable, and a date Jira later clears becomes editable again.
+   * Optional, so a backup written before these flags existed still parses and
+   * the format version does not move.
+   */
+  syncedStartDate?: boolean;
+  syncedDueDate?: boolean;
 }
 
 export interface TreeNode {
@@ -167,9 +177,25 @@ export interface Settings {
   language: LanguageSetting;
   /** Ask before deleting a row; deleting a large branch can be immediate. */
   confirmDelete: boolean;
-  showInbox: boolean;
+  /**
+   * Whether the Inbox panel sits at the bottom of the tree at all.
+   *
+   * Kept as an optional legacy field: the toolbar button that used to switch it
+   * was removed in favour of the panel's own collapsible header, but a profile or
+   * a backup written by an older version still carries the key.
+   */
+  showInbox?: boolean;
   autoBindOnRestore: boolean;
   inboxOpen: boolean;
+  /**
+   * Whether an ordinary click on an Inbox row switches to that browser tab.
+   *
+   * On by default: the list is where an unsorted tab is found again. Turning it
+   * off makes the row select-only, which is what a user who files tabs in bulk
+   * wants — a click that jumps to another page loses the place they were at.
+   * Modified clicks (Ctrl, Cmd, Shift) only ever paint the selection.
+   */
+  inboxClickActivates: boolean;
   /**
    * Where a tab opened from a structured tab lands:
    * - `child`   — nested under the tab it was opened from (default)
@@ -192,9 +218,9 @@ export const DEFAULT_SETTINGS: Settings = {
   activeWorkspaceId: null,
   language: 'auto',
   confirmDelete: true,
-  showInbox: true,
   autoBindOnRestore: true,
   inboxOpen: true,
+  inboxClickActivates: true,
   newTabPlacement: 'child',
   showFilter: false,
   editorMode: 'wysiwyg',

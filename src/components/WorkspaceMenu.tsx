@@ -15,6 +15,14 @@ import type { Workspace } from '@/lib/types';
 export interface WorkspaceMenuProps {
   workspaces: Workspace[];
   activeWorkspace: Workspace | undefined;
+  /**
+   * The button that opened this menu.
+   *
+   * Clicks inside it must not close the menu from `document`: the button's own
+   * `onClick` is the toggle, and a `mousedown` that closed first made the
+   * following `click` reopen the menu — it never shut.
+   */
+  anchorRef?: React.RefObject<HTMLElement | null>;
   onSwitch: (id: string) => void;
   onCreate: () => void;
   onRename: (name: string) => void;
@@ -31,6 +39,7 @@ export function WorkspaceMenu(props: WorkspaceMenuProps) {
   const {
     workspaces,
     activeWorkspace,
+    anchorRef,
     onSwitch,
     onCreate,
     onRename,
@@ -56,7 +65,11 @@ export function WorkspaceMenu(props: WorkspaceMenuProps) {
   // closed menu and toggles it open instead of closing it twice.
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) onClose();
+      const target = event.target as Node;
+      if (menuRef.current?.contains(target)) return;
+      // The anchor toggles on `click`; closing here first would reopen it.
+      if (anchorRef?.current?.contains(target)) return;
+      onClose();
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
@@ -67,7 +80,7 @@ export function WorkspaceMenu(props: WorkspaceMenuProps) {
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('keydown', onKey);
     };
-  }, [onClose]);
+  }, [anchorRef, onClose]);
 
   /** Runs an action and closes the menu, the way every item behaves. */
   const run = (action: () => void) => () => {

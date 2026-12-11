@@ -581,11 +581,32 @@ export function TreeRow(props: TreeRowProps) {
         */}
         <button
           type="button"
-          className={`row-status${node.status ? ` row-status--${node.status}` : ''}`}
-          title={node.status ? t(`status.${node.status}`) : t('tree.setStatus')}
-          aria-label={node.status ? t(`status.${node.status}`) : t('tree.setStatus')}
+          className={`row-status${node.status ? ` row-status--${node.status}` : ''}${
+            node.jiraIssue ? ' is-locked' : ''
+          }`}
+          /*
+           * A synced issue takes its status from Jira, so the dot is an indicator
+           * rather than a control. It stays on screen — the colour is the point —
+           * and names the real Jira status instead of pretending to be a toggle.
+           */
+          title={
+            node.jiraIssue?.remoteStatusName
+              ? t('props.statusFromJira', { status: node.jiraIssue.remoteStatusName })
+              : node.status
+                ? t(`status.${node.status}`)
+                : t('tree.setStatus')
+          }
+          aria-label={
+            node.jiraIssue?.remoteStatusName
+              ? t('props.statusFromJira', { status: node.jiraIssue.remoteStatusName })
+              : node.status
+                ? t(`status.${node.status}`)
+                : t('tree.setStatus')
+          }
+          aria-disabled={node.jiraIssue ? true : undefined}
           onClick={(event) => {
             event.stopPropagation();
+            if (node.jiraIssue) return;
             const index = node.status ? STATUS_ORDER.indexOf(node.status) : -1;
             onToggleStatus(node, STATUS_ORDER[index + 1]);
           }}

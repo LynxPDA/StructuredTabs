@@ -40,6 +40,18 @@ export interface JiraIssue {
   statusCategory: 'new' | 'indeterminate' | 'done' | string;
   labels: string[];
   dueDate?: string;
+  /** Start of the work, when the installation has such a field. */
+  startDate?: string;
+  /**
+   * End of the work from a `Target end` / `End date` field.
+   *
+   * A separate value from `dueDate` on purpose: `duedate` is the field Jira
+   * itself calls the deadline and wins whenever both exist. Only the client sees
+   * both, so the precedence is decided in one place.
+   */
+  endDate?: string;
+  /** The issue carries Jira's "Flagged" marker, which is how a block is shown. */
+  flagged?: boolean;
   issueType?: string;
   priority?: string;
   assignee?: string;
@@ -61,6 +73,122 @@ const FIELDS = [
   'priority',
   'assignee',
 ];
+
+/**
+ * Custom fields that hold more than `duedate` does, found by name.
+ *
+ * Jira Server/DC has no built-in start or end date: both are custom fields, and
+ * their numeric ids differ per installation (`customfield_10901` here,
+ * `customfield_10061` there). Only `/rest/api/2/field` names them, so the ids are
+ * discovered once per connection and cached.
+ */
+export interface JiraDateFields {
+  /** Custom field holding the work start, when one exists. */
+  start?: string;
+  /** Custom field holding the work end, when one exists. */
+  end?: string;
+  /** The "Flagged" checkbox field; its presence is what marks a block. */
+  flagged?: string;
+}
+
+/**
+ * Name fragments that identify the interesting custom fields.
+ *
+ * Installations are not consistent: a stock Server calls them `Start date` and
+ * `End date`, Jira Plans ships `Target start` and `Target end`, and a localized
+ * instance uses its own language. Matching is done on the lowercased name and
+ * limited to date-ish field types, so `Sprint end (reminder)` text field is not
+ * mistaken for the end date.
+ */
+const START_NAMES = ['start date', 'target start', 'date de d\u00e9but', '\u0434\u0430\u0442\u0430 \u043d\u0430\u0447\u0430\u043b\u0430'];
+const END_NAMES = ['end date', 'target end', 'due date', 'date de fin', '\u0434\u0430\u0442\u0430 \u043e\u043a\u043e\u043d\u0447\u0430\u043d\u0438\u044f'];
+
+interface RawField {
+  id?: string;
+  name?: string;
+  schema?: { type?: string; custom?: string };
+}
+
+/** True when a field's schema stores a calendar day (not a timestamp or text). */
+function isDateField(field: RawField): boolean {
+  const type = field.schema?.type ?? '';
+  return type === 'date' || type === 'datetime';
+}
+
+/** True when the field is the multicheckbox Jira uses for "Flagged". */
+function isFlagField(field: RawField): boolean {
+  const custom = field.schema?.custom ?? '';
+  return custom.includes('multicheckboxes') || custom.includes('multiselect');
+}
+
+/**
+ * Picks the date and flag fields out of `/rest/api/2/field`.
+ *
+ * The first match wins and the three results are independent: an installation
+ * with only an end date still gets `end`. `duedate` is never replaced — it is a
+ * system field with a stable id, so a custom field that happens to be called
+ * "Due date" only fills in when the real one is empty.
+ */
+export function pickDateFields(fields: readonly RawField[]): JiraDateFields {
+  const result: JiraDateFields = {};
+  for (const field of fields) {
+    const id = field.id;
+    if (!id?.startsWith('customfield_')) continue;
+    const name = (field.name ?? '').toLowerCase();
+    if (isDateField(field)) {
+      if (!result.start && START_NAMES.some((needle) => name.includes(needle))) result.start = id;
+      else if (!result.end && END_NAMES.some((needle) => name.includes(needle))) result.end = id;
+      continue;
+    }
+    // The flag field carries the word "Flagged" in every locale Jira ships.
+    if (!result.flagged && isFlagField(field) && name.includes('flag')) result.flagged = id;
+  }
+  return result;
+}
+
+/** Cache per installation: the field list does not change between refreshes. */
+const fieldCache = new Map<string, JiraDateFields>();
+
+/**
+ * Discovers the custom date fields of one installation, once.
+ *
+ * A failure is not fatal: the refresh continues with `duedate` alone, which is
+ * all a stock installation has anyway. The empty result is cached too, so a
+ * server that refuses `/field` is asked once per session rather than on every
+ * refresh.
+ */
+export async function discoverDateFields(
+  connection: JiraConnection,
+  fetchImpl: typeof fetch = fetch,
+): Promise<JiraDateFields> {
+  const cacheKey = normalizeBaseUrl(connection.baseUrl);
+  const cached = fieldCache.get(cacheKey);
+  if (cached) return cached;
+  const result = await jiraRequest(connection, '/rest/api/2/field', {}, fetchImpl);
+  const picked = result.ok && Array.isArray(result.value)
+    ? pickDateFields(result.value as RawField[])
+    : {};
+  fieldCache.set(cacheKey, picked);
+  return picked;
+}
+
+/** Clears the discovered field list; tests and a changed connection use it. */
+export function clearFieldCache(): void {
+  fieldCache.clear();
+}
+
+/**
+ * Normalises a Jira date to `YYYY-MM-DD`.
+ *
+ * `duedate` is already a calendar day, but custom date fields may come back as
+ * a timestamp (`2026-02-01T00:00:00.000+0300`), and a stored timestamp would
+ * shift the day across time zones.
+ */
+export function toIsoDay(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(raw.trim());
+  return match ? match[1] : undefined;
+}
 
 export function normalizeBaseUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -220,8 +348,18 @@ export async function jiraSearch(
   jql: string,
   maxResults: number,
   fetchImpl: typeof fetch = fetch,
+  dateFields: JiraDateFields = {},
 ): Promise<JiraResult<JiraIssue[]>> {
-  const body = { jql, maxResults, fields: FIELDS };
+  /*
+   * The custom date ids are only known after `/field` has been read, so they are
+   * appended here rather than to the module constant. Asking for a field that
+   * does not exist is an error in Jira, hence the conditional spread.
+   */
+  const extra = [dateFields.start, dateFields.end, dateFields.flagged].filter(
+    (id): id is string => Boolean(id),
+  );
+  const fields = extra.length ? [...FIELDS, ...extra] : FIELDS;
+  const body = { jql, maxResults, fields };
   let result = await jiraRequest(connection, '/rest/api/2/search', {
     method: 'POST',
     body,
@@ -240,12 +378,15 @@ export async function jiraSearch(
 
   const payload = result.value as { issues?: unknown[] } | null;
   const issues = Array.isArray(payload?.issues) ? payload.issues : [];
-  return { ok: true, value: issues.map((raw) => toIssue(raw, connection.baseUrl)) };
+  return {
+    ok: true,
+    value: issues.map((raw) => toIssue(raw, connection.baseUrl, dateFields)),
+  };
 }
 
 interface RawIssue {
   key?: string;
-  fields?: {
+  fields?: Record<string, unknown> & {
     summary?: string;
     status?: { name?: string; statusCategory?: { key?: string } };
     labels?: string[];
@@ -256,18 +397,46 @@ interface RawIssue {
   };
 }
 
+/** True when a `Flagged` field value means the issue is actually flagged. */
+function isFlagged(raw: unknown): boolean {
+  if (raw === true) return true;
+  if (typeof raw === 'string') return raw.trim().length > 0;
+  if (Array.isArray(raw)) {
+    // Jira answers `[{"value": "Impediment"}]` for the multicheckbox field.
+    return raw.some((entry) => {
+      if (typeof entry === 'string') return entry.trim().length > 0;
+      const value = (entry as { value?: unknown } | null)?.value;
+      return typeof value === 'string' && value.trim().length > 0;
+    });
+  }
+  return false;
+}
+
 /** Converts one API issue into the shape the tree stores. */
-export function toIssue(raw: unknown, baseUrl: string): JiraIssue {
+export function toIssue(
+  raw: unknown,
+  baseUrl: string,
+  dateFields: JiraDateFields = {},
+): JiraIssue {
   const issue = (raw ?? {}) as RawIssue;
   const fields = issue.fields ?? {};
   const key = issue.key ?? '';
+  /*
+   * `duedate` is the deadline Jira itself shows and wins whenever it is set. A
+   * `Target end` custom field is a plan's window, not the deadline, so it only
+   * fills in for an issue whose due date is empty.
+   */
+  const dueDate = toIsoDay(fields.duedate) ?? (dateFields.end ? toIsoDay(fields[dateFields.end]) : undefined);
   return {
     key,
     summary: fields.summary ?? key,
     statusName: fields.status?.name ?? '',
     statusCategory: fields.status?.statusCategory?.key ?? 'new',
     labels: Array.isArray(fields.labels) ? fields.labels : [],
-    dueDate: fields.duedate ?? undefined,
+    dueDate,
+    startDate: dateFields.start ? toIsoDay(fields[dateFields.start]) : undefined,
+    endDate: dateFields.end ? toIsoDay(fields[dateFields.end]) : undefined,
+    flagged: dateFields.flagged ? isFlagged(fields[dateFields.flagged]) : false,
     issueType: fields.issuetype?.name,
     priority: fields.priority?.name,
     assignee: fields.assignee?.displayName ?? undefined,

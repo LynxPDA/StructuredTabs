@@ -32,6 +32,7 @@ const ALL = [
   'lifecycle',
   'row-gestures',
   'polish',
+  'menus',
 ];
 
 const args = process.argv.slice(2);

@@ -37,9 +37,17 @@ function DateField(props: {
   value: string | undefined;
   label: string;
   overdue?: boolean;
+  /**
+   * The value came from Jira and cannot be edited here.
+   *
+   * A field the user could type into would silently lose the edit on the next
+   * refresh, so it is rendered as plain text with a caption instead of a control
+   * that accepts input and throws it away.
+   */
+  locked?: boolean;
   onChange: (value: string | undefined) => void;
 }) {
-  const { value, label, overdue, onChange } = props;
+  const { value, label, overdue, locked, onChange } = props;
   const [draft, setDraft] = useState(formatIsoDate(value));
   const [invalid, setInvalid] = useState(false);
   const [open, setOpen] = useState(false);
@@ -72,9 +80,25 @@ function DateField(props: {
 
   return (
     <div
-      className={`props-date${overdue ? ' is-overdue' : ''}${invalid ? ' is-invalid' : ''}`}
+      className={`props-date${overdue ? ' is-overdue' : ''}${invalid ? ' is-invalid' : ''}${
+        locked ? ' is-locked' : ''
+      }`}
     >
-      <input
+      {locked ? (
+        /*
+         * Plain text, not a disabled input: a disabled field is still a field,
+         * and the caption is where the reason lives. The calendar button is gone
+         * as well, because a picker that refuses every day is worse than none.
+         */
+        <span
+          className="props-input props-input--date props-input--locked"
+          title={t('props.fromJira', { label })}
+        >
+          {formatIsoDate(value) || '\u2014'}
+        </span>
+      ) : (
+        <>
+          <input
         className="props-input props-input--date"
         value={draft}
         placeholder={t('props.datePlaceholder')}
@@ -118,6 +142,8 @@ function DateField(props: {
       >
         <Icon name="calendar" size={11} />
       </button>
+        </>
+      )}
       {open && (
         <CalendarPopover
           anchor={pickRef.current}
@@ -283,18 +309,40 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
 
       <div className="props-row">
         <span className="props-label">{t('props.status')}</span>
-        <div className="props-segments">
-          {STATUS_ORDER.map((status) => (
-            <button
-              key={status}
-              type="button"
-              className={`props-segment${node.status === status ? ' is-on' : ''}`}
-              onClick={() => onPatch({ status: node.status === status ? undefined : status })}
-            >
-              {t(`status.${status}`)}
-            </button>
-          ))}
-        </div>
+        {/*
+          A synced issue follows Jira: its status is the board's, and a local
+          override would either be overwritten by the next refresh or quietly
+          disagree with where the work actually is. The row shows the same four
+          dots as its neighbours, with the real Jira status named beside them.
+        */}
+        {node.jiraIssue ? (
+          <div className="props-segments props-segments--locked">
+            <span className={`props-segment is-on props-segment--${node.status ?? 'todo'}`}>
+              {node.status ? t(`status.${node.status}`) : t('status.todo')}
+            </span>
+            {node.jiraIssue.remoteStatusName && (
+              <span
+                className="props-jira__status"
+                title={t('props.statusFromJira', { status: node.jiraIssue.remoteStatusName })}
+              >
+                {node.jiraIssue.remoteStatusName}
+              </span>
+            )}
+          </div>
+        ) : (
+          <div className="props-segments">
+            {STATUS_ORDER.map((status) => (
+              <button
+                key={status}
+                type="button"
+                className={`props-segment${node.status === status ? ' is-on' : ''}`}
+                onClick={() => onPatch({ status: node.status === status ? undefined : status })}
+              >
+                {t(`status.${status}`)}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="props-row">
@@ -303,6 +351,7 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
           <DateField
             value={node.startDate}
             label={t('props.start')}
+            locked={node.jiraIssue?.syncedStartDate === true}
             onChange={(value) => onPatch({ startDate: value })}
           />
           <span className="props-dash">→</span>
@@ -310,6 +359,7 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
             value={node.dueDate}
             label={t('props.due')}
             overdue={overdue}
+            locked={node.jiraIssue?.syncedDueDate === true}
             onChange={(value) => onPatch({ dueDate: value })}
           />
         </div>

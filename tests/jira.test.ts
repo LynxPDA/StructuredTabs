@@ -500,7 +500,13 @@ describe('syncJiraFolder', () => {
     expect(rows.slice(1).map((node) => node.jiraIssue?.key)).toEqual(['AT-2', 'AT-1']);
   });
 
-  it('does not clear a local blocked status on a status move', async () => {
+  /*
+   * The status of a synced row is read-only in the panel, so a refresh always
+   * follows Jira. The old rule kept a hand-set `blocked` across refreshes; that
+   * edit can no longer be made, and keeping the rule only meant a row could drift
+   * away from the board it mirrors.
+   */
+  it('follows Jira even when the row once carried a local status', async () => {
     const folderId = await jiraFolder();
     await sync.syncJiraFolder(
       folderId,
@@ -515,7 +521,7 @@ describe('syncJiraFolder', () => {
       vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
     );
 
-    expect((await db.nodes.get(node!.id))?.status).toBe('blocked');
+    expect((await db.nodes.get(node!.id))?.status).toBe('in_progress');
   });
 
   it('records the error on the folder and leaves children untouched', async () => {
@@ -541,6 +547,106 @@ describe('syncJiraFolder', () => {
   });
 });
 
+describe('custom date fields', () => {
+  /*
+   * Jira Server has no built-in start or end date: both are custom fields whose
+   * numeric ids differ per installation. Only `/rest/api/2/field` names them, so
+   * the ids are discovered rather than hard-coded.
+   */
+  it('finds the start, end and flag fields by name', () => {
+    const fields = [
+      { id: 'summary', name: 'Summary', schema: { type: 'string' } },
+      { id: 'customfield_1', name: 'Start date', schema: { type: 'date', custom: 'datepicker' } },
+      { id: 'customfield_2', name: 'Target end', schema: { type: 'datetime' } },
+      { id: 'customfield_3', name: 'Flagged', schema: { type: 'array', custom: 'multicheckboxes' } },
+      { id: 'customfield_4', name: 'Sprint end reminder', schema: { type: 'string' } },
+    ];
+    expect(client.pickDateFields(fields)).toEqual({
+      start: 'customfield_1',
+      end: 'customfield_2',
+      flagged: 'customfield_3',
+    });
+  });
+
+  it('ignores a text field that merely has a date-ish name', () => {
+    const fields = [
+      { id: 'customfield_9', name: 'End date notes', schema: { type: 'string' } },
+    ];
+    expect(client.pickDateFields(fields).end).toBeUndefined();
+  });
+
+  it('accepts a localized name', () => {
+    const fields = [
+      { id: 'customfield_7', name: 'Дата начала', schema: { type: 'date' } },
+      { id: 'customfield_8', name: 'Дата окончания', schema: { type: 'date' } },
+    ];
+    expect(client.pickDateFields(fields)).toMatchObject({
+      start: 'customfield_7',
+      end: 'customfield_8',
+    });
+  });
+
+  it('normalises a timestamp to a calendar day', () => {
+    expect(client.toIsoDay('2026-02-01T00:00:00.000+0300')).toBe('2026-02-01');
+    expect(client.toIsoDay('2026-02-01')).toBe('2026-02-01');
+    expect(client.toIsoDay(null)).toBeUndefined();
+    expect(client.toIsoDay('not a date')).toBeUndefined();
+  });
+
+  it('prefers duedate over a custom end date', () => {
+    const parsed = client.toIssue(
+      {
+        key: 'AT-1',
+        fields: { duedate: '2026-02-01', customfield_2: '2026-03-01T00:00:00.000+0300' },
+      },
+      'https://jira.example.com',
+      { end: 'customfield_2' },
+    );
+    expect(parsed.dueDate).toBe('2026-02-01');
+    expect(parsed.endDate).toBe('2026-03-01');
+  });
+
+  it('falls back to the end date when duedate is empty', () => {
+    const parsed = client.toIssue(
+      { key: 'AT-1', fields: { duedate: null, customfield_2: '2026-03-01' } },
+      'https://jira.example.com',
+      { end: 'customfield_2' },
+    );
+    expect(parsed.dueDate).toBe('2026-03-01');
+  });
+
+  it('reads the flagged marker in either shape Jira returns', () => {
+    const base = { key: 'AT-1' };
+    const withArray = client.toIssue(
+      { ...base, fields: { customfield_3: [{ value: 'Impediment' }] } },
+      'https://jira.example.com',
+      { flagged: 'customfield_3' },
+    );
+    const withEmpty = client.toIssue(
+      { ...base, fields: { customfield_3: [] } },
+      'https://jira.example.com',
+      { flagged: 'customfield_3' },
+    );
+    expect(withArray.flagged).toBe(true);
+    expect(withEmpty.flagged).toBe(false);
+  });
+
+  it('asks for the discovered custom fields in the search', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: { body?: string }) => {
+      const body = init?.body ? JSON.parse(init.body) : {};
+      return jsonResponse({ issues: [], echoed: body.fields });
+    });
+    await client.jiraSearch(CONNECTION, 'project = X', 10, fetchMock as never, {
+      start: 'customfield_1',
+      end: 'customfield_2',
+    });
+    const body = JSON.parse((fetchMock.mock.calls[0]?.[1] as { body: string }).body);
+    expect(body.fields).toContain('customfield_1');
+    expect(body.fields).toContain('customfield_2');
+    expect(body.fields).toContain('duedate');
+  });
+});
+
 describe('statusFromIssue', () => {
   it('maps the three categories', () => {
     const base = { key: 'X', summary: '', statusName: '', labels: [], url: '' };
@@ -549,12 +655,39 @@ describe('statusFromIssue', () => {
     expect(sync.statusFromIssue({ ...base, statusCategory: 'done' })).toBe('done');
   });
 
-  it('keeps a local blocked until done', () => {
-    const base = { key: 'X', summary: '', statusName: '', labels: [], url: '' };
-    expect(sync.statusFromIssue({ ...base, statusCategory: 'indeterminate' }, 'blocked')).toBe(
+  /*
+   * Jira has no `blocked` category: a block is a workflow status name or the
+   * `Flagged` marker. Checking the category first put every blocked issue into
+   * `in_progress`, and the red dot never appeared.
+   */
+  it('reads a blocking status name as blocked', () => {
+    const base = { key: 'X', summary: '', labels: [], url: '' };
+    for (const statusName of ['Blocked', 'On Hold', 'Impeded', 'Заблокировано', 'На паузе']) {
+      expect(
+        sync.statusFromIssue({ ...base, statusName, statusCategory: 'indeterminate' }),
+        statusName,
+      ).toBe('blocked');
+    }
+  });
+
+  it('reads the Flagged marker as blocked regardless of the status name', () => {
+    const base = { key: 'X', summary: '', statusName: 'In Progress', labels: [], url: '' };
+    expect(sync.statusFromIssue({ ...base, statusCategory: 'indeterminate', flagged: true })).toBe(
       'blocked',
     );
-    expect(sync.statusFromIssue({ ...base, statusCategory: 'done' }, 'blocked')).toBe('done');
+  });
+
+  it('lets done win over a stale blocking name', () => {
+    const base = { key: 'X', summary: '', labels: [], url: '', statusName: 'Blocked' };
+    // A closed issue is not blocked any more, whatever the old name says.
+    expect(sync.statusFromIssue({ ...base, statusCategory: 'done' })).toBe('done');
+  });
+
+  it('does not mistake a normal name for a block', () => {
+    const base = { key: 'X', summary: '', labels: [], url: '', statusCategory: 'indeterminate' };
+    for (const statusName of ['In Progress', 'Code Review', 'В работе', 'На проверке']) {
+      expect(sync.statusFromIssue({ ...base, statusName }), statusName).toBe('in_progress');
+    }
   });
 });
 
@@ -693,6 +826,60 @@ describe('syncJiraFolder edge cases', () => {
     );
 
     expect((await db.nodes.get(row!.id))?.status).toBe('todo');
+  });
+
+  /*
+   * A date Jira does not hold belongs to the user: a manual start date on a task
+   * whose Jira start field is empty must survive every refresh. Only a date that
+   * *was* synced and has since been emptied in Jira is cleared.
+   */
+  it('keeps a local date that Jira does not hold', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1', { duedate: null })] })) as never,
+    );
+    const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
+    await db.nodes.update(row!.id, { startDate: '2026-01-05', dueDate: '2026-01-09' });
+
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1', { duedate: null })] })) as never,
+    );
+
+    const after = await db.nodes.get(row!.id);
+    expect(after?.startDate).toBe('2026-01-05');
+    expect(after?.dueDate).toBe('2026-01-09');
+  });
+
+  it('makes a synced due date read-only and takes it from Jira', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+    const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
+    expect(row?.jiraIssue?.syncedDueDate).toBe(true);
+    expect(row?.dueDate).toBe('2026-02-01');
+  });
+
+  it('releases the lock once Jira empties the date', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+    const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
+    expect(row?.jiraIssue?.syncedDueDate).toBe(true);
+
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1', { duedate: null })] })) as never,
+    );
+
+    const after = await db.nodes.get(row!.id);
+    expect(after?.dueDate).toBeUndefined();
+    expect(after?.jiraIssue?.syncedDueDate).toBeUndefined();
   });
 
   it('clears a due date that was removed in Jira', async () => {
