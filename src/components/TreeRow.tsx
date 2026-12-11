@@ -581,14 +581,20 @@ export function TreeRow(props: TreeRowProps) {
         */}
         <button
           type="button"
-          className={`row-status${node.status ? ` row-status--${node.status}` : ''}${
-            node.jiraIssue ? ' is-locked' : ''
-          }`}
           /*
-           * A synced issue takes its status from Jira, so the dot is an indicator
-           * rather than a control. It stays on screen — the colour is the point —
-           * and names the real Jira status instead of pretending to be a toggle.
+           * A synced issue takes its colour from Jira's own status category, so
+           * 260 workflow columns need no table of ours; the four local states
+           * cover everything else. It is an indicator, not a control: the dot
+           * stays on screen because the colour is the point, but the click that
+           * used to cycle the status is dropped.
            */
+          className={`row-status${
+            node.jiraIssue
+              ? ` row-status--jira-${node.jiraIssue.remoteStatusColor ?? 'gray'}`
+              : node.status
+                ? ` row-status--${node.status}`
+                : ''
+          }${node.jiraIssue ? ' is-locked' : ''}`}
           title={
             node.jiraIssue?.remoteStatusName
               ? t('props.statusFromJira', { status: node.jiraIssue.remoteStatusName })

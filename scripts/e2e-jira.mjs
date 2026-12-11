@@ -32,9 +32,11 @@ const server = http.createServer((req, res) => {
           key: 'AT-1',
           fields: {
             summary: 'Проверить синхронизацию',
-            status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } },
+            status: {
+              name: 'In Progress',
+              statusCategory: { key: 'indeterminate', colorName: 'inprogress' },
+            },
             labels: ['e2e'],
-            duedate: '2026-03-01',
             issuetype: { name: 'Task' },
             priority: { name: 'High' },
             assignee: { displayName: 'Тестер' },
@@ -312,8 +314,13 @@ try {
               url: 'https://jira.example.com/browse/AT-1',
               tabState: 'saved',
               lockUrl: true,
-              status: 'todo',
-              jiraIssue: { key: 'AT-1', folderNodeId: folder.id },
+              status: 'in_progress',
+              jiraIssue: {
+                key: 'AT-1',
+                folderNodeId: folder.id,
+                remoteStatusName: 'In Progress',
+                remoteStatusColor: 'blue',
+              },
             });
             put('a9', { type: 'doc', title: 'Заметка под блоком' });
             tx.oncomplete = () => resolve(true);
@@ -324,6 +331,34 @@ try {
   await panel.reload({ waitUntil: 'networkidle2' });
   await panel.waitForSelector('.tree-row');
   await new Promise((r) => setTimeout(r, 400));
+
+  /*
+   * The dot of a synced row follows Jira's own colour rather than the local four
+   * states: 260 workflow columns cannot be named by four dots, and the category's
+   * colour is what every installation reports. Measured as the painted colour, so
+   * a missing rule cannot pass by having the right class name.
+   */
+  const dot = await panel.evaluate(() => {
+    const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+      r.textContent.includes('AT-1'),
+    );
+    const el = row?.querySelector('.row-status');
+    if (!el) return null;
+    const style = getComputedStyle(el);
+    return {
+      className: el.className,
+      color: style.backgroundColor,
+      cursor: style.cursor,
+      label: el.getAttribute('aria-label'),
+    };
+  });
+  check('a synced row paints the dot in Jira\'s colour', dot?.color === 'rgb(47, 111, 235)', String(dot?.color));
+  check('the synced dot is an indicator, not a toggle', dot?.cursor === 'default', String(dot?.cursor));
+  check(
+    'the dot names the real Jira status',
+    dot?.label === 'Статус в Jira: In Progress',
+    String(dot?.label),
+  );
 
   const block = await panel.evaluate(() => {
     const rows = [...document.querySelectorAll('.tree-row')];

@@ -765,6 +765,30 @@ button {
   background: var(--ok);
 }
 
+/*
+ * A synced row shows the colour Jira gives its status category.
+ *
+ * Four local states cannot name 260 workflow columns, and the category's colour
+ * is the one thing every installation reports the same way — so the dot follows
+ * it instead of a local `status` the mirror also derives. Same five hues as the
+ * card's chip, so both views of one issue agree.
+ */
+.row-status--jira-gray {
+  background: var(--fg-faint);
+}
+.row-status--jira-blue {
+  background: var(--accent);
+}
+.row-status--jira-green {
+  background: var(--ok);
+}
+.row-status--jira-red {
+  background: var(--danger);
+}
+.row-status--jira-yellow {
+  background: var(--warn);
+}
+
 /* A synced status is an indicator, not a toggle: the dot keeps its colour and
    loses the pointer that promised a click. */
 .row-status.is-locked {
@@ -1891,52 +1915,48 @@ button {
 }
 
 /*
- * A date that came from Jira is shown, not edited.
+ * The one read-only chip on a synced row: Jira's own column name, in Jira's own
+ * colour.
  *
- * It keeps the field's footprint so the pair of dates still lines up, but drops
- * the frame and the caret: the caption in the `title` says where the value comes
- * from, and there is no control to type into and lose the edit on the next sync.
+ * It sits alone on the row, because the four local states cannot describe a
+ * workflow of 260 columns — naming the exact column is the whole point. The dot
+ * inside it is the same colour the tree row shows, so card and tree agree.
  */
-.props-date.is-locked {
-  border-color: transparent;
-  background: transparent;
-  padding-left: 0;
-}
-
-/*
- * Overdue still wins over locked.
- *
- * Both classes sit on the same wrapper, and the locked rule above cleared the
- * border — so a synced due date that had already passed lost the one signal that
- * matters most about it. The frame is gone either way; the colour is not.
- */
-.props-date.is-overdue.is-locked {
-  border-color: transparent;
-}
-
-.props-date.is-overdue .props-input--locked {
-  color: var(--danger);
-}
-
-.props-input--locked {
-  display: flex;
+.props-status-chip {
+  display: inline-flex;
   align-items: center;
-  min-height: 18px;
-  border: 0;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
   background: transparent;
   color: var(--fg-dim);
-  font-variant-numeric: tabular-nums;
-  cursor: default;
-}
-
-/* The real Jira status beside the local dot: the four local states are coarser
-   than a workflow, so the exact column is named next to them. */
-.props-jira__status {
-  color: var(--fg-faint);
-  font-size: 10.5px;
+  font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: default;
+}
+
+.props-status-chip .props-dot {
+  background: var(--chip-color, var(--fg-faint));
+}
+
+.props-status-chip--gray {
+  --chip-color: var(--fg-faint);
+}
+.props-status-chip--blue {
+  --chip-color: var(--accent);
+}
+.props-status-chip--green {
+  --chip-color: var(--ok);
+}
+.props-status-chip--red {
+  --chip-color: var(--danger);
+}
+.props-status-chip--yellow {
+  --chip-color: var(--warn);
 }
 
 .props-segments--locked {
@@ -1948,42 +1968,12 @@ button {
   cursor: default;
 }
 
-/* A read-only status row shows the same colour the tree dot has, so the card and
-   the row cannot disagree about what the state is. */
-.props-segment--locked {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  /*
-   * Neutral, not accent. The chip shares `.is-on` with the clickable segments,
-   * and `.is-on` paints accent text on an accent-soft background — which reads as
-   * a pressed button, i.e. as something that accepted a click. A read-only value
-   * has to look like a value.
-   */
-  border-color: var(--border);
-  background: transparent;
-  color: var(--fg-dim);
-}
-
 .props-dot {
   flex: 0 0 auto;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: var(--fg-faint);
-}
-
-.props-dot--todo {
-  background: var(--status-todo);
-}
-.props-dot--in_progress {
-  background: var(--accent);
-}
-.props-dot--blocked {
-  background: var(--danger);
-}
-.props-dot--done {
-  background: var(--ok);
 }
 
 /* The wrapper owns the frame now, so the input inside must not repeat it. */

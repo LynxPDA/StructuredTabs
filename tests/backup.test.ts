@@ -72,6 +72,49 @@ describe('parseBackup', () => {
     expect(parseBackup(valid).nodes).toHaveLength(2);
   });
 
+  /*
+   * The colour read from Jira is display-only and optional, so a file written
+   * before it existed still parses: bumping the format version for a cosmetic
+   * field would reject every older backup for no reason.
+   */
+  it('reads a synced row written before status colours existed', () => {
+    const older = {
+      ...valid,
+      nodes: [
+        ...valid.nodes,
+        {
+          id: 'n3',
+          workspaceId: 'w1',
+          parentId: 'n1',
+          type: 'tab',
+          jiraIssue: { key: 'AT-1', folderNodeId: 'n1', remoteStatusName: 'To Do' },
+        },
+      ],
+    };
+    const parsed = parseBackup(older);
+    expect(parsed.nodes.find((node) => node.id === 'n3')?.jiraIssue?.remoteStatusName).toBe('To Do');
+    expect(parsed.nodes.find((node) => node.id === 'n3')?.jiraIssue?.remoteStatusColor).toBeUndefined();
+  });
+
+  it('keeps a status colour through a round trip', async () => {
+    const workspaceId = await makeWorkspace();
+    const node = await createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'AT-1',
+    });
+    await db.nodes.update(node.id, {
+      status: 'in_progress',
+      jiraIssue: { key: 'AT-1', folderNodeId: node.id, remoteStatusColor: 'yellow' },
+    });
+
+    const backup = await createBackup();
+    expect(backup.nodes.find((row) => row.id === node.id)?.jiraIssue?.remoteStatusColor).toBe(
+      'yellow',
+    );
+  });
+
   it('rejects a non-object', () => {
     expect(() => parseBackup('nope')).toThrow(/объект/);
     expect(() => parseBackup(null)).toThrow(/объект/);

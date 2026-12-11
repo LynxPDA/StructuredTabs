@@ -35,9 +35,11 @@ function issue(key: string, over: Record<string, unknown> = {}) {
     key,
     fields: {
       summary: `Summary ${key}`,
-      status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } },
+      status: {
+        name: 'In Progress',
+        statusCategory: { key: 'indeterminate', colorName: 'inprogress' },
+      },
       labels: ['backend'],
-      duedate: '2026-02-01',
       issuetype: { name: 'Task' },
       priority: { name: 'High' },
       assignee: { displayName: 'Ann' },
@@ -56,12 +58,6 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  /*
-   * The discovered-field cache is module level and keyed by address, so without
-   * this reset the first test to reach `/field` decides what every later test
-   * sees, and a test that never stubs `/field` still gets an answer.
-   */
-  client.clearFieldCache();
   fake.tabs.clear();
   fake.sessionValues.clear();
   await Promise.all([
@@ -255,8 +251,8 @@ describe('jiraSearch', () => {
       key: 'AT-1',
       summary: 'Summary AT-1',
       statusCategory: 'indeterminate',
+      statusColor: 'inprogress',
       labels: ['backend'],
-      dueDate: '2026-02-01',
       url: 'https://jira.example.com/browse/AT-1',
     });
 
@@ -265,6 +261,7 @@ describe('jiraSearch', () => {
     expect(init.method).toBe('POST');
     expect((init.headers as Record<string, string>).Authorization).toBe('Bearer secret-token');
     expect(JSON.parse(String(init.body)).fields).toContain('summary');
+    expect(JSON.parse(String(init.body)).fields).not.toContain('duedate');
   });
 
   it('falls back to GET when the proxy rejects POST', async () => {
@@ -602,96 +599,12 @@ describe('blocked detection', () => {
   });
 });
 
-describe('custom date fields', () => {
-  /*
-   * Jira Server has no built-in start or end date: both are custom fields whose
-   * numeric ids differ per installation. Only `/rest/api/2/field` names them, so
-   * the ids are discovered rather than hard-coded.
-   */
-  it('finds the start, end and flag fields by name', () => {
-    const fields = [
-      { id: 'summary', name: 'Summary', schema: { type: 'string' } },
-      { id: 'customfield_1', name: 'Start date', schema: { type: 'date', custom: 'datepicker' } },
-      { id: 'customfield_2', name: 'Target end', schema: { type: 'datetime' } },
-      { id: 'customfield_3', name: 'Flagged', schema: { type: 'array', custom: 'multicheckboxes' } },
-      { id: 'customfield_4', name: 'Sprint end reminder', schema: { type: 'string' } },
-    ];
-    expect(client.pickDateFields(fields)).toEqual({
-      start: 'customfield_1',
-      end: 'customfield_2',
-      flagged: 'customfield_3',
-    });
-  });
-
-  it('ignores a text field that merely has a date-ish name', () => {
-    const fields = [
-      { id: 'customfield_9', name: 'End date notes', schema: { type: 'string' } },
-    ];
-    expect(client.pickDateFields(fields).end).toBeUndefined();
-  });
-
-  it('accepts a localized name', () => {
-    const fields = [
-      { id: 'customfield_7', name: 'Дата начала', schema: { type: 'date' } },
-      { id: 'customfield_8', name: 'Дата окончания', schema: { type: 'date' } },
-    ];
-    expect(client.pickDateFields(fields)).toMatchObject({
-      start: 'customfield_7',
-      end: 'customfield_8',
-    });
-  });
-
-  it('normalises a timestamp to a calendar day', () => {
-    expect(client.toIsoDay('2026-02-01T00:00:00.000+0300')).toBe('2026-02-01');
-    expect(client.toIsoDay('2026-02-01')).toBe('2026-02-01');
-    expect(client.toIsoDay(null)).toBeUndefined();
-    expect(client.toIsoDay('not a date')).toBeUndefined();
-  });
-
-  it('prefers duedate over a custom end date', () => {
-    const parsed = client.toIssue(
-      {
-        key: 'AT-1',
-        fields: { duedate: '2026-02-01', customfield_2: '2026-03-01T00:00:00.000+0300' },
-      },
-      'https://jira.example.com',
-      { end: 'customfield_2' },
-    );
-    expect(parsed.dueDate).toBe('2026-02-01');
-    expect(parsed.endDate).toBe('2026-03-01');
-  });
-
-  it('falls back to the end date when duedate is empty', () => {
-    const parsed = client.toIssue(
-      { key: 'AT-1', fields: { duedate: null, customfield_2: '2026-03-01' } },
-      'https://jira.example.com',
-      { end: 'customfield_2' },
-    );
-    expect(parsed.dueDate).toBe('2026-03-01');
-  });
-
-  it('reads the flagged marker in either shape Jira returns', () => {
-    const base = { key: 'AT-1' };
-    const withArray = client.toIssue(
-      { ...base, fields: { customfield_3: [{ value: 'Impediment' }] } },
-      'https://jira.example.com',
-      { flagged: 'customfield_3' },
-    );
-    const withEmpty = client.toIssue(
-      { ...base, fields: { customfield_3: [] } },
-      'https://jira.example.com',
-      { flagged: 'customfield_3' },
-    );
-    expect(withArray.flagged).toBe(true);
-    expect(withEmpty.flagged).toBe(false);
-  });
-
-  /*
-   * Older proxies reject POST /search with 405, and the GET fallback used to drop
-   * `fields` entirely: Jira answered with its default field set, which has no
-   * customfield_* in it, so start date, end date and the flag were silently empty
-   * on such an installation with no error to point at.
-   */
+/*
+ * A proxy that rejects POST answers the GET fallback instead. It used to drop
+ * `fields`, so Jira returned its default field set — no status, no labels — and
+ * every row in the block came back bare with nothing to point at.
+ */
+describe('field selection', () => {
   it('keeps the requested fields on the GET fallback', async () => {
     const seen: { url: string; method: string }[] = [];
     const fetchMock = vi.fn(async (url: string, init?: { method?: string }) => {
@@ -699,29 +612,116 @@ describe('custom date fields', () => {
       if ((init?.method ?? 'GET') === 'POST') return jsonResponse({}, 405);
       return jsonResponse({ issues: [] });
     });
-    await client.jiraSearch(CONNECTION, 'project = X', 10, fetchMock as never, {
-      start: 'customfield_1',
-    });
+    await client.jiraSearch(CONNECTION, 'project = X', 10, fetchMock as never);
     const fallback = seen.at(-1);
     expect(fallback?.method).toBe('GET');
-    expect(fallback?.url).toContain('fields=');
-    expect(decodeURIComponent(fallback?.url ?? '')).toContain('customfield_1');
-    expect(decodeURIComponent(fallback?.url ?? '')).toContain('duedate');
+    expect(decodeURIComponent(fallback?.url ?? '')).toContain('status');
   });
 
-  it('asks for the discovered custom fields in the search', async () => {
+  it('asks for the status and never for a date', async () => {
+    const bodies: string[] = [];
     const fetchMock = vi.fn(async (_url: string, init?: { body?: string }) => {
-      const body = init?.body ? JSON.parse(init.body) : {};
-      return jsonResponse({ issues: [], echoed: body.fields });
+      if (init?.body) bodies.push(init.body);
+      return jsonResponse({ issues: [] });
     });
-    await client.jiraSearch(CONNECTION, 'project = X', 10, fetchMock as never, {
-      start: 'customfield_1',
-      end: 'customfield_2',
-    });
-    const body = JSON.parse((fetchMock.mock.calls[0]?.[1] as { body: string }).body);
-    expect(body.fields).toContain('customfield_1');
-    expect(body.fields).toContain('customfield_2');
-    expect(body.fields).toContain('duedate');
+    await client.jiraSearch(CONNECTION, 'project = X', 10, fetchMock as never);
+    const body = JSON.parse(bodies[0] ?? '{}');
+    expect(body.fields).toContain('status');
+    // Jira Server has no universal date field, so none is asked for at all.
+    expect(body.fields).not.toContain('duedate');
+    expect(body.fields.some((f: string) => f.startsWith('customfield_'))).toBe(false);
+  });
+});
+
+describe('status colour', () => {
+  /*
+   * Jira names a status category's colour two different ways depending on the
+   * version: recent installations report `default` / `inprogress` / `success`,
+   * older ones the colour itself — `blue-gray`, `yellow`, `warm-red`. Both have
+   * to be read, or half the on-prem servers show a grey dot for everything.
+   */
+  it('maps both colour naming schemes onto the theme palette', () => {
+    const base = { key: 'X', summary: '', statusName: '', labels: [], url: '' };
+    const modern: [string, string][] = [
+      ['default', 'gray'],
+      ['inprogress', 'blue'],
+      ['success', 'green'],
+      ['removed', 'red'],
+      ['moved', 'red'],
+    ];
+    const legacy: [string, string][] = [
+      ['blue-gray', 'gray'],
+      ['medium-gray', 'gray'],
+      ['yellow', 'yellow'],
+      ['green', 'green'],
+      ['warm-red', 'red'],
+      ['red', 'red'],
+    ];
+    for (const [statusColor, expected] of [...modern, ...legacy]) {
+      expect(
+        sync.statusColorFromIssue({ ...base, statusCategory: 'indeterminate', statusColor }),
+        statusColor,
+      ).toBe(expected);
+    }
+  });
+
+  /*
+   * `colorName` is the category's, not the status's, so a custom column named
+   * "Blocked" still reports `inprogress` from Jira. The name is the only place
+   * the block shows, which is why it is checked before the colour.
+   */
+  it('paints a blocking status red whatever colour Jira reports', () => {
+    const base = { key: 'X', summary: '', labels: [], url: '' };
+    expect(
+      sync.statusColorFromIssue({
+        ...base,
+        statusName: 'Blocked',
+        statusCategory: 'indeterminate',
+        statusColor: 'inprogress',
+      }),
+    ).toBe('red');
+  });
+
+  it('lets done win over a stale blocking name', () => {
+    const base = { key: 'X', summary: '', statusName: 'Blocked', labels: [], url: '' };
+    // A closed issue is not blocked any more, whatever the old name says.
+    expect(
+      sync.statusColorFromIssue({ ...base, statusCategory: 'done', statusColor: 'success' }),
+    ).toBe('green');
+  });
+
+  it('falls back to the category when the colour is missing or unknown', () => {
+    const base = { key: 'X', summary: '', statusName: 'In Progress', labels: [], url: '' };
+    expect(sync.statusColorFromIssue({ ...base, statusCategory: 'indeterminate' })).toBe('blue');
+    expect(
+      sync.statusColorFromIssue({ ...base, statusCategory: 'indeterminate', statusColor: 'purple' }),
+    ).toBe('blue');
+    expect(sync.statusColorFromIssue({ ...base, statusCategory: 'new' })).toBe('gray');
+  });
+
+  it('reads the colour out of a search answer', () => {
+    const parsed = client.toIssue(
+      {
+        key: 'AT-1',
+        fields: {
+          status: { name: 'To Do', statusCategory: { key: 'new', colorName: 'default' } },
+        },
+      },
+      'https://jira.example.com',
+    );
+    expect(parsed.statusColor).toBe('default');
+    expect(parsed.statusName).toBe('To Do');
+  });
+
+  it('stores the colour beside the real status name', async () => {
+    const folderId = await jiraFolder();
+    await sync.syncJiraFolder(
+      folderId,
+      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+    );
+    const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
+    expect(row?.jiraIssue?.remoteStatusName).toBe('In Progress');
+    expect(row?.jiraIssue?.remoteStatusColor).toBe('blue');
   });
 });
 
@@ -746,13 +746,6 @@ describe('statusFromIssue', () => {
         statusName,
       ).toBe('blocked');
     }
-  });
-
-  it('reads the Flagged marker as blocked regardless of the status name', () => {
-    const base = { key: 'X', summary: '', statusName: 'In Progress', labels: [], url: '' };
-    expect(sync.statusFromIssue({ ...base, statusCategory: 'indeterminate', flagged: true })).toBe(
-      'blocked',
-    );
   });
 
   it('lets done win over a stale blocking name', () => {
@@ -938,76 +931,39 @@ describe('syncJiraFolder edge cases', () => {
     expect(after?.dueDate).toBe('2026-01-09');
   });
 
-  it('makes a synced due date read-only and takes it from Jira', async () => {
-    const folderId = await jiraFolder();
-    await sync.syncJiraFolder(
-      folderId,
-      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
-    );
-    const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
-    expect(row?.jiraIssue?.syncedDueDate).toBe(true);
-    expect(row?.dueDate).toBe('2026-02-01');
-  });
-
-  it('releases the lock once Jira empties the date', async () => {
-    const folderId = await jiraFolder();
-    await sync.syncJiraFolder(
-      folderId,
-      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
-    );
-    const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
-    expect(row?.jiraIssue?.syncedDueDate).toBe(true);
-
-    await sync.syncJiraFolder(
-      folderId,
-      vi.fn(async () => jsonResponse({ issues: [issue('AT-1', { duedate: null })] })) as never,
-    );
-
-    const after = await db.nodes.get(row!.id);
-    expect(after?.dueDate).toBeUndefined();
-    expect(after?.jiraIssue?.syncedDueDate).toBeUndefined();
-  });
-
-  it('clears a due date that was removed in Jira', async () => {
-    const folderId = await jiraFolder();
-    await sync.syncJiraFolder(
-      folderId,
-      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
-    );
-    const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
-    expect(row?.dueDate).toBe('2026-02-01');
-
-    await sync.syncJiraFolder(
-      folderId,
-      vi.fn(async () => jsonResponse({ issues: [issue('AT-1', { duedate: null })] })) as never,
-    );
-
-    expect((await db.nodes.get(row!.id))?.dueDate).toBeUndefined();
-  });
-
   /*
-   * `dateFlags` writes a fresh object rather than merging, so the keys that are
-   * absent have to disappear with it. If a stale `syncedDueDate: true` survived,
-   * the field would stay read-only forever after Jira emptied it — the value is
-   * gone, the lock is not, and the user cannot enter their own date.
+   * Jira Server has no built-in start or end date: both are custom fields with
+   * per-installation ids, and on a real server two different fields can share the
+   * name `End date`. Guessing by name locked a field with somebody else's date,
+   * so the mirror does not touch either date at all — not even the issue's own
+   * `duedate`, which was the last thing that silently overwrote an edit.
    */
-  it('drops the read-only flag together with the value', async () => {
+  it('never writes a date, even one Jira does hold', async () => {
     const folderId = await jiraFolder();
     await sync.syncJiraFolder(
       folderId,
-      vi.fn(async () => jsonResponse({ issues: [issue('AT-1')] })) as never,
+      vi.fn(async () =>
+        jsonResponse({ issues: [issue('AT-1', { duedate: '2026-02-01' })] }),
+      ) as never,
     );
     const [row] = await db.nodes.where('parentId').equals(folderId).toArray();
-    expect(row?.jiraIssue?.syncedDueDate).toBe(true);
+    expect(row?.dueDate).toBeUndefined();
+    expect(row?.startDate).toBeUndefined();
+    // The read-only flags are gone with the feature, not merely left unset.
+    expect('syncedDueDate' in (row?.jiraIssue ?? {})).toBe(false);
+    expect('syncedStartDate' in (row?.jiraIssue ?? {})).toBe(false);
 
+    await db.nodes.update(row!.id, { startDate: '2026-01-05', dueDate: '2026-01-09' });
     await sync.syncJiraFolder(
       folderId,
-      vi.fn(async () => jsonResponse({ issues: [issue('AT-1', { duedate: null })] })) as never,
+      vi.fn(async () =>
+        jsonResponse({ issues: [issue('AT-1', { duedate: '2026-02-01' })] }),
+      ) as never,
     );
 
     const after = await db.nodes.get(row!.id);
-    expect(after?.dueDate).toBeUndefined();
-    expect('syncedDueDate' in (after?.jiraIssue ?? {})).toBe(false);
+    expect(after?.startDate).toBe('2026-01-05');
+    expect(after?.dueDate).toBe('2026-01-09');
   });
 
   it('picks up the only connection after a restore into a new browser', async () => {

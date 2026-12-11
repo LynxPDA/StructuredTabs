@@ -60,21 +60,26 @@ export interface JiraFolderConfig {
 }
 
 /** Jira metadata carried by a tab that came from a query. */
+/**
+ * The five dot colours a synced row can carry.
+ *
+ * A smaller set than Jira's own palette on purpose: the dot has to stay legible
+ * in both themes, and the exact column name sits right next to it.
+ */
+export type JiraStatusColor = 'gray' | 'blue' | 'green' | 'red' | 'yellow';
+
 export interface JiraIssueMeta {
   key: string;
   folderNodeId: string;
   remoteStatusName?: string;
   remoteStatusCategory?: string;
   /**
-   * The date in the row came from Jira and cannot be edited in the panel.
+   * Dot colour derived from Jira's own `statusCategory.colorName`.
    *
-   * Only set while Jira actually holds a value: an empty field in Jira leaves
-   * the local date editable, and a date Jira later clears becomes editable again.
-   * Optional, so a backup written before these flags existed still parses and
-   * the format version does not move.
+   * Optional so a backup written before colours were read still parses, and the
+   * format version does not move for a display-only field.
    */
-  syncedStartDate?: boolean;
-  syncedDueDate?: boolean;
+  remoteStatusColor?: JiraStatusColor;
 }
 
 export interface TreeNode {

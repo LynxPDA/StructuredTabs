@@ -5,28 +5,22 @@
  * refresh updates titles and properties instead of piling up duplicates. Local
  * edits win where they cannot be derived from Jira — a custom title and a note —
  * because losing the user's own words on every refresh would make the feature
- * unusable. Fields Jira owns — the status and any date it actually holds — are
- * read-only in the panel and are rewritten from the answer every time.
+ * unusable. The status is the one field Jira owns: it is read-only in the panel and
+ * is rewritten from every answer. Dates are never touched — Jira Server has no
+ * universal start or end field, so both belong to the user.
  */
 import { broadcastChange } from './sync-channel';
 import { compareOrder, db, newOrder } from './db';
-import {
-  discoverDateFields,
-  jiraSearch,
-  normalizeBaseUrl,
-  type JiraConnection,
-  type JiraIssue,
-} from './jira-client';
+import { jiraSearch, normalizeBaseUrl, type JiraConnection, type JiraIssue } from './jira-client';
 import { t } from './i18n';
-import type { JiraFolderConfig, JiraIssueMeta, NodeStatus, TreeNode } from './types';
+import type { JiraFolderConfig, JiraStatusColor, NodeStatus, TreeNode } from './types';
 
 /**
  * Patterns that mean "work cannot go on" in a status name.
  *
  * Jira has no `blocked` status category — only `new`, `indeterminate` and `done` —
- * so a block is expressed either by the name of a workflow status or by the
- * `Flagged` marker. Without this check a blocked issue sat in `in_progress` and
- * the red dot never appeared in the tree.
+ * so a block is a workflow status whose name says so. Without this check a
+ * blocked issue sat in `in_progress` and the red dot never appeared in the tree.
  *
  * These are whole-word patterns, not substrings. A substring test read
  * "Unblocked" as blocked (it contains "blocked"), "Threshold review" as blocked
@@ -51,9 +45,8 @@ const BLOCKED_PATTERNS: ReadonlyArray<RegExp> = [
   /ожидани/,
 ];
 
-/** True when Jira says the issue cannot move: a flag, or a blocking status name. */
+/** True when the status name says the issue cannot move. */
 export function isBlockedIssue(issue: JiraIssue): boolean {
-  if (issue.flagged) return true;
   /*
    * Underscores are folded to spaces first: a workflow often names states
    * `on_hold` or `in_hold`, and `\b` treats `_` as a word character, so the
@@ -173,13 +166,7 @@ async function refreshFolder(
   const boundConfig =
     connection.id === config.connectionId ? config : { ...config, connectionId: connection.id };
 
-  const result = await jiraSearch(
-    connection,
-    config.jql,
-    config.maxResults,
-    fetchImpl,
-    await discoverDateFields(connection, fetchImpl),
-  );
+  const result = await jiraSearch(connection, config.jql, config.maxResults, fetchImpl);
   if (!result.ok) {
     await db.nodes.update(folderId, {
       jira: { ...boundConfig, lastError: result.message, lastSyncedAt: Date.now() },
@@ -251,31 +238,52 @@ async function refreshFolder(
 }
 
 /**
- * The date fields to write for one issue.
+ * Colour names Jira uses for a status category, mapped onto the theme palette.
  *
- * A date Jira holds always wins and is marked as synced, so the panel shows it
- * read-only. A date Jira does not hold is left as it is: the user may have set
- * their own, and silently replacing it with nothing on every refresh would lose
- * work. The one case that clears is a date that *was* synced and has since been
- * emptied in Jira — Jira has spoken, and the field becomes editable again.
+ * Two schemes coexist and both have to be read: recent versions report
+ * `default` / `inprogress` / `success` / `removed` / `moved`, older ones the
+ * colour itself — `blue-gray`, `yellow`, `green`, `warm-red`, `red`. The table
+ * covers both, so the dot matches Jira on any on-prem installation.
  */
-function datePatch(
-  issue: JiraIssue,
-  existing: Pick<TreeNode, 'startDate' | 'dueDate'> & { jiraIssue?: JiraIssueMeta } | undefined,
-): Partial<TreeNode> {
-  const patch: Partial<TreeNode> = {};
-  if (issue.startDate) patch.startDate = issue.startDate;
-  else if (existing?.jiraIssue?.syncedStartDate) patch.startDate = undefined;
-  if (issue.dueDate) patch.dueDate = issue.dueDate;
-  else if (existing?.jiraIssue?.syncedDueDate) patch.dueDate = undefined;
-  return patch;
+const STATUS_COLORS: Readonly<Record<string, JiraStatusColor>> = {
+  default: 'gray',
+  'blue-gray': 'gray',
+  'medium-gray': 'gray',
+  inprogress: 'blue',
+  yellow: 'yellow',
+  success: 'green',
+  green: 'green',
+  'warm-red': 'red',
+  red: 'red',
+  removed: 'red',
+  moved: 'red',
+};
+
+/**
+ * The colour the row should show for one issue.
+ *
+ * The category stays the source of truth for "is it finished": a closed issue is
+ * green whatever its workflow calls the column. A blocked issue is red unless it
+ * is done, because a block is the state a user scans for. Everything else follows
+ * Jira's own `colorName`, so 260 custom statuses need no table of our own.
+ */
+export function statusColorFromIssue(issue: JiraIssue): JiraStatusColor {
+  if (issue.statusCategory === 'done') return 'green';
+  if (isBlockedIssue(issue)) return 'red';
+  const mapped = STATUS_COLORS[(issue.statusColor ?? '').trim().toLowerCase()];
+  if (mapped) return mapped;
+  // An unknown or missing colour falls back to the category, never to nothing.
+  return statusFromIssue(issue) === 'in_progress' ? 'blue' : 'gray';
 }
 
-/** The `synced*` flags that make those dates read-only in the panel. */
-function dateFlags(issue: JiraIssue): Partial<JiraIssueMeta> {
+/** The Jira metadata to store for one issue. */
+function jiraMeta(issue: JiraIssue, folderId: string): TreeNode['jiraIssue'] {
   return {
-    ...(issue.startDate ? { syncedStartDate: true } : {}),
-    ...(issue.dueDate ? { syncedDueDate: true } : {}),
+    key: issue.key,
+    folderNodeId: folderId,
+    remoteStatusName: issue.statusName,
+    remoteStatusCategory: issue.statusCategory,
+    remoteStatusColor: statusColorFromIssue(issue),
   };
 }
 
@@ -395,14 +403,7 @@ async function writeBlock(input: {
           collapsed: false,
           status: statusFromIssue(issue),
           labels: issue.labels.length ? issue.labels : undefined,
-          ...datePatch(issue, undefined),
-          jiraIssue: {
-            key: issue.key,
-            folderNodeId: folderId,
-            remoteStatusName: issue.statusName,
-            remoteStatusCategory: issue.statusCategory,
-            ...dateFlags(issue),
-          },
+          jiraIssue: jiraMeta(issue, folderId),
           createdAt: Date.now(),
           updatedAt: Date.now(),
         });
@@ -412,10 +413,9 @@ async function writeBlock(input: {
 
       /*
        * Only fields the user owns are left alone: `customTitle`, `inlineNote`,
-       * `color` and a date Jira does not hold. The status and any date Jira
-       * actually has are read-only in the panel, so the answer wins every time.
-       * The block's order is the query's `ORDER BY`, so a row that drifted is put
-       * back in its place.
+       * `color` and both dates. The status is read-only in the panel, so the
+       * answer wins every time. The block's order is the query's `ORDER BY`, so a
+       * row that drifted is put back in its place.
        */
       const live = await db.bindings.where('nodeId').equals(existing.id).first();
       const patch: Partial<TreeNode> = {
@@ -423,20 +423,13 @@ async function writeBlock(input: {
         order,
         status: nextStatus(issue),
         labels: issue.labels.length ? issue.labels : undefined,
-        ...datePatch(issue, existing),
         /*
          * The address of a sleeping row always comes back to the issue itself: the
          * row is a card for an issue, and an open tab is the only place a detour
          * through a pull request survives.
          */
         ...(live ? {} : { url: `${normalizeBaseUrl(baseUrl)}/browse/${issue.key}` }),
-        jiraIssue: {
-          key: issue.key,
-          folderNodeId: folderId,
-          remoteStatusName: issue.statusName,
-          remoteStatusCategory: issue.statusCategory,
-          ...dateFlags(issue),
-        },
+        jiraIssue: jiraMeta(issue, folderId),
         updatedAt: Date.now(),
       };
       if (!existing.customTitle) patch.title = `${issue.key} — ${issue.summary}`;

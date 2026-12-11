@@ -37,17 +37,9 @@ function DateField(props: {
   value: string | undefined;
   label: string;
   overdue?: boolean;
-  /**
-   * The value came from Jira and cannot be edited here.
-   *
-   * A field the user could type into would silently lose the edit on the next
-   * refresh, so it is rendered as plain text with a caption instead of a control
-   * that accepts input and throws it away.
-   */
-  locked?: boolean;
   onChange: (value: string | undefined) => void;
 }) {
-  const { value, label, overdue, locked, onChange } = props;
+  const { value, label, overdue, onChange } = props;
   const [draft, setDraft] = useState(formatIsoDate(value));
   const [invalid, setInvalid] = useState(false);
   const [open, setOpen] = useState(false);
@@ -79,26 +71,8 @@ function DateField(props: {
   };
 
   return (
-    <div
-      className={`props-date${overdue ? ' is-overdue' : ''}${invalid ? ' is-invalid' : ''}${
-        locked ? ' is-locked' : ''
-      }`}
-    >
-      {locked ? (
-        /*
-         * Plain text, not a disabled input: a disabled field is still a field,
-         * and the caption is where the reason lives. The calendar button is gone
-         * as well, because a picker that refuses every day is worse than none.
-         */
-        <span
-          className="props-input props-input--date props-input--locked"
-          title={t('props.fromJira', { label })}
-        >
-          {formatIsoDate(value) || '\u2014'}
-        </span>
-      ) : (
-        <>
-          <input
+    <div className={`props-date${overdue ? ' is-overdue' : ''}${invalid ? ' is-invalid' : ''}`}>
+      <input
         className="props-input props-input--date"
         value={draft}
         placeholder={t('props.datePlaceholder')}
@@ -142,8 +116,6 @@ function DateField(props: {
       >
         <Icon name="calendar" size={11} />
       </button>
-        </>
-      )}
       {open && (
         <CalendarPopover
           anchor={pickRef.current}
@@ -223,15 +195,8 @@ function JiraSection(props: {
 }
 
 export function NodePropsDrawer(props: NodePropsDrawerProps) {
-  const {
-    node,
-    onPatch,
-    onClose,
-    onConfigureJira,
-    onRefreshJira,
-    onDetachJira,
-    jiraSyncing,
-  } = props;
+  const { node, onPatch, onClose, onConfigureJira, onRefreshJira, onDetachJira, jiraSyncing } =
+    props;
   const [note, setNote] = useState(node.inlineNote ?? '');
   const noteTimer = useRef<number | null>(null);
   /** The text a pending debounce is holding; `null` when nothing is in flight. */
@@ -258,9 +223,18 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
     [onPatch],
   );
 
-  const overdue = Boolean(
-    node.dueDate && node.dueDate < todayIso() && node.status !== 'done',
-  );
+  const overdue = Boolean(node.dueDate && node.dueDate < todayIso() && node.status !== 'done');
+
+  /*
+   * The exact column name from the workflow, falling back to the local four.
+   *
+   * A Jira workflow has 260 possible statuses; naming the real one is the whole
+   * point of the chip. The local `status` is what the tree sorts by, so it stays
+   * the fallback for a connection that only ever reported a category.
+   */
+  const jiraStatusLabel =
+    node.jiraIssue?.remoteStatusName ||
+    (node.status ? t(`status.${node.status}`) : t('status.todo'));
 
   const flushNote = (value: string) => {
     if (noteTimer.current !== null) window.clearTimeout(noteTimer.current);
@@ -312,31 +286,19 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
         {/*
           A synced issue follows Jira: its status is the board's, and a local
           override would either be overwritten by the next refresh or quietly
-          disagree with where the work actually is. The row shows the same four
-          dots as its neighbours, with the real Jira status named beside them.
+          disagree with where the work actually is. One read-only chip names the
+          real column and carries the colour Jira gives it, so 260 workflow
+          statuses need no translation table of our own.
         */}
         {node.jiraIssue ? (
           <div className="props-segments props-segments--locked">
-            {/*
-              The dot beside the label is the same colour the row shows, so the
-              card and the tree agree. `props-segment--<status>` was a class with
-              no rule behind it; `props-dot--<status>` is the one that exists.
-            */}
-            <span className="props-segment props-segment--locked">
-              <span
-                className={`props-dot props-dot--${node.status ?? 'todo'}`}
-                aria-hidden="true"
-              />
-              {node.status ? t(`status.${node.status}`) : t('status.todo')}
+            <span
+              className={`props-status-chip props-status-chip--${node.jiraIssue.remoteStatusColor ?? 'gray'}`}
+              title={t('props.statusFromJira', { status: jiraStatusLabel })}
+            >
+              <span className="props-dot" aria-hidden="true" />
+              {jiraStatusLabel}
             </span>
-            {node.jiraIssue.remoteStatusName && (
-              <span
-                className="props-jira__status"
-                title={t('props.statusFromJira', { status: node.jiraIssue.remoteStatusName })}
-              >
-                {node.jiraIssue.remoteStatusName}
-              </span>
-            )}
           </div>
         ) : (
           <div className="props-segments">
@@ -360,7 +322,6 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
           <DateField
             value={node.startDate}
             label={t('props.start')}
-            locked={node.jiraIssue?.syncedStartDate === true}
             onChange={(value) => onPatch({ startDate: value })}
           />
           <span className="props-dash">→</span>
@@ -368,7 +329,6 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
             value={node.dueDate}
             label={t('props.due')}
             overdue={overdue}
-            locked={node.jiraIssue?.syncedDueDate === true}
             onChange={(value) => onPatch({ dueDate: value })}
           />
         </div>
