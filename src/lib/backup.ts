@@ -204,15 +204,17 @@ export interface RestoreResult {
  * Replaces the current database with the backup.
  *
  * Nodes keep their ids so parent links stay valid; `tabState` is forced to
- * `saved` on every restored node, because no browser tab is bound to them after
+ * `saved` on every restored tab, because no browser tab is bound to them after
  * a restore. Without that, the tree would show live tabs that do not exist
- * until the next reconcile pass flips them.
+ * until the next reconcile pass flips them. A legacy `tabState` on a non-tab
+ * row is dropped: such a row is never open or sleeping.
  */
 export async function restoreBackup(backup: BackupFile): Promise<RestoreResult> {
-  const nodes = backup.nodes.map((node) => ({
-    ...node,
-    tabState: node.type === 'tab' ? ('saved' as const) : node.tabState,
-  }));
+  const nodes: TreeNode[] = backup.nodes.map((node) => {
+    if (node.type === 'tab') return { ...node, tabState: 'saved' as const };
+    const { tabState: _legacy, ...rest } = node;
+    return rest;
+  });
 
   await db.transaction('rw', db.workspaces, db.nodes, db.docs, db.bindings, async () => {
     await Promise.all([db.bindings.clear(), db.nodes.clear(), db.docs.clear(), db.workspaces.clear()]);

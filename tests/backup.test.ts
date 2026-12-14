@@ -251,6 +251,46 @@ describe('restoreBackup', () => {
     expect((settings?.value as { activeWorkspaceId?: string })?.activeWorkspaceId).toBe('w2');
   });
 
+  it('drops a legacy tabState from restored non-tab rows', async () => {
+    const file = parseBackup({
+      format: 'structuredtabs-backup',
+      version: 1,
+      exportedAt: '',
+      workspaces: [
+        {
+          id: 'w2',
+          name: 'Restored',
+          icon: '',
+          order: 'a0',
+          createdAt: 0,
+          updatedAt: 0,
+        },
+      ],
+      nodes: [
+        {
+          id: 'd1',
+          workspaceId: 'w2',
+          parentId: null,
+          type: 'doc',
+          order: 'a0',
+          title: 'Note.md',
+          docId: 'note-1',
+          tabState: 'discarded',
+          collapsed: false,
+          createdAt: 0,
+          updatedAt: 0,
+        },
+      ],
+      docs: [{ id: 'note-1', workspaceId: 'w2', title: 'Note.md', content: '# Body', updatedAt: 0 }],
+    });
+
+    await restoreBackup(file);
+
+    const restored = await db.nodes.get('d1');
+    expect(restored?.type).toBe('doc');
+    expect(restored?.tabState).toBeUndefined();
+  });
+
   it('round-trips note text unchanged', async () => {
     const workspaceId = await makeWorkspace();
     const doc = await createNode({
