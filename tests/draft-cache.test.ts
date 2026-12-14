@@ -5,7 +5,13 @@
  * of the way when there is nothing newer than the database.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { clearDraft, readDraft, writeDraft } from '@/lib/draft-cache';
+import {
+  clearDraft,
+  clearDraftIfMatches,
+  isNewerDraft,
+  readDraft,
+  writeDraft,
+} from '@/lib/draft-cache';
 
 class MemoryStorage {
   private map = new Map<string, string>();
@@ -97,5 +103,41 @@ describe('draft cache', () => {
   it('stores the draft under a prefixed key, away from app data', () => {
     writeDraft('doc-1', 'text', 1);
     expect([...store.keys()]).toEqual(['structuredtabs-draft:doc-1']);
+  });
+});
+
+describe('choosing and clearing a draft', () => {
+  it('restores a cache newer than the stored note', () => {
+    expect(isNewerDraft({ content: 'typed', at: 200 }, { content: 'saved', updatedAt: 100 })).toBe(
+      true,
+    );
+  });
+
+  it('ignores an older cache and an empty one', () => {
+    expect(isNewerDraft({ content: 'stale', at: 100 }, { content: 'saved', updatedAt: 200 })).toBe(
+      false,
+    );
+    expect(isNewerDraft(null, { content: 'saved', updatedAt: 200 })).toBe(false);
+  });
+
+  it('prefers a differing cache written in the same millisecond', () => {
+    expect(isNewerDraft({ content: 'typed', at: 100 }, { content: 'saved', updatedAt: 100 })).toBe(
+      true,
+    );
+    expect(isNewerDraft({ content: 'saved', at: 100 }, { content: 'saved', updatedAt: 100 })).toBe(
+      false,
+    );
+  });
+
+  it('clears only when the cache still holds the saved text', () => {
+    writeDraft('doc-1', 'saved', 100);
+    expect(clearDraftIfMatches('doc-1', 'saved')).toBe(true);
+    expect(readDraft('doc-1')).toBeNull();
+
+    writeDraft('doc-1', 'typed later', 200);
+    expect(clearDraftIfMatches('doc-1', 'saved')).toBe(false);
+    expect(readDraft('doc-1')?.content).toBe('typed later');
+    expect(clearDraftIfMatches('doc-1', 'typed later')).toBe(true);
+    expect(clearDraftIfMatches('doc-1', 'anything')).toBe(false);
   });
 });

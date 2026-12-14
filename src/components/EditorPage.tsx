@@ -4,7 +4,7 @@ import { MarkdownView } from './MarkdownView';
 import { WysiwygEditor } from './WysiwygEditor';
 import { Icon } from './Icon';
 import { renameDoc, updateDocContent } from '@/lib/actions';
-import { clearDraft, readDraft, writeDraft } from '@/lib/draft-cache';
+import { clearDraft, clearDraftIfMatches, isNewerDraft, readDraft, writeDraft } from '@/lib/draft-cache';
 import { useDoc, useSettings } from '@/lib/useData';
 import { db, saveSettings } from '@/lib/db';
 import { resolveLanguage, setLanguage, useLanguage, t } from '@/lib/i18n';
@@ -68,17 +68,19 @@ export function EditorPage({ docId }: EditorPageProps) {
      * cached `at` (the keystroke) is newer than the row's `updatedAt` (the
      * commit that lost). Any older cache is stale leftovers from a save that
      * did land — drop it. The restored text goes straight back to the
-     * database, and the cache is cleared once it is safely there.
+     * database, and the cache entry is dropped only while it still holds that
+     * same text: a keystroke typed during the write replaces the cache and
+     * must survive.
      */
     const cached = readDraft(doc.id);
     let content = doc.content;
-    if (cached) {
-      if (cached.at > doc.updatedAt) {
-        content = cached.content;
-        void updateDocContent(doc.id, cached.content).then(() => clearDraft(doc.id));
-      } else {
-        clearDraft(doc.id);
-      }
+    if (cached && isNewerDraft(cached, doc)) {
+      content = cached.content;
+      void updateDocContent(doc.id, cached.content).then(() =>
+        clearDraftIfMatches(doc.id, cached.content),
+      );
+    } else if (cached) {
+      clearDraft(doc.id);
     }
     setDraft(content);
     draftRef.current = content;
@@ -102,8 +104,12 @@ export function EditorPage({ docId }: EditorPageProps) {
     dirty.current = false;
     // The same text the last keystroke cached; written here too so a page that
     // dies before the transaction commits still leaves the newest draft behind.
-    writeDraft(docId, draftRef.current);
-    void updateDocContent(docId, draftRef.current).then(() => setSavedAt(Date.now()));
+    const text = draftRef.current;
+    writeDraft(docId, text);
+    void updateDocContent(docId, text).then(() => {
+      clearDraftIfMatches(docId, text);
+      setSavedAt(Date.now());
+    });
   }, [docId]);
 
   const persist = useCallback((next: string) => {
@@ -114,8 +120,7 @@ export function EditorPage({ docId }: EditorPageProps) {
       await updateDocContent(docId, next);
       // This exact text has reached the database. A newer keystroke would have
       // replaced the cache with its own text, and that one must survive.
-      const cached = readDraft(docId);
-      if (cached && cached.content === next) clearDraft(docId);
+      clearDraftIfMatches(docId, next);
       setSavedAt(Date.now());
     }, 300);
   }, [docId]);
@@ -278,12 +283,10 @@ export function EditorPage({ docId }: EditorPageProps) {
                 setDraft(next);
                 draftRef.current = next;
                 writeDraft(doc.id, next);
-                void updateDocContent(doc.id, next)
-                  .then(() => setSavedAt(Date.now()))
-                  .then(() => {
-                    const cached = readDraft(doc.id);
-                    if (cached && cached.content === next) clearDraft(doc.id);
-                  });
+                void updateDocContent(doc.id, next).then(() => {
+                  clearDraftIfMatches(doc.id, next);
+                  setSavedAt(Date.now());
+                });
               }}
             />
           </div>

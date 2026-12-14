@@ -513,24 +513,30 @@ export async function moveNodes(
 /** ---------- Docs ---------- */
 
 export async function updateDocContent(docId: string, content: string): Promise<void> {
-  const doc = await db.docs.get(docId);
-  if (!doc) return;
-  const { total, done } = countTasks(content);
-  await db.docs.put({ ...doc, content, updatedAt: Date.now() });
-  const nodes = await db.nodes.where('docId').equals(docId).toArray();
-  for (const node of nodes) {
-    await db.nodes.update(node.id, { tasksTotal: total, tasksDone: done, updatedAt: Date.now() });
-  }
+  await db.transaction('rw', db.docs, db.nodes, async () => {
+    const doc = await db.docs.get(docId);
+    if (!doc) return;
+    const { total, done } = countTasks(content);
+    const updatedAt = Date.now();
+    await db.docs.put({ ...doc, content, updatedAt });
+    const nodes = await db.nodes.where('docId').equals(docId).toArray();
+    for (const node of nodes) {
+      await db.nodes.update(node.id, { tasksTotal: total, tasksDone: done, updatedAt });
+    }
+  });
 }
 
 export async function renameDoc(docId: string, title: string): Promise<void> {
-  const doc = await db.docs.get(docId);
-  if (!doc) return;
-  await db.docs.put({ ...doc, title, updatedAt: Date.now() });
-  const nodes = await db.nodes.where('docId').equals(docId).toArray();
-  for (const node of nodes) {
-    await db.nodes.update(node.id, { title, updatedAt: Date.now() });
-  }
+  await db.transaction('rw', db.docs, db.nodes, async () => {
+    const doc = await db.docs.get(docId);
+    if (!doc) return;
+    const updatedAt = Date.now();
+    await db.docs.put({ ...doc, title, updatedAt });
+    const nodes = await db.nodes.where('docId').equals(docId).toArray();
+    for (const node of nodes) {
+      await db.nodes.update(node.id, { title, updatedAt });
+    }
+  });
 }
 
 /** ---------- Tab bindings ---------- */

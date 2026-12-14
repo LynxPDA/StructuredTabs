@@ -9,6 +9,7 @@ import {
   createNode,
   deleteNode,
   moveNode,
+  renameDoc,
   returnNodeToInbox,
   updateDocContent,
   updateNode,
@@ -132,6 +133,29 @@ describe('markdown task counters', () => {
     await updateDocContent(doc.docId!, '- [x] a\n- [x] b\n- [x] c');
     node = await db.nodes.get(doc.id);
     expect(node?.tasksDone).toBe(3);
+  });
+
+  it('keeps a concurrent title and content edit', async () => {
+    const workspaceId = await makeWorkspace();
+    const doc = await createNode({
+      workspaceId,
+      parentId: null,
+      type: 'doc',
+      title: 'Note.md',
+      docContent: 'old body',
+    });
+
+    await Promise.all([
+      updateDocContent(doc.docId!, 'new body'),
+      renameDoc(doc.docId!, 'Renamed.md'),
+    ]);
+
+    const stored = await db.docs.get(doc.docId!);
+    expect(stored?.content).toBe('new body');
+    expect(stored?.title).toBe('Renamed.md');
+    const node = await db.nodes.get(doc.id);
+    expect(node?.title).toBe('Renamed.md');
+    expect(node?.tasksTotal).toBe(0);
   });
 });
 

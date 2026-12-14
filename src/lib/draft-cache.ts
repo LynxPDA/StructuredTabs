@@ -64,11 +64,41 @@ export function readDraft(docId: string): CachedDraft | null {
   }
 }
 
-/** Drops the cache once the same text has reached the database. Never throws. */
+/** Drops the cache entry unconditionally. Never throws. */
 export function clearDraft(docId: string): void {
   try {
     storage()?.removeItem(PREFIX + docId);
   } catch {
     /* nothing to drop */
   }
+}
+
+/**
+ * Whether a cached draft should replace the stored note on open.
+ *
+ * Normally the cache wins only when its timestamp is newer than the database
+ * commit. Equal timestamps still favour the cache when the texts differ: the
+ * cache is written synchronously by the later keystroke, while the commit
+ * belongs to an earlier snapshot and may share the same millisecond.
+ */
+export function isNewerDraft(
+  cached: CachedDraft | null,
+  stored: { content: string; updatedAt: number },
+): boolean {
+  if (!cached) return false;
+  if (cached.at > stored.updatedAt) return true;
+  return cached.at === stored.updatedAt && cached.content !== stored.content;
+}
+
+/**
+ * Drops the cache once `content` has verifiably reached IndexedDB.
+ *
+ * A newer keystroke may have replaced the cached text while the write was in
+ * flight; that draft must survive, so only an exact match is cleared.
+ */
+export function clearDraftIfMatches(docId: string, content: string): boolean {
+  const cached = readDraft(docId);
+  if (!cached || cached.content !== content) return false;
+  clearDraft(docId);
+  return true;
 }
