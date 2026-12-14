@@ -820,9 +820,18 @@ async function runReconcilePass(): Promise<void> {
     }
   }
 
-  // A bookmark the user opened again should light up instead of landing in the
-  // Inbox next to its own grey row. This is a lifecycle event, not a reconcile
-  // one, so it lives in `adoptReopenedBookmark`.
+  /*
+   * Bookmarks the user brought back with the browser itself.
+   *
+   * The lifecycle adopt only fires while the worker is awake, and a restored
+   * tab is often `complete` before a woken service worker has registered its
+   * listeners — measured in a real browser, no event ever arrived for it: the
+   * bookmark stayed grey while its own page sat unbound in the Inbox. The pass
+   * is the only observer left, and it keeps the very same exact picture the
+   * lifecycle rule demands.
+   */
+  await adoptBookmarksInRestoredTabs();
+
   const settings = await getSettings();
   if (!settings.activeWorkspaceId) {
     const first = await db.workspaces.orderBy('order').first();
@@ -902,6 +911,51 @@ async function adoptReopenedBookmark(tab: BrowserTabLike): Promise<boolean> {
   await setSessionNodeId(tab.id, node.id);
   broadcastChange();
   return true;
+}
+
+/**
+ * Wakes sleeping bookmarks whose pages are already open in restored tabs.
+ *
+ * The same exact picture `adoptReopenedBookmark` demands, applied by the boot
+ * pass to everything it could not deliver: exactly one sleeping locked row on
+ * an address, exactly one still-free tab on that same address. Anything looser
+ * — two rows on one address, two tabs, an unlocked row — stays as it was.
+ * The same setting governs both paths.
+ */
+async function adoptBookmarksInRestoredTabs(): Promise<number> {
+  const settings = await getSettings();
+  if (settings.autoBindOnRestore === false) return 0;
+  const boundNodeIds = new Set(await db.bindings.orderBy('nodeId').keys());
+  const rows = new Map(
+    [...(await uniqueSavedRowsByUrl()).entries()].filter(
+      ([, node]) => node.lockUrl && !boundNodeIds.has(node.id),
+    ),
+  );
+  if (rows.size === 0) return 0;
+
+  // Only the tabs still free after the candidates loop, counted per address:
+  // a second free tab on the same address makes the pairing a guess.
+  const boundTabIds = new Set(await db.bindings.toCollection().primaryKeys());
+  const tabs = (await browser.tabs.query({})) as BrowserTabLike[];
+  const byUrl = new Map<string, { tab: BrowserTabLike; count: number }>();
+  for (const tab of tabs) {
+    if (tab.id == null || boundTabIds.has(tab.id)) continue;
+    const key = normalizeUrl(tabUrl(tab));
+    if (!key || isBlankUrl(key)) continue;
+    const seen = byUrl.get(key);
+    if (seen) seen.count += 1;
+    else byUrl.set(key, { tab, count: 1 });
+  }
+
+  let adopted = 0;
+  for (const [key, node] of rows) {
+    const seen = byUrl.get(key);
+    if (!seen || seen.count !== 1) continue;
+    await bindTab(seen.tab.id as number, node.id, seen.tab as never);
+    await setSessionNodeId(seen.tab.id as number, node.id);
+    adopted += 1;
+  }
+  return adopted;
 }
 
 /**

@@ -183,6 +183,37 @@ describe('reconcileBindings', () => {
     expect((await db.nodes.get(node.id))?.tabState).toBe('active');
   });
 
+  /*
+   * A restored session is the case the lifecycle never sees: the tab is
+   * already complete before the woken worker registers its listeners, so
+   * neither `onCreated` nor `onUpdated` ever delivers the pair. Measured in a
+   * real browser, the bookmark stayed grey while its own page sat unbound in
+   * the Inbox — the boot pass is the only observer left.
+   */
+  it('wakes a locked bookmark whose restored tab was already loaded', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Bookmark',
+      url: 'https://restored.example/one',
+    });
+    await db.nodes.update(node.id, { lockUrl: true, tabState: 'saved' });
+    const restored = fake.seedTab({
+      windowId: 1,
+      url: 'https://restored.example/one',
+      title: 'Bookmark',
+      active: true,
+    });
+
+    // No events fired at all — that is the whole point of a restored tab.
+    await sync.reconcileBindings();
+
+    const binding = await db.bindings.where('nodeId').equals(node.id).first();
+    expect(binding?.tabId).toBe(restored.id);
+    expect((await db.nodes.get(node.id))?.tabState).toBe('active');
+  });
+
   it('leaves the tab unbound when two sleeping rows share the address', async () => {
     for (const title of ['First', 'Second']) {
       const node = await actions.createNode({
