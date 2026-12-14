@@ -64,11 +64,11 @@ export default defineConfig({
                   required: ['none'],
                 },
               },
-              // `side_panel` is desktop-only, and the toolbar action lives in the
-              // menu on Android, so the extension is not offered there.
-              gecko_android: {
-                strict_min_version: '142.0',
-              },
+              // No `gecko_android` here on purpose. The key is the declaration
+              // itself: with it AMO offers the add-on on Firefox for Android,
+              // where there is no sidebar at all and the extension would install
+              // as an invisible background worker with tab permissions.
+              // Absence of the key is what keeps it desktop-only.
             },
             sidebar_action: {
               default_panel: 'sidepanel.html',

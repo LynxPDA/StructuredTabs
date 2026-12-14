@@ -81,7 +81,7 @@ Node 22+, npm 10+. Lock-файл в git обязателен.
 2. Менял поведение вкладок или дерева — тест в том же коммите, поверх настоящего `fake-indexeddb`, без моков хранилища.
 3. Менял разметку или стили — `npm run screens` и **посмотреть PNG глазами**.
 4. Менял размещение вкладок, Inbox, привязки, заметку — `npm run e2e`.
-5. Менял манифест или права — `npx web-ext lint --source-dir .output/firefox-mv3`: **0 ошибок**, предупреждений от вендорного кода ровно 6, число не должно расти.
+5. Менял манифест или права — `npx web-ext lint --source-dir .output/firefox-mv3`: **0 ошибок**, предупреждений ровно 7 (шесть вендорных плюс формальное уведомление про Android, см. §12), число не должно расти.
 6. Сделал задачу из `todo.md` — отметить её отдельным коммитом.
 
 ## 7. Комментарии
@@ -241,7 +241,8 @@ Workflow `.github/workflows/release.yml` проверяет, что тег со�
 
 - `web-ext lint` не ловит дублирующийся ID: проверка серверная. Свободен ли ID, по API не определить — 404 и для свободного, и для unlisted. Только попытка загрузки.
 - `web-ext lint` — не проверка безопасности: предупреждение, которое нельзя убрать без выкидывания библиотеки, закрывается тестом на поведение.
-- 6 предупреждений — вендорные (`react-dom`, `tiptap`/`marked`/`micromark`); `grep -rn "innerHTML\|document.write\|dangerouslySetInnerHTML" src/` пуст.
+- 7 предупреждений: шесть вендорных (`react-dom`, `tiptap`/`marked`/`micromark`) плюс `KEY_FIREFOX_ANDROID_UNSUPPORTED_BY_MIN_VERSION` — без `gecko_android` web-ext считает минимальную версию Android по `gecko.strict_min_version` и предупреждает, что `data_collection_permissions` там не поддерживается; аддон без `gecko_android` вообще не предлагается на Android, это шум. `grep -rn "innerHTML\|document.write\|dangerouslySetInnerHTML" src/` пуст.
+- **`gecko_android` в манифесте — это предложение аддона на Android, а не отказ от него** (формулировка MDN: без ключа аддон доступен только на десктопе). На Android нет сайдбара — расширение стало бы невидимым фоновым воркером с правами `tabs`. Ключ убран, возвращать нельзя.
 - **Сборка — два разных артефакта**: `npm run build` пишет только `.output/chrome-mv3`. Проверять то, что пользователь реально загружает: `npm run deploy`.
 - В headless-Chrome анимация `opacity` может не тикать, а `permissions.contains` врёт про `127.0.0.1`.
 - `@wxt-dev/browser` кэширует `globalThis.chrome` при импорте: мокать модуль `wxt/browser`, не глобальную переменную.

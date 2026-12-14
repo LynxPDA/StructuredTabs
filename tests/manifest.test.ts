@@ -70,7 +70,26 @@ describe('the Firefox add-on ID', () => {
     }
   });
 
-  it('is a config that actually declares a gecko section', () => {
-    expect(typeof config).toBe('object');
+  /*
+   * A `gecko_android` section in the manifest *is* the compatibility
+   * declaration: with it AMO offers the add-on on Firefox for Android, where no
+   * sidebar exists and the extension would install as an invisible background
+   * worker. Absence of the key is the desktop-only opt-out, so assert it.
+   */
+  it('declares the gecko section and no Android offer', async () => {
+    const manifestFn = config.manifest;
+    if (typeof manifestFn !== 'function') throw new Error('manifest must be a function');
+    const built = await manifestFn({
+      browser: 'firefox',
+      manifestVersion: 3,
+      mode: 'production',
+      command: 'build',
+    });
+    const bss = built.browser_specific_settings as Record<string, unknown> | undefined;
+    expect(bss?.gecko).toBeDefined();
+    expect(bss).not.toHaveProperty('gecko_android');
+    const gecko = bss?.gecko as Record<string, unknown>;
+    expect(gecko.id).toBe('structuredtabs@lynxpda.github.io');
+    expect(gecko.strict_min_version).toBe('140.0');
   });
 });
