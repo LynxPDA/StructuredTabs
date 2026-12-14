@@ -12,6 +12,7 @@ import {
   uid,
 } from './db';
 import { t, type TranslationKey } from './i18n';
+import type { JiraConnection } from './jira-client';
 import type { DocRecord, JiraFolderConfig, NodeStatus, NodeType, TreeNode, Workspace } from './types';
 import { sessionsTabValues } from './browser-api';
 import { broadcastChange } from './sync-channel';
@@ -185,6 +186,14 @@ export async function updateNode(id: string, patch: Partial<TreeNode>): Promise<
   if (!node) return;
   const next = withPinnedMetadata(node, patch);
   await db.nodes.update(id, { ...next, updatedAt: Date.now() });
+}
+
+/** Stores the single Jira connection, replacing any previous rows atomically. */
+export async function saveJiraConnection(connection: JiraConnection): Promise<void> {
+  await db.transaction('rw', db.jiraConnections, async () => {
+    await db.jiraConnections.clear();
+    await db.jiraConnections.put(connection);
+  });
 }
 
 /**

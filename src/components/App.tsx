@@ -23,6 +23,7 @@ import {
   openSubtree,
   renameDoc,
   renameWorkspace,
+  saveJiraConnection,
   returnNodeToInbox,
   setLockUrl,
   closeNodeTab,
@@ -378,8 +379,7 @@ export function App() {
    * while folders kept pointing at it. Saving replaces, never adds.
    */
   const handleSaveJiraConnection = useCallback(async (connection: JiraConnection) => {
-    await db.jiraConnections.clear();
-    await db.jiraConnections.put(connection);
+    await saveJiraConnection(connection);
   }, []);
 
   /**

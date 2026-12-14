@@ -89,6 +89,22 @@ async function jiraFolder(): Promise<string> {
   return folder.id;
 }
 
+describe('saveJiraConnection', () => {
+  it('replaces every existing connection with the saved one', async () => {
+    await db.jiraConnections.put({ ...CONNECTION, id: 'legacy', baseUrl: 'https://old.example.com' });
+    expect(await db.jiraConnections.count()).toBe(2);
+    const next: JiraConnection = {
+      ...CONNECTION,
+      id: 'jira-2',
+      baseUrl: 'https://new.example.com',
+    };
+
+    await actions.saveJiraConnection(next);
+
+    expect(await db.jiraConnections.toArray()).toEqual([next]);
+  });
+});
+
 describe('saveFolderJira', () => {
   /*
    * The dialog sends only the fields it shows. A plain overwrite therefore
