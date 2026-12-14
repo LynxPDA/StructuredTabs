@@ -5,7 +5,10 @@
   --bg: #ffffff;
   --bg-alt: #f4f6f8;
   --bg-hover: #e9edf2;
-  --bg-active: #dbe6fb;
+  /* Selection. Distinctly darker than `--accent-soft` on purpose: the light wash
+     marks the tab the browser has open, and the two were 21 apart per channel —
+     close enough that neither state could be told from the other. */
+  --bg-active: #c2d7f7;
   --fg: #1b1e23;
   --fg-dim: #5c6672;
   --fg-faint: #98a1ab;
@@ -13,7 +16,7 @@
   --border-strong: #bec5cf;
   --accent: #2f6feb;
   --accent-fg: #fff;
-  --accent-soft: rgba(47, 111, 235, 0.12);
+  --accent-soft: rgba(47, 111, 235, 0.1);
   --danger: #d1242f;
   --ok: #1a7f37;
   --warn: #bf8700;
@@ -41,7 +44,7 @@
     --bg: #1b1e23;
     --bg-alt: #22262d;
     --bg-hover: #2b3038;
-    --bg-active: #2c3d5e;
+    --bg-active: #3a5585;
     --fg: #e7e9ec;
     --fg-dim: #a2aab4;
     --fg-faint: #6f7885;
@@ -49,7 +52,7 @@
     --border-strong: #48505c;
     --accent: #74a9ff;
     --accent-fg: #10141a;
-    --accent-soft: rgba(116, 169, 255, 0.16);
+    --accent-soft: rgba(116, 169, 255, 0.13);
     --danger: #f85149;
     --ok: #3fb950;
     --warn: #d29922;
@@ -500,16 +503,13 @@ button {
 }
 
 /*
- * Hover and "this is the tab you are looking at" used to be two shades of the
- * same light blue, so the active tab was invisible. Hover is now neutral and the
- * active row gets both a tinted background and a solid stripe on the left, which
- * survives every combination of hover, selection and the dark theme.
+ * Two blues, two meanings: the light wash is the tab the browser has open right
+ * now, the darker pill is the row the user selected. Hover is neutral so it can
+ * never be mistaken for either.
  *
- * The active tab uses the accent wash, the selection uses the neutral pill, and
- * an active *and* selected row keeps the stripe on top of the pill. When both
- * used the same wash, clearing the selection changed nothing on screen for the
- * tab the user is on: the close button disappeared while the row stayed blue,
- * and the row read as still selected.
+ * They used to be a single tone apart — 21 per channel — which read as "still
+ * selected" on the active tab after a click into empty space. The selection is
+ * now several shades deeper, so clearing it is visible on the current tab too.
  */
 .tree-row:hover {
   background: var(--bg-hover);
@@ -519,10 +519,8 @@ button {
   background: var(--bg-active);
 }
 
-/* Selection outranks the active wash: an active *and* selected row is painted
-   like any other selection, and only the stripe says the tab is the current one.
-   This rule sits after the hover rule for that same reason — `.is-active-tab:hover`
-   has the same specificity and would otherwise win while the pointer is on it. */
+/* The stripe stays on an active *and* selected row: the pill alone would not say
+   which of the two states it satisfies. */
 .tree-row.is-active-tab {
   background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);
@@ -532,8 +530,8 @@ button {
   background: var(--accent-soft);
 }
 
-/* After both rules above: same specificity as `.is-active-tab:hover`, so the
-   selection has to come last to stay visible under the pointer. */
+/* After `.is-active-tab:hover` on purpose: same specificity, and the pointer is
+   usually still on the row that was just selected. */
 .tree-row.is-selected.is-active-tab,
 .tree-row.is-selected.is-active-tab:hover {
   background: var(--bg-active);

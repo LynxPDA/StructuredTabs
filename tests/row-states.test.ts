@@ -47,3 +47,41 @@ describe('a selected row that is also the active tab', () => {
     expect(selected).toContain('inset 3px 0 0 var(--accent)');
   });
 });
+
+describe('the two blues in the tree', () => {
+  /**
+   * They meant two different things and looked like one.
+   *
+   * The light wash marks the tab the browser has open; the darker pill marks the
+   * row the user selected. They were 21 apart per channel, so clearing a
+   * selection on the current tab changed nothing the eye could catch. The exact
+   * values may change; the distance between them may not collapse again.
+   */
+  /** The value of a custom property from the light theme's `:root` block. */
+  function token(name: string): string {
+    const root = css.slice(css.indexOf(':root'), css.indexOf('@media'));
+    const line = root.split('\n').find((row) => row.trimStart().startsWith(`--${name}:`));
+    const value = line?.slice(line.indexOf(':') + 1).replace(';', '').trim();
+    if (!value) throw new Error(`missing --${name}`);
+    return value;
+  }
+
+  function overWhite(value: string): [number, number, number] {
+    const rgba = /rgba?\(([^)]+)\)/.exec(value);
+    if (rgba?.[1]) {
+      const [r, g, b, a = '1'] = rgba[1].split(',').map((p) => parseFloat(p));
+      const alpha = Number(a);
+      return [r, g, b].map((c) => Math.round(c! * alpha + 255 * (1 - alpha))) as [number, number, number];
+    }
+    const hex = value.replace('#', '');
+    return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+  }
+
+  it('are far enough apart to read as different states', () => {
+    const active = overWhite(token('accent-soft'));
+    const selected = overWhite(token('bg-active'));
+    const distance = active.reduce((sum, channel, i) => sum + Math.abs(channel - selected[i]!), 0);
+    // Below ~40 the two rows look the same in a screenshot and on screen.
+    expect(distance).toBeGreaterThan(40);
+  });
+});
