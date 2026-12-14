@@ -32,7 +32,7 @@ StructuredTabs keeps a tree instead. A folder can hold folders, tabs and notes t
 
 **Workspaces.** Independent trees — "Work", "Side project" — each with its own folders and notes.
 
-**Search and quick filters.** The filter matches titles, custom titles, addresses, folder names, labels, short notes and note bodies, keeping matched branches visible. Hidden until you ask for it, with `/` as the shortcut.
+**Search and quick filters.** The filter matches titles, custom titles, addresses, folder names, labels, short notes and note bodies, keeping matched branches visible. The filter row adds an **Overdue** chip and a compact colour button whose popover picks one of eight accent colours; colour filtering uses the colour a row actually shows, including one inherited from its folder, and all active filters combine. Hidden until you ask for it, with `/` as the shortcut; `Reset` clears both the chips and the colour, while clearing the search field leaves them alone.
 
 **Multi-select.** Ctrl/Cmd-click toggles a row, Shift-click takes a run, and a batch bar closes, reopens, files or deletes the whole selection.
 

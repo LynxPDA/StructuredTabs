@@ -17,6 +17,18 @@ export function todayIso(): string {
   return `${now.getFullYear()}-${month}-${day}`;
 }
 
+/**
+ * Whether a row's deadline is in the past. Done rows never count as overdue;
+ * this is the one predicate shared by the row badge, the properties card and
+ * the quick filter.
+ */
+export function isOverdue(
+  node: { dueDate?: string; status?: string },
+  today = todayIso(),
+): boolean {
+  return Boolean(node.dueDate && node.dueDate < today && node.status !== 'done');
+}
+
 /** `2026-09-12` → `12.09.2026`; anything unparsable comes back unchanged. */
 export function formatIsoDate(iso: string | undefined): string {
   if (!iso) return '';

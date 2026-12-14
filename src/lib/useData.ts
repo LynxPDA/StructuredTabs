@@ -1,5 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, getSettings } from './db';
+import { resolveAccents, type AccentKey, type NodeAccent } from './colors';
+import { isOverdue, todayIso } from './dates';
 import { t } from './i18n';
 import type { JiraConnection } from './jira-client';
 import type { DocRecord, Settings, TreeNode, Workspace } from './types';
@@ -114,18 +116,35 @@ export function buildTree(nodes: TreeNode[]): TreeModel {
   };
 }
 
-export type QuickFilter = 'active' | 'closed' | 'docs' | 'todo' | 'in_progress' | 'blocked' | 'done';
+export type QuickFilter =
+  | 'active'
+  | 'closed'
+  | 'docs'
+  | 'todo'
+  | 'in_progress'
+  | 'blocked'
+  | 'done'
+  | 'overdue';
 
 /** Translated chip label; resolved on every render so a language switch renames it. */
 export function quickFilterLabel(filter: QuickFilter): string {
-  if (filter === 'active' || filter === 'closed' || filter === 'docs') {
+  if (
+    filter === 'active' ||
+    filter === 'closed' ||
+    filter === 'docs' ||
+    filter === 'overdue'
+  ) {
     return t(`filter.${filter}`);
   }
   return t(`status.${filter}`);
 }
 
 /** True when the node itself satisfies the quick filter. */
-export function matchesQuickFilter(node: TreeNode, filter: QuickFilter): boolean {
+export function matchesQuickFilter(
+  node: TreeNode,
+  filter: QuickFilter,
+  today?: string,
+): boolean {
   switch (filter) {
     case 'active':
       return node.type === 'tab' && node.tabState === 'active';
@@ -133,8 +152,24 @@ export function matchesQuickFilter(node: TreeNode, filter: QuickFilter): boolean
       return node.type === 'tab' && node.tabState !== 'active';
     case 'docs':
       return node.type === 'doc';
+    case 'overdue':
+      return isOverdue(node, today);
     default:
       return node.status === filter;
+  }
+}
+
+/** Adds a matching row and all of its ancestors to the visible set. */
+function addWithAncestors(
+  result: Set<string>,
+  node: TreeNode,
+  byId: Map<string, TreeNode>,
+): void {
+  let current: TreeNode | undefined = node;
+  while (current) {
+    if (result.has(current.id)) break;
+    result.add(current.id);
+    current = current.parentId ? byId.get(current.parentId) : undefined;
   }
 }
 
@@ -167,12 +202,41 @@ export function matchingNodeIds(
       .toLowerCase();
     const bodyMatches = node.docId ? docMatches?.has(node.docId) === true : false;
     if (!haystack.includes(q) && !bodyMatches) continue;
-    let current: TreeNode | undefined = node;
-    while (current) {
-      if (result.has(current.id)) break;
-      result.add(current.id);
-      current = current.parentId ? byId.get(current.parentId) : undefined;
-    }
+    addWithAncestors(result, node, byId);
+  }
+  return result;
+}
+
+export interface FilterOptions {
+  /** Pre-resolved accents from the tree panel, to avoid a second pass. */
+  accents?: Map<string, NodeAccent>;
+  /** Override for tests so "today" does not depend on the wall clock. */
+  today?: string;
+}
+
+/**
+ * Ids visible under the quick filters and the accent filter, plus ancestors.
+ *
+ * Filters combine by AND and compare the effective (inherited) accent colour,
+ * because that is the stripe the user sees on the row. Returns `null` when no
+ * filter is active.
+ */
+export function matchingFilterIds(
+  nodes: TreeNode[],
+  filters: ReadonlySet<QuickFilter>,
+  accentFilter: AccentKey | null,
+  options: FilterOptions = {},
+): Set<string> | null {
+  if (filters.size === 0 && accentFilter == null) return null;
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const accents = options.accents ?? resolveAccents(nodes);
+  const today = options.today ?? todayIso();
+  const wanted = [...filters];
+  const result = new Set<string>();
+  for (const node of nodes) {
+    if (accentFilter != null && accents.get(node.id)?.effective !== accentFilter) continue;
+    if (!wanted.every((filter) => matchesQuickFilter(node, filter, today))) continue;
+    addWithAncestors(result, node, byId);
   }
   return result;
 }

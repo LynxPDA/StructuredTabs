@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatIsoDate,
   formatIsoDayMonth,
+  isOverdue,
   isoParts,
   maskIsoDate,
   monthGrid,
@@ -205,5 +206,25 @@ describe('isoParts', () => {
 
   it('rejects anything else', () => {
     expect(isoParts('12.09.2026')).toBeNull();
+  });
+});
+
+describe('isOverdue', () => {
+  it('matches a past due date that is not done', () => {
+    expect(isOverdue({ dueDate: '2026-01-19', status: 'in_progress' }, '2026-01-20')).toBe(true);
+    expect(isOverdue({ dueDate: '2026-01-19' }, '2026-01-20')).toBe(true);
+  });
+
+  it('does not match today or a future date', () => {
+    expect(isOverdue({ dueDate: '2026-01-20' }, '2026-01-20')).toBe(false);
+    expect(isOverdue({ dueDate: '2026-01-21' }, '2026-01-20')).toBe(false);
+  });
+
+  it('does not match a done row even when the date is past', () => {
+    expect(isOverdue({ dueDate: '2026-01-19', status: 'done' }, '2026-01-20')).toBe(false);
+  });
+
+  it('does not match a row without a due date', () => {
+    expect(isOverdue({ status: 'blocked' }, '2026-01-20')).toBe(false);
   });
 });

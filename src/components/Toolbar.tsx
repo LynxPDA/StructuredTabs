@@ -1,25 +1,178 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from './Icon';
 import { SettingsMenu } from './SettingsMenu';
 import { WorkspaceMenu } from './WorkspaceMenu';
 import { saveSettings } from '@/lib/db';
 import { t } from '@/lib/i18n';
+import {
+  ACCENT_COLORS,
+  ACCENT_KEYS,
+  accentLabel,
+  type AccentKey,
+} from '@/lib/colors';
 import { quickFilterLabel, type QuickFilter } from '@/lib/useData';
 import type { PinActiveTab, RevealActiveTab, Settings, Workspace } from '@/lib/types';
 
-/** Chips are grouped by intent: lifecycle first, then note type, then status. */
+/** Chips are grouped by intent: lifecycle, note type, status and deadlines. */
 const FILTER_GROUPS: ReadonlyArray<{
-  label: 'filter.group.tabs' | 'filter.group.type' | 'filter.group.status';
+  label:
+    | 'filter.group.tabs'
+    | 'filter.group.type'
+    | 'filter.group.status'
+    | 'filter.group.dates';
   filters: QuickFilter[];
 }> = [
   { label: 'filter.group.tabs', filters: ['active', 'closed'] },
   { label: 'filter.group.type', filters: ['docs'] },
   { label: 'filter.group.status', filters: ['todo', 'in_progress', 'blocked', 'done'] },
+  { label: 'filter.group.dates', filters: ['overdue'] },
 ];
 
 const ANY_FILTERS = new Set<QuickFilter>(
   FILTER_GROUPS.flatMap((group) => group.filters),
 );
+
+/**
+ * One compact button for the accent-colour filter.
+ *
+ * The popover is rendered in `document.body` and placed from the button's
+ * rectangle, so it is not clipped by the narrow panel and flips at both edges.
+ */
+function ColorFilterButton(props: {
+  value: AccentKey | null;
+  onChange: (value: AccentKey | null) => void;
+}) {
+  const { value, onChange } = props;
+  const [open, setOpen] = useState(false);
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const measure = () => {
+      const anchor = buttonRef.current;
+      if (!anchor) return;
+      const box = anchor.getBoundingClientRect();
+      const menu = menuRef.current?.getBoundingClientRect();
+      const width = menu?.width ?? 130;
+      const height = menu?.height ?? 104;
+      const margin = 8;
+      let left = box.left;
+      if (left + width > window.innerWidth - margin) {
+        left = Math.max(margin, window.innerWidth - margin - width);
+      }
+      let top = box.bottom + 4;
+      if (top + height > window.innerHeight - margin) {
+        top = Math.max(margin, box.top - 4 - height);
+      }
+      setPlace({ left, top });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    window.addEventListener('scroll', measure, true);
+    return () => {
+      window.removeEventListener('resize', measure);
+      window.removeEventListener('scroll', measure, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (menuRef.current?.contains(target)) return;
+      if (buttonRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const label = value
+    ? `${t('filter.accent')}: ${accentLabel(value)}`
+    : t('filter.accent');
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={`color-filter__button${value ? ' has-color' : ''}`}
+        data-accent={value ?? ''}
+        title={open ? undefined : label}
+        aria-label={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-pressed={value != null}
+        onClick={() => setOpen((current) => !current)}
+      >
+        {value ? (
+          <span
+            className="color-filter__dot"
+            style={{ background: ACCENT_COLORS[value] }}
+          />
+        ) : (
+          <Icon name="palette" size={13} />
+        )}
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="menu color-filter__menu"
+            role="menu"
+            aria-label={t('filter.accent')}
+            style={place ? { left: place.left, top: place.top } : { visibility: 'hidden' }}
+          >
+            <div className="color-filter__grid">
+              {ACCENT_KEYS.map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={value === key}
+                  className={`color-filter__swatch${value === key ? ' is-on' : ''}`}
+                  data-accent={key}
+                  style={{ background: ACCENT_COLORS[key] }}
+                  title={accentLabel(key)}
+                  aria-label={accentLabel(key)}
+                  onClick={() => {
+                    onChange(value === key ? null : key);
+                    setOpen(false);
+                  }}
+                />
+              ))}
+            </div>
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={value == null}
+              className="menu__item color-filter__all"
+              onClick={() => {
+                onChange(null);
+                setOpen(false);
+              }}
+            >
+              <span className="color-filter__all-mark">
+                {value == null ? <Icon name="check" size={11} /> : null}
+              </span>
+              <span className="menu__item-text">{t('filter.accentAll')}</span>
+            </button>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
 
 export interface ToolbarProps {
   workspaces: Workspace[];
@@ -29,6 +182,8 @@ export interface ToolbarProps {
   onQueryChange: (q: string) => void;
   filters: ReadonlySet<QuickFilter>;
   onToggleFilter: (filter: QuickFilter) => void;
+  accentFilter: AccentKey | null;
+  onAccentFilterChange: (accent: AccentKey | null) => void;
   onSwitchWorkspace: (id: string) => void;
   onCreateWorkspace: () => void;
   onRenameWorkspace: (ws: Workspace, name: string) => void;
@@ -70,6 +225,8 @@ export function Toolbar(props: ToolbarProps) {
     onQueryChange,
     filters,
     onToggleFilter,
+    accentFilter,
+    onAccentFilterChange,
     onSwitchWorkspace,
     onCreateWorkspace,
     onRenameWorkspace,
@@ -332,6 +489,7 @@ export function Toolbar(props: ToolbarProps) {
                 key={filter}
                 type="button"
                 className={`chip${filters.has(filter) ? ' is-on' : ''}`}
+                data-filter={filter}
                 aria-pressed={filters.has(filter)}
                 title={t(FILTER_GROUPS.find((group) => group.filters.includes(filter))?.label ?? 'filter.group.tabs')}
                 onClick={() => onToggleFilter(filter)}
@@ -339,12 +497,14 @@ export function Toolbar(props: ToolbarProps) {
                 {quickFilterLabel(filter)}
               </button>
             ))}
-            {filters.size > 0 && (
+            <ColorFilterButton value={accentFilter} onChange={onAccentFilterChange} />
+            {(filters.size > 0 || accentFilter !== null) && (
               <button
                 type="button"
                 className="chip chip--clear"
                 onClick={() => {
                   for (const filter of filters) onToggleFilter(filter);
+                  onAccentFilterChange(null);
                 }}
               >
                 {t('common.reset')}

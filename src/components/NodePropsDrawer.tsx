@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 import { CalendarPopover } from './CalendarPopover';
 import { ACCENT_COLORS, ACCENT_KEYS, accentLabel, isAccentKey } from '@/lib/colors';
-import { formatIsoDate, maskIsoDate, parseIsoDate, todayIso } from '@/lib/dates';
+import { formatIsoDate, isOverdue, maskIsoDate, parseIsoDate } from '@/lib/dates';
 import { t } from '@/lib/i18n';
 import { STATUS_ORDER, dotColor, type TreeNode } from '@/lib/types';
 
@@ -223,7 +223,7 @@ export function NodePropsDrawer(props: NodePropsDrawerProps) {
     [onPatch],
   );
 
-  const overdue = Boolean(node.dueDate && node.dueDate < todayIso() && node.status !== 'done');
+  const overdue = isOverdue(node);
 
   /*
    * The exact column name from the workflow, falling back to the local four.

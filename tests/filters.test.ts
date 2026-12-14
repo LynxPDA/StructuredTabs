@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '@/lib/db';
 import { createNode, updateNode } from '@/lib/actions';
-import { matchesQuickFilter, quickFilterLabel } from '@/lib/useData';
+import { matchesQuickFilter, matchingFilterIds, quickFilterLabel } from '@/lib/useData';
 import type { TreeNode } from '@/lib/types';
 
 const node = (over: Partial<TreeNode> & { id: string }): TreeNode => ({
@@ -51,10 +51,86 @@ describe('matchesQuickFilter', () => {
     expect(matchesQuickFilter(node({ id: 'none' }), 'todo')).toBe(false);
   });
 
+  it('matches overdue only before today and outside done', () => {
+    const today = '2026-01-20';
+    expect(matchesQuickFilter(node({ id: 'a', dueDate: '2026-01-19', status: 'todo' }), 'overdue', today)).toBe(true);
+    expect(matchesQuickFilter(node({ id: 'b', dueDate: '2026-01-20', status: 'todo' }), 'overdue', today)).toBe(false);
+    expect(matchesQuickFilter(node({ id: 'c', dueDate: '2026-01-21', status: 'todo' }), 'overdue', today)).toBe(false);
+    expect(matchesQuickFilter(node({ id: 'd', dueDate: '2026-01-19', status: 'done' }), 'overdue', today)).toBe(false);
+    expect(matchesQuickFilter(node({ id: 'e', status: 'todo' }), 'overdue', today)).toBe(false);
+    expect(matchesQuickFilter(node({ id: 'f' }), 'overdue', today)).toBe(false);
+    expect(
+      matchesQuickFilter(
+        node({
+          id: 'g',
+          dueDate: '2026-01-19',
+          status: 'done',
+          jiraIssue: {
+            key: 'K-1',
+            folderNodeId: 'folder',
+            remoteStatusName: 'Done',
+            remoteStatusCategory: 'done',
+            remoteStatusColor: 'green',
+          },
+        }),
+        'overdue',
+        today,
+      ),
+    ).toBe(false);
+  });
+
   it('labels every filter', () => {
-    for (const filter of ['active', 'closed', 'docs', 'todo'] as const) {
+    for (const filter of ['active', 'closed', 'docs', 'todo', 'overdue'] as const) {
       expect(quickFilterLabel(filter)).toBeTruthy();
     }
+  });
+});
+
+describe('matchingFilterIds', () => {
+  const today = '2026-01-20';
+  const nodes: TreeNode[] = [
+    node({ id: 'folder', type: 'folder', color: 'blue' }),
+    node({ id: 'child', parentId: 'folder', dueDate: '2026-01-19', status: 'in_progress' }),
+    node({ id: 'done', parentId: 'folder', dueDate: '2026-01-19', status: 'done' }),
+    node({ id: 'future', parentId: 'folder', dueDate: '2026-01-21', status: 'todo' }),
+    node({ id: 'plain', parentId: 'folder' }),
+    node({ id: 'warm', type: 'folder', color: 'red' }),
+    node({ id: 'warm-child', parentId: 'warm', color: 'green' }),
+  ];
+
+  it('returns null when no filter is active', () => {
+    expect(matchingFilterIds(nodes, new Set(), null, { today })).toBeNull();
+  });
+
+  it('keeps overdue rows and their ancestors only', () => {
+    const visible = matchingFilterIds(nodes, new Set(['overdue']), null, { today });
+    expect([...(visible ?? [])].sort()).toEqual(['child', 'folder']);
+  });
+
+  it('matches the effective colour on the folder and its inherited descendants', () => {
+    const visible = matchingFilterIds(nodes, new Set(), 'blue');
+    expect([...(visible ?? [])].sort()).toEqual([
+      'child',
+      'done',
+      'folder',
+      'future',
+      'plain',
+    ]);
+  });
+
+  it('does not match a row whose inherited colour is overridden', () => {
+    const visible = matchingFilterIds(nodes, new Set(), 'red');
+    expect([...(visible ?? [])].sort()).toEqual(['warm']);
+  });
+
+  it('combines the colour with a quick filter by AND', () => {
+    const visible = matchingFilterIds(nodes, new Set(['overdue']), 'blue', { today });
+    expect([...(visible ?? [])].sort()).toEqual(['child', 'folder']);
+    expect(matchingFilterIds(nodes, new Set(['active']), 'blue', { today })?.size).toBe(0);
+  });
+
+  it('returns an empty set when nothing matches the selected colour', () => {
+    expect(matchingFilterIds(nodes, new Set(), 'purple', { today })?.size).toBe(0);
   });
 });
 

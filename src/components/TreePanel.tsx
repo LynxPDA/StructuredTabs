@@ -12,8 +12,8 @@ import {
 } from '@/lib/dnd';
 import {
   buildTree,
+  matchingFilterIds,
   matchingNodeIds,
-  matchesQuickFilter,
   type QuickFilter,
   useNoteMatches,
 } from '@/lib/useData';
@@ -32,6 +32,8 @@ export interface TreePanelProps {
   query: string;
   /** Selected quick-filter chips; a node must match all of them. */
   filters: ReadonlySet<QuickFilter>;
+  /** Effective accent colour the rows must match, or `null` for all. */
+  accentFilter: AccentKey | null;
   activeTabNodeId: string | null;
   selectedIds: ReadonlySet<string>;
   /** Size of the selection, shown in the batch bar. */
@@ -237,6 +239,7 @@ export function TreePanel(props: TreePanelProps) {
     workspaceId,
     query,
     filters,
+    accentFilter,
     activeTabNodeId,
     selectedIds,
     selectedCount,
@@ -308,28 +311,16 @@ export function TreePanel(props: TreePanelProps) {
   const accents = useMemo(() => resolveAccents(nodes), [nodes]);
 
   /**
-   * Chips narrow the tree the same way the text query does: matching rows stay,
-   * and their ancestors stay too so the branch can be followed. Chips combine
-   * with AND, which makes "sleeping + blocked" a usable question.
+   * Chips and the accent filter narrow the tree the same way the text query
+   * does: matching rows stay, and their ancestors stay too so the branch can be
+   * followed. All filters combine with AND, which makes "sleeping + blocked" a
+   * usable question; the accent filter compares the effective colour, not the
+   * stored field alone.
    */
-  const filterVisible = useMemo(() => {
-    if (filters.size === 0) return null;
-    const byId = new Map(nodes.map((node) => [node.id, node]));
-    const result = new Set<string>();
-    // Materialised once: spreading the set inside the loop allocated a fresh
-    // array per row, which on a few thousand rows is pure garbage.
-    const wanted = [...filters];
-    for (const node of nodes) {
-      if (!wanted.every((filter) => matchesQuickFilter(node, filter))) continue;
-      let current: TreeNode | undefined = node;
-      while (current) {
-        if (result.has(current.id)) break;
-        result.add(current.id);
-        current = current.parentId ? byId.get(current.parentId) : undefined;
-      }
-    }
-    return result;
-  }, [nodes, filters]);
+  const filterVisible = useMemo(
+    () => matchingFilterIds(nodes, filters, accentFilter, { accents }),
+    [nodes, filters, accentFilter, accents],
+  );
 
   /**
    * The text query and the chips both narrow the tree, so a row has to satisfy
@@ -815,7 +806,7 @@ export function TreePanel(props: TreePanelProps) {
       >
         {rows.length === 0 ? (
           <div className="tree-empty">
-            {query || filters.size > 0 ? (
+            {query || filters.size > 0 || accentFilter !== null ? (
               t('tree.nothingFound')
             ) : (
               <>

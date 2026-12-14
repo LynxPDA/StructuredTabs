@@ -135,6 +135,7 @@ export function App() {
 
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<ReadonlySet<QuickFilter>>(new Set());
+  const [accentFilter, setAccentFilter] = useState<AccentKey | null>(null);
   const [revealRequest, setRevealRequest] = useState<RevealRequest | null>(null);
   const revealTokenRef = useRef(0);
   const finishReveal = useCallback((token: number) => {
@@ -907,6 +908,7 @@ export function App() {
           if (!target || token !== revealTokenRef.current) return;
           setQuery('');
           setFilters(new Set());
+          setAccentFilter(null);
           if (target.kind === 'inbox') {
             if (workspaceId) await isolateFolderPath(workspaceId, null);
             if (token !== revealTokenRef.current) return;
@@ -1083,6 +1085,8 @@ export function App() {
         onQueryChange={setQuery}
         filters={filters}
         onToggleFilter={toggleFilter}
+        accentFilter={accentFilter}
+        onAccentFilterChange={setAccentFilter}
         onSwitchWorkspace={(id) => void saveSettings({ activeWorkspaceId: id })}
         onCreateWorkspace={() => void handleCreateWorkspace()}
         onRenameWorkspace={(ws, name) => void renameWorkspace(ws.id, { name })}
@@ -1113,6 +1117,7 @@ export function App() {
           workspaceId={activeWorkspace.id}
           query={query}
           filters={filters}
+          accentFilter={accentFilter}
           activeTabNodeId={activeTabNodeId}
           selectedIds={selection.ids}
           selectedCount={selectedNodes.length}

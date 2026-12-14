@@ -2,7 +2,7 @@
  * Runs every end-to-end suite, several at a time.
  *
  * Each suite starts its own Chrome and loads the unpacked extension, so the
- * wall time used to be the sum of fourteen browser boots plus the fixed waits
+ * wall time used to be the sum of fifteen browser boots plus the fixed waits
  * inside each one. The suites share nothing — separate profiles, separate
  * extension ids — so running them side by side is safe, and the RAM cost is one
  * headless browser per worker.
@@ -27,6 +27,7 @@ const ALL = [
   'notes-ui',
   'select',
   'props',
+  'filters',
   'locate',
   'calendar',
   'jira',

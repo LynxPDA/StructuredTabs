@@ -22,7 +22,7 @@ import {
   type AccentKey,
   type NodeAccent,
 } from '@/lib/colors';
-import { formatIsoDayMonth, formatIsoDate, todayIso } from '@/lib/dates';
+import { formatIsoDayMonth, formatIsoDate, isOverdue } from '@/lib/dates';
 import { rowPaddingLeft } from '@/lib/layout';
 import { t } from '@/lib/i18n';
 import { STATUS_ORDER, dotColor, type TreeNode } from '@/lib/types';
@@ -712,7 +712,7 @@ export function TreeRow(props: TreeRowProps) {
         {node.dueDate && (
           <span
             className={`row-pill row-pill--due${
-              node.dueDate < todayIso() && node.status !== 'done' ? ' is-overdue' : ''
+              isOverdue(node) ? ' is-overdue' : ''
             }`}
             title={t('tree.due', { date: formatIsoDate(node.dueDate) })}
           >
