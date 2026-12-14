@@ -628,7 +628,10 @@ export function createTabSync(): Promise<void> {
     // Older engines omit the argument; one round trip is still better than nothing.
     void browser.windows
       .getCurrent()
-      .then((window) => (window?.id != null ? panel?.open({ windowId: window.id }) : undefined))
+      .then((window) => {
+        if (window?.id == null) return undefined;
+        return panel?.open({ windowId: window.id });
+      })
       .catch(() => undefined);
   });
 

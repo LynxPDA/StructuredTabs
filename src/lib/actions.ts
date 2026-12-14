@@ -748,7 +748,7 @@ export async function openNodeTab(nodeId: string, options?: { active?: boolean }
   const windowId = current[0]?.windowId;
   // `windowId: undefined` fails schema validation in Firefox, so the key is
   // only present when the browser actually reported a window.
-  const base = { url: node.url, active, ...(windowId != null ? { windowId } : {}) };
+  const base = { url: node.url, active, ...(windowId == null ? {} : { windowId }) };
   const tab = await createTab(base);
   if (tab?.id != null) {
     await bindTab(tab.id, nodeId, tab as BrowserTab);
@@ -1244,14 +1244,14 @@ export async function openNewTabInTree(input: {
    */
   const current = await browser.tabs.query({ active: true, currentWindow: true });
   const windowId = current[0]?.windowId;
-  const payload = { ...(windowId != null ? { windowId } : {}) };
+  const payload = { ...(windowId == null ? {} : { windowId }) };
   const tab = await createTabLike(payload);
-  if (tab?.id != null) {
-    await bindTab(tab.id, node.id, tab as BrowserTab);
-  } else {
+  if (tab?.id == null) {
     // The browser refused to open a tab, so the reserved row has nothing to show:
     // leaving it behind would put a dead `about:blank` line under the cursor.
     await db.nodes.delete(node.id);
+  } else {
+    await bindTab(tab.id, node.id, tab as BrowserTab);
   }
   broadcastChange();
   return node;

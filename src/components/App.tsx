@@ -230,7 +230,7 @@ export function App() {
     const tab = await browser.tabs.create({
       url,
       active: true,
-      ...(windowId != null ? { windowId } : {}),
+      ...(windowId == null ? {} : { windowId }),
     });
     // Binding the editor tab to the node keeps the tree's active-tab highlight
     // working and lets a second click focus the page instead of opening it twice.
