@@ -1670,8 +1670,9 @@ button {
 
 /* Accent stripe. It is a real button, not a pseudo-element: clicking it opens
    the palette, so the colour is changed where it is displayed instead of from a
-   separate button in the row actions. An uncoloured row keeps the element in
-   place — the padding shift stays constant — and only reveals it on hover. */
+   separate button in the row actions. Its 3px slot is always reserved, so a
+   coloured row and a plain row start their title at the same x; an inherited hue
+   only softens opacity and never narrows the stripe. */
 .row-accent {
   flex: 0 0 auto;
   align-self: stretch;
@@ -1685,10 +1686,6 @@ button {
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.12s ease, background 0.12s ease;
-}
-
-.row-accent.is-inherited {
-  width: 2px;
 }
 
 .tree-row:hover .row-accent,

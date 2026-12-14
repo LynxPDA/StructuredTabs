@@ -18,7 +18,7 @@ StructuredTabs keeps a tree instead. A folder can hold folders, tabs and notes t
 
 **Notes that are plain Markdown.** Any folder can hold notes. A note opens as its own page beside the site you are reading, in Visual, Markdown or Split mode, with clickable checkboxes and autosave. Tables are asked for by size: a grid picks the small ones, two fields cover anything larger, and afterwards the same button — or a right click inside the table — adds and removes rows and columns, toggles the header and deletes the table.
 
-**Rows carry properties.** Status, start and due dates, a short note and an accent colour, in a card that expands from the row. Dates are typed and shown day first (`31.12.2026`) and stored as `YYYY-MM-DD`, so they compare as dates rather than as text.
+**Rows carry properties.** Status, start and due dates, a short note and an accent colour, in a card that expands from the row. Dates are typed and shown day first (`31.12.2026`) and stored as `YYYY-MM-DD`, so they compare as dates rather than as text. An accent stripe sits in its own fixed slot, so a coloured row and its plain neighbours keep the same title alignment.
 
 **Jira folders.** A folder can mirror a JQL query. Its own rows — notes, subfolders, filed tabs — stay on top, and the issues the query returns live below a `Jira · N` separator that folds them shut in one click. The list is the query's: it follows the `ORDER BY`, and an issue that drops out of the result leaves the folder. A custom title, a note and a colour are never overwritten by a refresh.
 

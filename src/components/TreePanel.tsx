@@ -17,7 +17,7 @@ import {
   type QuickFilter,
   useNoteMatches,
 } from '@/lib/useData';
-import { accentStyle, resolveAccents, type AccentKey } from '@/lib/colors';
+import { resolveAccents, type AccentKey } from '@/lib/colors';
 import { compareOrder } from '@/lib/db';
 import { jiraBlockOffset } from '@/lib/layout';
 import { t } from '@/lib/i18n';
@@ -595,10 +595,7 @@ export function TreePanel(props: TreePanelProps) {
   };
 
   // Left edge of the folder's own icon — see `jiraBlockOffset` in `lib/layout`.
-  const blockOffset = (node: TreeNode, depth: number): number => {
-    const accent = accents.get(node.id);
-    return jiraBlockOffset(depth, !!accentStyle(accent).color, !!accent?.inherited);
-  };
+  const blockOffset = (depth: number): number => jiraBlockOffset(depth);
 
   const renderNode = (node: TreeNode, depth: number) => {
     if (rowRefs.has(node.id)) return;
@@ -665,7 +662,7 @@ export function TreePanel(props: TreePanelProps) {
      */
     const collapsed = jiraCollapsed.has(node.id);
     const block = jiraBlockOf(children);
-    const offset = blockOffset(node, depth);
+    const offset = blockOffset(depth);
     let separatorDrawn = false;
     let closingDrawn = false;
     const endLine = () => (

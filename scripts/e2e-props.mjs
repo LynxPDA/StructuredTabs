@@ -50,6 +50,58 @@ try {
   await panel.waitForSelector('.tree-row');
   await new Promise((r) => setTimeout(r, 700));
 
+  /*
+   * A coloured row and a plain row of the same depth must share the title's x.
+   * The stripe occupies a fixed slot in every row; an inherited hue only fades.
+   */
+  const titleLeft = (label) =>
+    panel.evaluate((text) => {
+      const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+        r.textContent.includes(text),
+      );
+      const title = row?.querySelector('.row-title');
+      return title ? title.getBoundingClientRect().left : null;
+    }, label);
+  const alignedAtRest = {
+    colored: await titleLeft('Проект Atlas'),
+    plain: await titleLeft('Почитать позже'),
+    inherited: await titleLeft('Atlas — тех. задание'),
+    nestedPlain: await titleLeft('IndexedDB в расширениях'),
+  };
+  check(
+    'coloured and plain rows share the title x',
+    alignedAtRest.colored != null &&
+      alignedAtRest.plain != null &&
+      Math.abs(alignedAtRest.colored - alignedAtRest.plain) < 0.5,
+    JSON.stringify({ colored: alignedAtRest.colored, plain: alignedAtRest.plain }),
+  );
+  check(
+    'inherited and plain child rows share the title x',
+    alignedAtRest.inherited != null &&
+      alignedAtRest.nestedPlain != null &&
+      Math.abs(alignedAtRest.inherited - alignedAtRest.nestedPlain) < 0.5,
+    JSON.stringify({ inherited: alignedAtRest.inherited, plain: alignedAtRest.nestedPlain }),
+  );
+  const hoverPoint = await panel.evaluate(() => {
+    const row = [...document.querySelectorAll('.tree-row')].find((r) =>
+      r.textContent.includes('Проект Atlas'),
+    );
+    if (!row) return null;
+    const box = row.getBoundingClientRect();
+    return { x: box.x + 60, y: box.y + box.height / 2 };
+  });
+  let alignedOnHover = null;
+  if (hoverPoint) {
+    await panel.mouse.move(hoverPoint.x, hoverPoint.y);
+    await new Promise((r) => setTimeout(r, 300));
+    alignedOnHover = { colored: await titleLeft('Проект Atlas'), plain: await titleLeft('Почитать позже') };
+  }
+  check(
+    'hovering keeps the title x aligned',
+    alignedOnHover != null && Math.abs(alignedOnHover.colored - alignedOnHover.plain) < 0.5,
+    JSON.stringify(alignedOnHover),
+  );
+
   /** Hovers a row so its action buttons render, then opens the card. */
   const openCard = async (title) => {
     const point = await panel.evaluate((label) => {
@@ -302,7 +354,7 @@ try {
    * gesture is replayed with the real mouse: a synthetic DragEvent never reaches
    * Pragmatic DnD.
    */
-  const depthOf = (pad) => (pad % 14 === 10 ? (pad - 10) / 14 : (pad - 4) / 14);
+  const depthOf = (pad) => (pad - 4) / 14;
   const rowDepths = () =>
     panel.evaluate(() =>
       [...document.querySelectorAll('.tree-row')].map((r) => ({

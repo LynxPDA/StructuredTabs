@@ -8,23 +8,21 @@ import { describe, expect, it } from 'vitest';
 import { GRID, jiraBlockOffset, rowPaddingLeft } from '@/lib/layout';
 
 describe('row grid', () => {
-  it('reserves the accent inset only for rows carrying a stripe', () => {
-    expect(rowPaddingLeft(0, true) - rowPaddingLeft(0, false)).toBe(GRID.accentInset);
+  it('keeps the accent slot out of the row padding', () => {
+    expect(rowPaddingLeft(0)).toBe(GRID.rowPadding);
+    expect(rowPaddingLeft(1) - rowPaddingLeft(0)).toBe(GRID.indentStep);
   });
 
   it('indents one step per nesting level', () => {
-    expect(rowPaddingLeft(3, false) - rowPaddingLeft(0, false)).toBe(3 * GRID.indentStep);
+    expect(rowPaddingLeft(3) - rowPaddingLeft(0)).toBe(3 * GRID.indentStep);
   });
 
-  it('places the block frame under the folder icon, one stripe pixel softer when inherited', () => {
-    // depth 0, no accent stripe of its own: stripe + margin + gap + dot + gap + caret + gap.
-    expect(jiraBlockOffset(0, false, false)).toBe(
+  it('places the block frame under the folder icon, whatever accent the row has', () => {
+    // depth 0: stripe + margin + gap + dot + gap + caret + gap.
+    expect(jiraBlockOffset(0)).toBe(
       GRID.rowPadding + GRID.stripe + GRID.stripeMargin + GRID.gap + GRID.statusDot + GRID.gap + GRID.caretSlot + GRID.gap,
     );
-    expect(jiraBlockOffset(0, false, true)).toBe(jiraBlockOffset(0, false, false) - 1);
     // The frame follows the row it belongs to: one indent step per level.
-    expect(jiraBlockOffset(2, false, false) - jiraBlockOffset(0, false, false)).toBe(
-      2 * GRID.indentStep,
-    );
+    expect(jiraBlockOffset(2) - jiraBlockOffset(0)).toBe(2 * GRID.indentStep);
   });
 });

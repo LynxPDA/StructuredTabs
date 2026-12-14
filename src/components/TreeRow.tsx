@@ -459,7 +459,7 @@ export function TreeRow(props: TreeRowProps) {
       <div
         ref={rowRef}
         className={classes}
-        style={{ paddingLeft: rowPaddingLeft(depth, !!accentPaint.color) }}
+        style={{ paddingLeft: rowPaddingLeft(depth) }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         onClick={(event) => {

@@ -12,11 +12,8 @@ export const GRID = {
   rowPadding: 4,
   /** One nesting level. */
   indentStep: 14,
-  /** Extra inset reserved by a row carrying an accent stripe. */
-  accentInset: 6,
-  /** Accent stripe, its right margin, and the softer width of an inherited hue. */
+  /** Accent stripe slot and its right margin; every row keeps the slot. */
   stripe: 3,
-  stripeInherited: 2,
   stripeMargin: 4,
   /** The flex gap between the pieces of a row. */
   gap: 5,
@@ -26,11 +23,11 @@ export const GRID = {
 } as const;
 
 /**
- * Left inset of the row at `depth`: base padding, one step per nesting level,
- * plus the accent reservation.
+ * Left inset of the row at `depth`: base padding and one step per nesting level.
+ * The accent stripe always occupies its flex slot, so colour never moves the row.
  */
-export function rowPaddingLeft(depth: number, hasAccent: boolean): number {
-  return GRID.rowPadding + depth * GRID.indentStep + (hasAccent ? GRID.accentInset : 0);
+export function rowPaddingLeft(depth: number): number {
+  return GRID.rowPadding + depth * GRID.indentStep;
 }
 
 /**
@@ -40,15 +37,10 @@ export function rowPaddingLeft(depth: number, hasAccent: boolean): number {
  * so the block reads nested under the folder's icon instead of running a
  * full-bleed divider across the tree column.
  */
-export function jiraBlockOffset(
-  depth: number,
-  hasAccent: boolean,
-  stripeInherited: boolean,
-): number {
-  const stripe = stripeInherited ? GRID.stripeInherited : GRID.stripe;
+export function jiraBlockOffset(depth: number): number {
   return (
-    rowPaddingLeft(depth, hasAccent) +
-    stripe +
+    rowPaddingLeft(depth) +
+    GRID.stripe +
     GRID.stripeMargin +
     GRID.gap +
     GRID.statusDot +
