@@ -4,7 +4,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '@/lib/db';
-import { applyImport, planImport, readDirectoryFiles } from '@/lib/import-folder';
+import { applyImport, parseFrontMatter, planImport, readDirectoryFiles } from '@/lib/import-folder';
 
 const file = (path: string, content = ''): { path: string; content: string } => ({ path, content });
 
@@ -74,6 +74,39 @@ describe('planImport', () => {
     const plan = planImport([file('Проект/Проект.md', 'x')]);
     expect(plan.nodes.filter((node) => node.type === 'folder')).toHaveLength(1);
     expect(plan.nodes.filter((node) => node.type === 'doc')).toHaveLength(1);
+  });
+});
+
+describe('parseFrontMatter', () => {
+  it('reads the block the exporter writes and returns the body untouched', () => {
+    const note = '---\nstart: 2026-01-05\ndue: 2026-01-19\nstatus: todo\nlabels: ["a", "b"]\n---\n\n# Тело\n';
+    const { body, props } = parseFrontMatter(note);
+    expect(props).toEqual({
+      startDate: '2026-01-05',
+      dueDate: '2026-01-19',
+      status: 'todo',
+      labels: ['a', 'b'],
+    });
+    expect(body).toBe('# Тело\n');
+  });
+
+  /*
+   * A note whose very first line is a horizontal rule is not front matter: the
+   * exporter only writes `key: value` lines, and a line without a colon means
+   * the block is the note's own text. The old reader swallowed everything up to
+   * the second delimiter as a header — the text between the rules simply
+   * disappeared on import.
+   */
+  it('keeps a note whose first line is a horizontal rule whole', () => {
+    const note = '---\nJust text\n---\nbody\n';
+    const { body, props } = parseFrontMatter(note);
+    expect(body).toBe(note);
+    expect(props).toEqual({});
+  });
+
+  it('treats a delimiter that is not the first line as body', () => {
+    const note = 'text\n---\nmore\n';
+    expect(parseFrontMatter(note).body).toBe(note);
   });
 });
 

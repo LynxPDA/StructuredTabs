@@ -608,6 +608,21 @@ describe('field selection', () => {
     expect(decodeURIComponent(fallback?.url ?? '')).toContain('status');
   });
 
+  it('tries the GET fallback on the statuses a proxy really returns', async () => {
+    // Proxies refuse the POST search endpoint with 400/403 and an HTML body,
+    // not with 405; the search is a read, so the retry is safe.
+    for (const status of [400, 403]) {
+      const seen: { url: string; method: string }[] = [];
+      const fetchMock = vi.fn(async (url: string, init?: { method?: string }) => {
+        seen.push({ url, method: init?.method ?? 'GET' });
+        if ((init?.method ?? 'GET') === 'POST') return jsonResponse({}, status);
+        return jsonResponse({ issues: [] });
+      });
+      await client.jiraSearch(CONNECTION, 'project = X', 10, fetchMock as never);
+      expect(seen.at(-1)?.method).toBe('GET');
+    }
+  });
+
   it('asks for the status and never for a date', async () => {
     const bodies: string[] = [];
     const fetchMock = vi.fn(async (_url: string, init?: { body?: string }) => {

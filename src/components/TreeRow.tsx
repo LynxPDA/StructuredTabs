@@ -880,7 +880,7 @@ export function TreeRow(props: TreeRowProps) {
               className={`row-lock${node.lockUrl ? ' is-locked' : ''}`}
               title={node.lockUrl ? t('tree.lock.locked') : t('tree.lock.unlocked')}
               aria-pressed={node.lockUrl === true}
-              aria-label={t('tree.lock.unlocked')}
+              aria-label={node.lockUrl ? t('tree.lock.locked') : t('tree.lock.unlocked')}
               onClick={(event) => {
                 event.stopPropagation();
                 onToggleLock(node);

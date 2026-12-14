@@ -93,6 +93,10 @@ const en = {
   'settings.confirmDelete': 'Confirm before deleting',
   'settings.inboxClick': 'Clicking a tab switches to it',
   'settings.language': 'Language',
+  'settings.langAuto': 'Auto',
+  // Language names stay in their own language; only "Auto" is a normal word.
+  'settings.langEnglish': 'English',
+  'settings.langRussian': 'Русский',
   'settings.backup': 'Database backup',
   'settings.exportBackup': 'Save a full copy (.zip)',
   'settings.importBackup': 'Restore from a copy',
@@ -397,6 +401,10 @@ const ru: Record<TranslationKey, string> = {
   'settings.confirmDelete': 'Подтверждать удаление',
   'settings.inboxClick': 'Клик по вкладке переключает на неё',
   'settings.language': 'Язык',
+  'settings.langAuto': 'Автоматически',
+  // Language names stay in their own language; only "Auto" is a normal word.
+  'settings.langEnglish': 'English',
+  'settings.langRussian': 'Русский',
   'settings.backup': 'Резервная копия базы',
   'settings.exportBackup': 'Сохранить полную копию (.zip)',
   'settings.importBackup': 'Восстановить из копии',
@@ -626,10 +634,10 @@ const ru: Record<TranslationKey, string> = {
 
 const DICTIONARIES: Record<Language, Record<TranslationKey, string>> = { en, ru };
 
-export const LANGUAGES: ReadonlyArray<{ value: Language | 'auto'; label: string }> = [
-  { value: 'auto', label: 'Auto' },
-  { value: 'en', label: 'English' },
-  { value: 'ru', label: 'Русский' },
+export const LANGUAGES: ReadonlyArray<{ value: Language | 'auto'; labelKey: TranslationKey }> = [
+  { value: 'auto', labelKey: 'settings.langAuto' },
+  { value: 'en', labelKey: 'settings.langEnglish' },
+  { value: 'ru', labelKey: 'settings.langRussian' },
 ];
 
 /** Language of the browser's own interface, mapped onto the supported set. */

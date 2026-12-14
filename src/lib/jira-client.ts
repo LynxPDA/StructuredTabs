@@ -233,7 +233,20 @@ export async function jiraSearch(
     body,
   }, fetchImpl);
 
-  if (!result.ok && (result.status === 404 || result.status === 405 || result.status === 500)) {
+  /*
+   * The fallback list also carries 403 and 400: a proxy that refuses the POST
+   * search endpoint usually answers with one of those and an HTML body, not
+   * with 405. The search is a read, so retrying it over GET changes nothing but
+   * the transport.
+   */
+  if (
+    !result.ok &&
+    (result.status === 400 ||
+      result.status === 403 ||
+      result.status === 404 ||
+      result.status === 405 ||
+      result.status === 500)
+  ) {
     /*
      * The GET fallback has to carry `fields` as well.
      *

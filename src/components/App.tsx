@@ -371,7 +371,14 @@ export function App() {
     | null
   >(null);
 
+  /*
+   * There is one Jira connection, and the table keeps it alone. The modal and
+   * `resolveConnection` already behave as if it were the only one — a second
+   * row left over from an old profile would be silently invisible in the UI
+   * while folders kept pointing at it. Saving replaces, never adds.
+   */
   const handleSaveJiraConnection = useCallback(async (connection: JiraConnection) => {
+    await db.jiraConnections.clear();
     await db.jiraConnections.put(connection);
   }, []);
 
@@ -617,10 +624,10 @@ export function App() {
    */
   const handleOpenSubtree = useCallback(
     async (node: TreeNode) => {
-      const ids = subtreeIds(node.id, nodes);
-      const open = await countBoundNodes(ids);
+      const ids = new Set(subtreeIds(node.id, nodes));
+      const open = await countBoundNodes([...ids]);
       const sleeping = nodes.filter(
-        (row) => ids.includes(row.id) && row.type === 'tab' && row.url,
+        (row) => ids.has(row.id) && row.type === 'tab' && row.url,
       ).length;
       const toOpen = Math.max(sleeping - open, 0);
       if (toOpen === 0) return;

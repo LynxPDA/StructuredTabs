@@ -231,9 +231,12 @@ describe('workspace archive round trip', () => {
     const folder = rows.find((row) => row.id === restored.parentId)!;
     expect(folder.title).toBe('Проект');
 
-    // The body survives too, otherwise the properties would be a hollow shell.
+    // The body survives too — exactly, character for character. Containment
+    // used to pass while every cycle slipped an extra empty line onto the top
+    // of the note, because the reader only skipped the delimiter line's own
+    // newline and left the blank line behind.
     const doc = await db.docs.get(restored.docId!)!;
-    expect(doc!.content).toContain('- [x] один');
+    expect(doc!.content).toBe('# Шаги\n\n- [x] один\n- [ ] два');
 
     const tab = rows.find((row) => row.type === 'tab')!;
     expect(tab.url).toBe('https://example.com/x');

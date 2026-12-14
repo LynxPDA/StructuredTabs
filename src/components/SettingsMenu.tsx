@@ -145,7 +145,7 @@ export function SettingsMenu(props: SettingsMenuProps) {
       {LANGUAGES.map((option) => (
         <Choice
           key={option.value}
-          label={option.label}
+          label={t(option.labelKey)}
           on={settings.language === option.value}
           onSelect={run(() => onPatch({ language: option.value as LanguageSetting }))}
         />

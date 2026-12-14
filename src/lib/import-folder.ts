@@ -55,9 +55,14 @@ export function parseFrontMatter(content: string): {
   if (end === -1) return { body: content, props };
 
   const header = content.slice(3, end);
-  // The body starts after the closing delimiter and the blank line the exporter
-  // writes, so a round trip does not accumulate empty lines at the top.
-  const body = content.slice(end + 4).replace(/^\r?\n/, '');
+  /*
+   * The body starts after the closing delimiter and the blank line the exporter
+   * writes — both newlines, not one. `end + 4` stops right behind the dashes,
+   * where the delimiter line's own newline begins; keeping only one newline
+   * here left the blank line at the top of every round-tripped note, so each
+   * export → import cycle added another empty line.
+   */
+  const body = content.slice(end + 4).replace(/^(?:\r?\n){1,2}/, '');
 
   const isoDate = (value: string): string | undefined =>
     /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
@@ -66,7 +71,11 @@ export function parseFrontMatter(content: string): {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
     const colon = line.indexOf(':');
-    if (colon === -1) continue;
+    // The exporter only ever writes `key: value` lines. A non-empty line
+    // without a colon means this is not our block but the note's own text: a
+    // horizontal rule opened at the top of the file. The whole block stays
+    // where it belongs — in the body, one character at a time.
+    if (colon === -1) return { body: content, props: {} };
     const key = line.slice(0, colon).trim();
     const value = line.slice(colon + 1).trim();
     if (key === 'start') {

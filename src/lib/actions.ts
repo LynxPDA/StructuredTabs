@@ -856,10 +856,11 @@ export async function openSubtree(nodeId: string, nodes?: TreeNode[]): Promise<n
   const root = await db.nodes.get(nodeId);
   if (!root) return 0;
   const all = nodes ?? (await db.nodes.where('workspaceId').equals(root.workspaceId).toArray());
+  const byId = new Map(all.map((row) => [row.id, row]));
   let opened = 0;
   // Pre-order, parents first: a child tab opens next to the tab it belongs to.
   for (const id of subtreeIds(nodeId, all)) {
-    const node = all.find((row) => row.id === id);
+    const node = byId.get(id);
     if (!node || node.type !== 'tab' || !node.url) continue;
     const binding = await db.bindings.where('nodeId').equals(id).first();
     if (binding) continue;
