@@ -119,13 +119,18 @@ describe('tab lifecycle', () => {
       url: 'https://child.example/',
     });
     await fake.onCreated.emit({ ...childTab });
-    await waitFor(async () => (await db.nodes.count()) === 2);
+    /*
+     * The binding, not the row count: the row is written first and `bindTab`
+     * follows, so waiting for two rows leaves a window where the row exists and
+     * its binding does not. CI lost that coin toss; the assertion below read
+     * `undefined`.
+     */
+    await waitFor(async () => (await db.bindings.get(childTab.id)) != null);
 
     const nodes = await db.nodes.toArray();
     const child = nodes.find((node: TreeNode) => node.url === 'https://child.example/');
     expect(child?.parentId).toBe(parentNode.id);
-    const binding = child ? await db.bindings.where('nodeId').equals(child.id).first() : undefined;
-    expect(binding?.tabId).toBe(childTab.id);
+    expect((await db.bindings.get(childTab.id))?.nodeId).toBe(child?.id);
   });
 
   it('keeps a pinned row when its tab closes, remembering url/title', async () => {
@@ -513,7 +518,8 @@ describe('new tab placement', () => {
       url: 'https://child.example/',
     });
     await fake.onCreated.emit({ ...childTab });
-    await waitFor(async () => (await db.nodes.count()) === 2);
+    // The binding is the last write, so it is what proves the row is complete.
+    await waitFor(async () => (await db.bindings.get(childTab.id)) != null);
     const nodes = await db.nodes.toArray();
     return {
       childTab,
@@ -593,12 +599,12 @@ describe('new tab placement', () => {
       tabId: childTab.id,
       url: 'https://late.example/',
     });
-    await waitFor(async () => (await db.nodes.count()) === 2);
+    // Row first, binding second: wait for the write that finishes the pair.
+    await waitFor(async () => (await db.bindings.get(childTab.id)) != null);
 
     const child = await db.nodes.toCollection().filter((n) => n.url === 'https://late.example/').first();
     expect(child?.parentId).toBe(parentNode.id);
-    const binding = child ? await db.bindings.where('nodeId').equals(child.id).first() : undefined;
-    expect(binding?.tabId).toBe(childTab.id);
+    expect((await db.bindings.get(childTab.id))?.nodeId).toBe(child?.id);
   });
 });
 
@@ -807,12 +813,11 @@ describe('a link opened from a page', () => {
       fake.onUpdated.emit(childTab.id, { title: 'Child' }, resolved),
     ]);
 
-    await waitFor(async () => (await db.nodes.count()) === 2);
+    await waitFor(async () => (await db.bindings.get(childTab.id)) != null);
     const nodes = await db.nodes.toArray();
     const children = nodes.filter((node: TreeNode) => node.id !== parentNode.id);
     expect(children).toHaveLength(1);
-    const binding = await db.bindings.where('nodeId').equals(children[0]?.id ?? '').first();
-    expect(binding?.tabId).toBe(childTab.id);
+    expect((await db.bindings.get(childTab.id))?.nodeId).toBe(children[0]?.id);
   });
 
   /**
