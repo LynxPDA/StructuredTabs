@@ -1,66 +1,110 @@
-# Итерация 11. Jira: даты у пользователя, реальные статусы и цвета из Jira
+# Итерация 12. Надёжный учёт новых вкладок и «Нераспределённых» (обратная связь из Chrome)
 
-Упрощаем и делаем синхронизацию Jira универсальной для любых инсталляций Server/DC: убираем хрупкое угадывание кастомных полей дат (обе даты всегда принадлежат пользователю и свободно редактируются), а для статусов в Jira-блоке подтягиваем реальные имена и цвета прямо из системного `fields.status` — без единого лишнего HTTP-запроса и без смены `BACKUP_VERSION`.
+Устраняем три сбоя в учёте вкладок, выявленных на реальной работе в Chrome (и воспроизводящихся в текущей `0.4.1`): дублирование строки при ПКМ «Открыть ссылку в новой вкладке» / `target="_blank"`, ложное вложение ссылок из внешних приложений под текущую вкладку и запаздывание части вкладок в «Нераспределённых» до перезапуска сервис-воркера.
 
 ## Принятые решения
 
-- **Даты полностью у пользователя (вариант 1).** В Jira нет универсальных системных полей для начала и окончания работы — на каждой инсталляции они называются по-своему, а эвристика по `/rest/api/2/field` хрупкая и может заблокировать поле чужим значением. Поэтому синхронизация Jira больше не трогает `startDate` и `dueDate`: обе даты в карточке свойств всегда редактируются вручную и переживают любые обновления папки. Убираем `/rest/api/2/field`, `discoverDateFields`, `pickDateFields`, `clearFieldCache`, `toIsoDay`, `datePatch`, `dateFlags` и блокировку `DateField`; старые поля `syncedStartDate`/`syncedDueDate` в существующих базах и бэкапах просто игнорируются (`BACKUP_VERSION` остаётся `1`).
-- **Реальные статусы и их цвета из системного `fields.status`.** Поле `fields.status` есть в каждой Jira Server/DC и уже приходит в ответе `/rest/api/2/search` с `name`, `statusCategory.key` и `statusCategory.colorName`. Поддерживаем оба набора `colorName` в Jira: современный (`default`, `inprogress`, `success`, `removed`, `moved`) и классический (`blue-gray`, `medium-gray`, `yellow`, `green`, `warm-red`, `red`), нормализуя их в палитру `gray` / `blue` / `green` / `red` / `yellow` на существующих CSS-переменных (светлая и тёмная темы работают автоматически). Имена статусов не читаются вовсе: `statusFromIssue` берёт только три категории Jira. См. «Принято после приёмки».
-- **Отображение только для Jira-блока.** Сохраняем цвет в необязательном поле `jiraIssue.remoteStatusColor`, а `node.status` оставляем 4-значной категорией (`todo` / `in_progress` / `blocked` / `done`) для совместимости подсчётов и фильтров. В `TreeRow` точка статуса у Jira-строки красится строго по `remoteStatusColor` (без отката на `node.status`), а в `NodePropsDrawer` вместо дубля «В работе + имя из Jira» показывается один read-only чип: `[цветная точка] <реальное имя статуса из Jira>`. Обычные строки дерева не меняются.
+- **Источник истины для переходов со страницы — `webNavigation.onCreatedNavigationTarget`, а не `tab.openerTabId`.** Замер в Chrome показал, что все настоящие переходы из веб-страницы (средний клик, ПКМ «Открыть в новой вкладке», `target="_blank"`, `rel="noopener"`, `window.open`) стабильно присылают `webNavigation.onCreatedNavigationTarget` с `{ sourceTabId, tabId, url }`, а открытие ссылки из внешнего приложения (или стороннего `tabs.create`) — никогда, даже если Chrome сам проставил `openerTabId`. Причём `onCreatedNavigationTarget` может прийти в ту же миллисекунду **после** `tabs.onCreated` (уже видно в замере: `tabs.onCreated` при `t=134`, `onCreatedNavigationTarget` при `t=134`), поэтому вложение запускает именно `onCreatedNavigationTarget`, а не `tabs.onCreated`.
+- **Право `webNavigation` в манифесте безопасно для подписи AMO и CWS.** Проверено прогоном `web-ext lint` на собранном Firefox-манифесте с `webNavigation`: **0 ошибок**, предупреждений по-прежнему ровно 6 (вендорные). Для unlisted-подписи в AMO никаких дополнительных преград нет; в Chrome Web Store разрешение стандартное (указывается простым обоснованием — отличать переходы по ссылкам со страницы от внешних открытий). `tabs.onCreated` больше не читает `openerTabId` при наличии `webNavigation` (а если API недоступно в среде без него — безопасный откат без падения).
+- **Идемпотентность привязки новой вкладки (`attachingTabs` + чтение `url || pendingUrl`).** В Chrome `tabs.onCreated` присылает `url: ""` и непустой `pendingUrl`, поэтому `tab.url ?? tab.pendingUrl` возвращал `""` и отправлял вкладку в `pendingCreate`. Затем два параллельных `tabs.onUpdated` читали `pendingCreate` до его удаления (после цепочки `await` в IndexedDB) и дважды вызывали `attachNewTab`, рождая мёртвый дубль-сироту. Лечится в три слоя: единый хелпер `tabUrl(tab)` через `||`, синхронная блокировка `attachingTabs` на `tabId` до первого `await` и проверка `db.bindings.get(tab.id)` перед вставкой узла.
+- **«Нераспределённые» всегда согласованы с живыми узлами и `pendingUrl`.** В `useLiveTabs` читаем `tab.url || tab.pendingUrl || ''`, чтобы ещё не догрузившиеся или восстановленные вкладки не теряли адрес и не маскировались под пустые; а `boundTabIds` строим только по тем `bindings`, чьи узлы реально существуют в `db.nodes` (битая запись в `bindings` больше никогда не спрячет вкладку из Inbox до рестарта воркера).
 
 ---
 
-## Этап 1. Убрать подтягивание и блокировку дат из Jira
+## Этап 1. Убрать дубли вкладок (ПКМ «Открыть в новой вкладке», средний клик, `target="_blank"`)
 
-- [x] **Упростить клиент и синхронизацию (`src/lib/jira-client.ts`, `src/lib/jira-sync.ts`, `src/components/App.tsx`).**
-  1. В `src/lib/jira-client.ts` удалить обнаружение кастомных полей (`/rest/api/2/field`, `JiraDateFields`, `pickDateFields`, `discoverDateFields`, `clearFieldCache`, `toIsoDay`, `isFlagged`), убрать `duedate` из `FIELDS` и поля `dueDate`/`startDate`/`endDate`/`flagged` из `JiraIssue`.
-  2. В `src/lib/jira-sync.ts` удалить `datePatch`, `dateFlags` и вызов `discoverDateFields`; при создании и обновлении узлов в `writeBlock` не трогать `startDate` и `dueDate` (локальные даты пользователя сохраняются всегда).
-  3. В `src/components/App.tsx` убрать импорт и вызов `clearFieldCache()`.
+- [x] **Единое чтение URL и расширение `isBlankUrl` (`src/lib/tab-sync.ts`).**
+  1. Добавить хелпер `tabUrl(tab, infoUrl?)` — возвращает первый непустой URL из `infoUrl || tab.url || tab.pendingUrl || ''` (именно `||`, а не `??`, потому что Chrome присылает `url: ""` при заполненном `pendingUrl`).
+  2. Расширить `isBlankUrl(url)`: помимо пустой строки, `about:blank`, `about:newtab`, `about:home`, учитывать `chrome://newtab`, `chrome://newtab/`, `edge://newtab`, `edge://newtab/`, чтобы пустая новая вкладка Chrome не пыталась привязываться как реальный адрес до навигации.
+  3. Перевести на `tabUrl(...)` все точки в `src/lib/tab-sync.ts` (`attachNewTab`, `onCreated`, `onUpdated`, `pickTabForNode`, `adoptReopenedBookmark`, `attachRestoredRows`).
 
-- [x] **Убрать режим «только для чтения» у полей дат (`NodePropsDrawer.tsx`, `types.ts`, `i18n.ts`, `main.css`).**
-  1. В `src/components/NodePropsDrawer.tsx` убрать `locked` у `DateField` — поля «Начало» и «Срок» снова всегда доступны для ручного ввода и выбора в календаре.
-  2. В `src/lib/types.ts` убрать `syncedStartDate` и `syncedDueDate` из `JiraIssueMeta` (старые записи в IndexedDB и бэкапах остаются совместимыми, `BACKUP_VERSION` не меняется).
-  3. В `src/lib/i18n.ts` удалить неиспользуемый ключ `props.fromJira` из обоих словарей; в `src/styles/main.css` удалить ставшие ненужными правила `.props-date.is-locked` и `.props-input--locked`.
-
----
-
-## Этап 2. Реальные имена и цвета статусов из Jira
-
-- [x] **Забирать и нормализовать `statusCategory.colorName` (`types.ts`, `jira-client.ts`, `jira-sync.ts`).**
-  1. В `src/lib/types.ts` добавить `JiraStatusColor = 'gray' | 'blue' | 'green' | 'red' | 'yellow'` и необязательное поле `remoteStatusColor?: JiraStatusColor` в `JiraIssueMeta`.
-  2. В `src/lib/jira-client.ts` расширить `JiraIssue` полем `statusColor?: string` и читать `fields.status.statusCategory.colorName` в `toIssue`.
-  3. В `src/lib/jira-sync.ts` добавить чистую функцию `statusColorFromIssue(issue): JiraStatusColor`: `done` → `green`, далее маппинг `colorName` (`default`/`blue-gray`/`medium-gray` → `gray`, `inprogress` → `blue`, `yellow` → `yellow`, `success`/`green` → `green`, `warm-red`/`red`/`removed` → `red`), с откатом на `statusCategory`, если `colorName` неизвестен или пуст. Записывать `remoteStatusColor` в `jiraIssue` в `writeBlock`.
-
-- [x] **Отображать цвет и реальное имя статуса в UI Jira-блока (`TreeRow.tsx`, `NodePropsDrawer.tsx`, `main.css`).**
-  1. В `src/components/TreeRow.tsx` для узлов с `jiraIssue` применять цветовой класс от `remoteStatusColor` (с откатом на `node.status`), сохраняя реальное имя статуса в `title` и `aria-label`.
-  2. В `src/components/NodePropsDrawer.tsx` для узлов с `jiraIssue` показывать один read-only чип с цветной точкой (`remoteStatusColor`) и реальным именем `remoteStatusName` (без дублирующего чипа с нашими 4 категориями; если `remoteStatusName` пуст — откат на `t('status.*')`).
-  3. В `src/styles/main.css` добавить цветовые модификаторы для точки статуса в дереве и в карточке (`gray`, `blue`, `green`, `red`, `yellow`) поверх существующих CSS-переменных для светлой и тёмной темы.
+- [x] **Синхронная защита от гонки и идемпотентность `attachNewTab` (`src/lib/tab-sync.ts`).**
+  1. Добавить модульный `attachingTabs = new Set<number>()` и обёртку `attachOnce(tab, sourceTabId, placement)`: проверка и `attachingTabs.add(tab.id)` выполняются **синхронно до первого `await`**, снятие — в `finally`.
+  2. Внутри `attachNewTab` первой асинхронной проверкой читать `if (await db.bindings.get(tab.id)) return true;` — это гарантирует, что вкладка, уже зарезервированная `openNewTabInTree` или обработанная параллельным событием, никогда не получит второй узел в `db.nodes`.
+  3. В `tabs.onUpdated` забирать запись из `pendingCreate` (`dropPending(tabId)`) **сразу**, до `await getSettings()` и `attachNewTab(...)`, когда URL уже не пуст (если URL всё ещё пуст — оставлять в `pendingCreate` до следующего `onUpdated`).
 
 ---
 
-## Этап 3. Тесты, проверки и документация
+## Этап 2. Точное определение переходов со страницы через `webNavigation`
 
-- [x] **Обновить тесты (`tests/jira.test.ts`, `tests/backup.test.ts`).**
-  1. В `tests/jira.test.ts` убрать тесты на `/rest/api/2/field` и `synced*Date`; добавить тесты, что синхронизация не затирает ручные `startDate`/`dueDate` пользователя, и тесты на `statusColorFromIssue` (оба набора `colorName`: `default`/`inprogress`/`success`/`removed` и `blue-gray`/`yellow`/`green`/`warm-red`/`red`, приоритет `done` и имени-блокера, сохранение `remoteStatusColor` при синхронизации).
-  2. В `tests/backup.test.ts` убедиться, что старые бэкапы без `remoteStatusColor` (и с устаревшими `synced*Date`) читаются, а новые сохраняют `remoteStatusColor`.
+- [x] **Добавить разрешение `webNavigation` в манифест и типобезопасный доступ (`wxt.config.ts`, `src/lib/browser-api.ts`).**
+  1. В `wxt.config.ts` добавить `'webNavigation'` в массив `permissions` (для обеих целей — Firefox и Chrome).
+  2. В `src/lib/browser-api.ts` добавить тонкую обёртку `webNavigationApi()` с безопасной проверкой наличия `browser.webNavigation?.onCreatedNavigationTarget` (без жёсткого допущения для тестовых окружений).
+  3. Убедиться, что `npx web-ext lint --source-dir .output/firefox-mv3` даёт ровно **0 ошибок** и **6 вендорных предупреждений**.
 
-- [x] **Прогнать полный цикл проверок и обновить документацию.**
-  1. `npm run check`, `npm run deploy`, `npm run e2e`, `npm run e2e:firefox`, `npx web-ext lint --source-dir .output/firefox-mv3` (0 ошибок, 6 предупреждений).
-  2. Обновить `README.md`, `docs/ARCHITECTURE.md` и `AGENTS.md` (убрать упоминания обнаружения дат/блокировки дат из Jira; описать, что даты всегда принадлежат пользователю, а Jira-блок подтягивает реальные имена и цвета статусов из `fields.status`).
-  3. Отметить выполненные пункты в `todo.md`.
+- [x] **Перевести авто-вложение новых вкладок на `webNavigation.onCreatedNavigationTarget` (`src/lib/tab-sync.ts`).**
+  1. Подписаться на `webNavigation.onCreatedNavigationTarget` в `createTabSync()` (до `syncPromise`, синхронно, чтобы не терять события при пробуждении service worker Chrome).
+  2. По событию `{ sourceTabId, tabId, url }`:
+     - запомнить `{ openerTabId: sourceTabId }` в `pendingCreate` (с записью в `storage.session`, чтобы пережить засыпание воркера на медленной загрузке);
+     - дождаться `syncPromise`, получить актуальную вкладку через `browser.tabs.get(tabId)` (в `try/catch`, т.к. вкладку могли закрыть), собрать эффективный URL (`tabUrl(tab, url)`);
+     - если URL уже не пуст — сразу вызвать `attachOnce(tab, sourceTabId, placement)` и убрать `tabId` из `pendingCreate`;
+     - если URL ещё пуст (`about:blank` в момент `window.open`) — оставить запись в `pendingCreate`, её подхватит ближайший `tabs.onUpdated` с реальным URL.
+  3. В `tabs.onCreated` **убрать** автоматическое вложение по `tab.openerTabId`: оставить только `adoptReopenedBookmark(tab)` (когда адрес уже известен и совпадает с единственной спящей закреплённой строкой — например, ссылка из внешнего приложения открыла уже закреплённую задачу в дереве, и она подсветится вместо дубля в Inbox!).
+  4. В `tabs.onUpdated` при наличии `pendingCreate.get(tabId)` прикреплять вкладку через `attachOnce`, а при отсутствии — выполнять прежний путь: восстановление по Firefox `sessions` → `adoptReopenedBookmark`.
+  5. Проверить поведение на всех сценариях Chrome и Firefox:
+     - ПКМ «Открыть ссылку в новой вкладке» / средний клик → вкладывается **1 раз** по `newTabPlacement` (`child` / `sibling` / `inbox`);
+     - `target="_blank"`, `rel="noopener noreferrer"`, `window.open()` → вкладывается **1 раз** по `newTabPlacement`;
+     - ссылка из внешнего приложения (даже с выставленным Chrome `openerTabId`) → **не вкладывается** в текущую ветку, попадает в «Нераспределённые» (или будит свою спящую закреплённую строку);
+     - «+» новая вкладка и ввод адреса руками → в «Нераспределённые» (или будит свою спящую строку);
+     - кнопка «+» в тулбаре StructuredTabs (`openNewTabInTree`) → по-прежнему создаёт 1 строку в выбранном месте.
+
+---
+
+## Этап 3. Согласованность списка «Нераспределённые» (`useLiveTabs` и реконсиляция)
+
+- [x] **Исправить потерю вкладок в `src/lib/useLiveTabs.ts`.**
+  1. В `toLiveTab` брать адрес через `tab.url || tab.pendingUrl || ''`, а фильтр внутренних страниц применять аккуратно: пустая строка до подгрузки адреса не является системной страницей (или фильтровать только `INTERNAL_URL.test(url)` — при непустом `pendingUrl` вкладка сразу получает корректный URL и заголовок вместо пустой заглушки).
+  2. При чтении `db.bindings` в `refresh()` сопоставлять `bindings` с существующими ключами `db.nodes` (`bulkGet` / `primaryKeys` узлов — лёгкий индексный проход): если в `bindings` застряла битая ссылка на удалённый узел, не прятать такую вкладку из «Нераспределённых».
+  3. Проверить работу `ownWindowRef` при старте side panel в Chrome: если `windows.getCurrent()` при раннем монтировании вернул `null` или окно сменилось (открытие панели / возврат после сна), повторно резолвить окно без застревания на неверном `windowId`.
+  4. Убедиться, что при монтировании панели после пробуждения сервис-воркера (когда `BroadcastChannel` из `reconcileBindings` мог пройти до подписки панели) повторная синхронизация не оставляет панель на устаревших `bindings` (убедиться, что `reconcileBindings` шлёт `broadcastChange()` в конце, а `useLiveTabs` обновляется и по `onCreated`/`onUpdated`, и по `visibilitychange`, и по первому проходу `refresh()`).
+
+---
+
+## Этап 4. Тесты (unit + реальный Chrome E2E + Firefox E2E)
+
+- [x] **Расширить `tests/fake-browser.ts` и `tests/tab-sync.test.ts`.**
+  1. В `tests/fake-browser.ts` добавить `webNavigation.onCreatedNavigationTarget` (`FakeEvent`) в `FakeBrowser.api`.
+  2. Обновить существующие тесты в `tests/tab-sync.test.ts` (где имитируется открытие дочерней вкладки со страницы — эмитить `onCreatedNavigationTarget`), и добавить целевые регрессионные тесты:
+     - **Гонка дубля (баг №3):** `onCreated` с `url: ""`, `pendingUrl: "https://..."` + два одновременных (без `await` между ними) `onUpdated` → в `db.nodes` ровно **1** дочерняя строка и **1** привязка (проверить обратным ходом!).
+     - **Внешнее приложение (баг №2):** `onCreated` с `openerTabId` от структурированной вкладки, но **без** `onCreatedNavigationTarget` → строка в дереве **не создаётся**, вкладка остаётся свободной в «Нераспределённых».
+     - **Внешнее приложение открыло закреплённую закладку:** `onCreated` без `onCreatedNavigationTarget`, но адрес совпадает со спящей закреплённой строкой → будит её вместо дубля.
+     - **Порядок событий:** `onCreatedNavigationTarget` приходит **до** `onCreated`, **после** `onCreated` (с `pendingUrl`), и при `about:blank` с поздним `onUpdated` → во всех трёх вариантах ровно **1** строка под нужным родителем.
+     - **Режим `newTabPlacement: 'inbox'` и `'sibling'`:** с `onCreatedNavigationTarget` оба режима работают как раньше.
+     - **Битый `binding` (баг №1):** вкладка с `binding` на несуществующий узел не прячется из свободных.
+  3. Добавить проверку `webNavigation` в `tests/manifest.test.ts` (опционально) и убедиться, что все 382+ тестов зелёные.
+
+- [x] **Добавить регрессию в реальный Chrome E2E (`scripts/e2e-tabs.mjs` или отдельный блок).**
+  1. На локальном HTTP-сервере открыть страницу внутри дерева, кликнуть ссылку **средней кнопкой** (эквивалент ПКМ «Открыть в новой вкладке») и ссылку с **`target="_blank"`** → проверить, что для каждой появилась **ровно 1** дочерняя строка (а не 2!) и 1 привязка.
+  2. Создать вкладку программно с `openerTabId` родителя (имитация Chrome при открытии ссылки из внешнего приложения, без `onCreatedNavigationTarget`) → проверить, что она **не вложилась** в дерево, а появилась в «Нераспределённых».
+  3. Проверить в Firefox E2E (`npm run e2e:firefox`), что переход со страницы и базовый жизненный цикл вкладок с `webNavigation` работают без ошибок.
+
+---
+
+## Этап 5. Проверки, документация и отметка в плане
+
+- [x] **Полный прогон проверок.**
+  1. `npm run check` (типы, все unit-тесты, сборки Firefox и Chrome).
+  2. `npm run deploy` и `npm run deploy -- --verify`.
+  3. `npm run e2e` (все наборы Chrome, 0 падений) и `npm run e2e:firefox`.
+  4. `npx web-ext lint --source-dir .output/firefox-mv3` — **0 ошибок**, ровно **6** предупреждений.
+
+- [x] **Обновить документацию.**
+  1. `README.md` — кратко упомянуть право `webNavigation` (зачем нужно: отличать ссылки со страницы от внешних приложений), если есть раздел про разрешения/приватность.
+  2. `docs/ARCHITECTURE.md` — описать переход на `webNavigation.onCreatedNavigationTarget` и защиту `attachingTabs` / `tabUrl`.
+  3. `AGENTS.md` — добавить в «Ловушки» правило про `tab.url || tab.pendingUrl` (не `??`), синхронную блокировку `attachingTabs` до первого `await`, и почему `openerTabId` нельзя использовать для детекции дочерних ссылок.
+  4. Отметить выполненные пункты в `todo.md` отдельным коммитом.
 
 ---
 
 ## Итог
 
-Итерация 11 выполнена: синхронизация Jira больше не трогает даты (обе всегда пользовательские и переживают обновление), а точка статуса и чип в карточке берут реальное имя и цвет из `fields.status` — без дополнительных запросов и без смены `BACKUP_VERSION`.
+Итерация 12 выполнена: три сбоя учёта вкладок из Chrome закрыты, и у каждого есть регрессионный тест, падающий на старом коде.
 
-- Тесты: **370** в 30 файлах (`tests/jira.test.ts` — 61), типы чистые.
-- Проверки: `npm run check`, `npm run deploy` — зелёные; e2e в Chrome — 13 наборов / **216** проверок / 0 падений; Firefox E2E passed; `web-ext lint` — 0 ошибок, 6 предупреждений.
-- Удалено: `/rest/api/2/field`, `discoverDateFields`, `pickDateFields`, `clearFieldCache`, `toIsoDay`, `isFlagged`, `datePatch`, `dateFlags`, `nextStatus`, `synced*Date`, `DateField locked`, ключ `props.fromJira`.
-- **Принято после приёмки (вариант 1): никаких догадок о блокировке.** `isBlockedIssue`, `BLOCKED_PATTERNS` и поле `jiraIssue.blocked` удалены; `statusFromIssue` читает только три категории Jira, `statusColorFromIssue` — только `colorName` и категорию. Синхронизированная строка рисует ровно то, что прислала доска: «On Hold» с `default` — серая, без кольца и без подписи «Заблокировано». Локальный `blocked` остаётся ручным состоянием для обычных строк дерева.
-- **Промежуточные варианты, которые не подошли:** подстрочный поиск по имени красил «Unblocked», «Threshold review», «Awaiting review»; целые слова с кириллическими основами всё ещё красили серый «On Hold»; кольцо вокруг точки оказалось неотличимо от красной точки на 8 px. Отсюда правило: имя статуса — формулировка workflow, а не вердикт.
-- **Контейнеры Firefox убраны по решению пользователя.** Настройка «Контейнер пространства», поле `cookieStoreId` у `Workspace` и `TreeNode`, `useContainers`, `isContainerId`, `withContainer`, `contextualIdentities`, секция в меню настроек и разрешения `cookies` + `contextualIdentities` удалены. Причина: панель живёт в хроме браузера и своего контейнера не имеет, а `tabs.create` в Firefox наследует контейнер только от вкладки-открывателя (`openerTab.userContextId` в `Tabbrowser.sys.mjs`), которую мы никогда не передавали, — то есть без этой настройки контейнер не выбирался вовсе. `BACKUP_VERSION` поднят `1 → 2`: `parseBackup` вычищает `cookieStoreId` из файлов старых версий, тест на это проверен обратным ходом.
-- **Итоговые метрики после правки:** 382 теста / 30 файлов, e2e Chrome 13 наборов / 218 проверок / 0 падений, Firefox E2E passed, `web-ext lint` 0 ошибок / 6 предупреждений.
-- **Осталось от той правки:** текст чипа одного цвета с точкой (`--chip-color`), серый из `--fg-dim` вместо `--fg-faint` (контраст 2.62 → 5.84), токен `--warn-text` для янтарного текста (3.14 → 5.54).
-- Найдено ревью и исправлено: `dotColor` отбрасывал цвет Jira (проверка по ключам статусов вместо имён цветов), строка без цвета рисовалась серой вместо локального статуса, неизвестное значение давало класс `row-status--jira-undefined` без точки, длинное имя статуса обрезалось без многоточия.
+- **Дубль строки (ПКМ «Открыть ссылку в новой вкладке», `target="_blank"`).** Две причины, обе замерены в живом Chrome. Первая — `tab.url ?? tab.pendingUrl`: Chrome присылает `url: ""` вместе с реальным `pendingUrl`, `??` сохранял пустую строку, и `nodeFieldsForTab`/`bindingFor` затирали адрес только что созданной строки. Вторая — гонка: `onCreated` и несколько `onUpdated` в одну миллисекунду доходили до вставки, пока первый ждал IndexedDB. Лечится `tabUrl()` через `||`, синхронным `attachingTabs` до первого `await` и проверкой `db.bindings.get` перед вставкой. Обратный ход: без защиты тест падает на `ConstraintError` — на том самом месте, где в браузере появлялся дубль.
+- **Ссылки из внешних приложений.** `openerTabId` больше не повод создать строку: Chrome ставит его и на запуск из Telegram/терминала. Авто-вложение переехало на `webNavigation.onCreatedNavigationTarget` — единственный признак настоящего перехода со страницы (проверено на среднем клике, `target="_blank"`, `rel="noopener"`, `window.open`). Внешний запуск остаётся в «Нераспределённых», но по-прежнему будит свою спящую закреплённую строку.
+- **Право `webNavigation`.** `web-ext lint`: 0 ошибок, 6 предупреждений — те же вендорные, что и до правки. Для AMO и CWS разрешение стандартное.
+- **«Нераспределённые».** `useLiveTabs` читает `url || pendingUrl`, а `boundTabIds` игнорирует привязки, чьих строк уже нет: битая запись больше не прячет вкладку из Inbox до перезапуска воркера.
+
+**Метрики:** 385 тестов / 31 файл; e2e Chrome 13 наборов / **228 проверок** / 0 падений; Firefox E2E passed (три прогона подряд); `web-ext lint` 0 ошибок / 6 предупреждений; `deploy --verify` — артефакты актуальны.
+
+**Найдено при отладке:** `bindTab` затирал адрес пустой строкой из `info.url` — из-за этого строка создавалась без URL, и следующий `onUpdated` не мог найти пару. Это и была настоящая причина дубля, а не только гонка.

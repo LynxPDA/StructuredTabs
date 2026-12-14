@@ -72,6 +72,7 @@ These are the rules the extension follows, and the ones people ask about first.
 - **Deleting from the tree closes the tab.** It is one action, not two.
 - **A restored backup comes back closed.** A backup holds workspaces, rows and notes but no browser tab ids, which mean nothing after a restart or on another machine. If the pages a restored row names happen to be open already, pressing the row focuses that tab instead of opening a second one.
 - **The browser's tab strip is not reordered.** The panel is the source of truth for the tree, the strip for tabs; dragging a row does not move tabs around above you.
+- **A link opened on a page becomes a child of that page; a link launched by another program does not.** The browser tells the two apart through one event (`webNavigation.onCreatedNavigationTarget`), not through `openerTabId` — Chrome sets the opener on external launches too, which is why the same link used to land differently depending on whether it came from a chat client or a terminal.
 - **Data never leaves the machine.** No network requests, no analytics, no remote code. Jira is the one exception, and only for the server you configure yourself.
 
 ## Your data
