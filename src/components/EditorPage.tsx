@@ -4,6 +4,7 @@ import { MarkdownView } from './MarkdownView';
 import { WysiwygEditor } from './WysiwygEditor';
 import { Icon } from './Icon';
 import { renameDoc, updateDocContent } from '@/lib/actions';
+import { clearDraft, readDraft, writeDraft } from '@/lib/draft-cache';
 import { useDoc, useSettings } from '@/lib/useData';
 import { db, saveSettings } from '@/lib/db';
 import { resolveLanguage, setLanguage, useLanguage, t } from '@/lib/i18n';
@@ -61,8 +62,26 @@ export function EditorPage({ docId }: EditorPageProps) {
     if (!doc) return;
     if (loadedId.current === doc.id) return;
     loadedId.current = doc.id;
-    setDraft(doc.content);
-    draftRef.current = doc.content;
+    /*
+     * The cache beats the database in exactly one case: the page died while a
+     * save was in flight, so the newest text never reached IndexedDB. Then the
+     * cached `at` (the keystroke) is newer than the row's `updatedAt` (the
+     * commit that lost). Any older cache is stale leftovers from a save that
+     * did land — drop it. The restored text goes straight back to the
+     * database, and the cache is cleared once it is safely there.
+     */
+    const cached = readDraft(doc.id);
+    let content = doc.content;
+    if (cached) {
+      if (cached.at > doc.updatedAt) {
+        content = cached.content;
+        void updateDocContent(doc.id, cached.content).then(() => clearDraft(doc.id));
+      } else {
+        clearDraft(doc.id);
+      }
+    }
+    setDraft(content);
+    draftRef.current = content;
     setTitle(doc.title);
   }, [doc]);
 
@@ -81,6 +100,9 @@ export function EditorPage({ docId }: EditorPageProps) {
     clearTimeout(timer.current);
     if (!docId || !dirty.current) return;
     dirty.current = false;
+    // The same text the last keystroke cached; written here too so a page that
+    // dies before the transaction commits still leaves the newest draft behind.
+    writeDraft(docId, draftRef.current);
     void updateDocContent(docId, draftRef.current).then(() => setSavedAt(Date.now()));
   }, [docId]);
 
@@ -90,6 +112,10 @@ export function EditorPage({ docId }: EditorPageProps) {
       if (!docId) return;
       dirty.current = false;
       await updateDocContent(docId, next);
+      // This exact text has reached the database. A newer keystroke would have
+      // replaced the cache with its own text, and that one must survive.
+      const cached = readDraft(docId);
+      if (cached && cached.content === next) clearDraft(docId);
       setSavedAt(Date.now());
     }, 300);
   }, [docId]);
@@ -99,6 +125,9 @@ export function EditorPage({ docId }: EditorPageProps) {
       setDraft(next);
       draftRef.current = next;
       dirty.current = true;
+      // Synchronous on purpose: IndexedDB is not, and the page can close
+      // before a transaction commits. This write is the one that survives.
+      if (docId != null) writeDraft(docId, next);
       persist(next);
     },
     [persist],
@@ -248,7 +277,13 @@ export function EditorPage({ docId }: EditorPageProps) {
                 dirty.current = false;
                 setDraft(next);
                 draftRef.current = next;
-                void updateDocContent(doc.id, next).then(() => setSavedAt(Date.now()));
+                writeDraft(doc.id, next);
+                void updateDocContent(doc.id, next)
+                  .then(() => setSavedAt(Date.now()))
+                  .then(() => {
+                    const cached = readDraft(doc.id);
+                    if (cached && cached.content === next) clearDraft(doc.id);
+                  });
               }}
             />
           </div>
