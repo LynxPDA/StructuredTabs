@@ -25,7 +25,7 @@ Three entry points:
 | `entrypoints/sidepanel/` | The tree, toolbar, Inbox, properties cards and dialogs. |
 | `entrypoints/editor/` | One note as a full page, opened in its own browser tab. |
 
-The panel is the browser's **native** sidebar (`sidebar_action` on Firefox, `side_panel` on Chromium). Extensions cannot resize it, so the panel is responsive inside whatever width the user drags to. No content-script overlay is used: that would break on `X-Frame-Options`, CSP and internal browser pages.
+The panel is the browser's **native** sidebar (`sidebar_action` on Firefox, `side_panel` on Chromium). Extensions cannot resize it, so the panel is responsive inside whatever width the user drags to. No content-script overlay is used: that would break on `X-Frame-Options`, CSP and internal browser pages. `browser_specific_settings.gecko_android` is deliberately absent from the manifest: its presence is the declaration of Android compatibility, not its absence — with the section the add-on is offered on Firefox for Android, where a sidebar does not exist and the extension would be an invisible background worker. The absence costs one benign `web-ext lint` warning (the seventh), which is exactly the message we want published. The Chromium hotkey stays open-only: `sidePanel.close()` arrived in Chrome 141 and the declared floor is 138, so `Alt+Shift+S` closes the sidebar in Firefox and only opens the panel in Chromium; raising the floor for one convenience is not worth it.
 
 The workspace's own origin means the note page, the panel and the background worker all talk to the same IndexedDB database, named `structuredtabs`. No messages carry data between them; they read and write the same tables. `lib/sync-channel.ts` only broadcasts "something changed" so a live query re-reads, through one shared `BroadcastChannel` per context rather than one per write.
 
@@ -47,8 +47,8 @@ Dexie (IndexedDB) with six tables:
 Invariants that the schema cannot express and the code must maintain:
 
 - **Order is a fractional index.** `order` is a base62 key from `fractional-indexing`, so moving a row rewrites one key instead of renumbering its siblings. Keys are compared by code unit (`compareOrder`), never with `localeCompare`: locale collation interleaves `A`/`a` and corrupts the tree.
-- **`tabState` is the source of truth for "is it open".** `saved` means no browser tab is bound; `active` and `discarded` mean one is.
-- **One node ↔ one live tab.** The invariant lives in `bindTab()` rather than in a unique index: re-binding inserts the new row before removing the old one, so a `&nodeId` index would reject a legal sequence.
+- **`tabState` is the source of truth for "is it open", and only `tab` rows have one.** `saved` means no browser tab is bound; `active` and `discarded` mean one is. A `doc` row is never open or sleeping: its browser tab is the extension's own note page, and writing its lifecycle onto the note promised the tree a grey note that could never be opened and a green dot on a sleeping page.
+- **One node ↔ one live tab.** The invariant lives in `bindTab()` rather than in a unique index: re-binding inserts the new row before removing the old one, so a `&nodeId` index would reject a legal sequence. The whole of `bindTab()` runs inside one `rw` transaction over `nodes` + `bindings`, so a panel click and a worker event binding the same node serialise and the loser sees the winner's row — reading the old binding outside the transaction made one node own two tabs under two writers.
 - **A node may exist without a tab, a tab never without a node.** Rows are created by filing an existing tab or by opening one from the tree.
 - **`backupVersion` is not the extension version.** It tracks the JSON archive format only, and rises when a stored field is removed or renamed.
 
@@ -72,7 +72,7 @@ The background worker is the only place that writes in response to browser event
 
 Deleting from the tree closes the tab, and `deleteNode` removes the binding **before** calling `tabs.remove`: the removal event then arrives for a row that is already gone.
 
-**Restart.** Every tab gets a new id. Firefox restores the mapping through `sessions.setTabValue`; Chromium falls back to matching open tabs by normalised URL, resolving duplicates by `lastKnownIndex`. Unmatched live rows become closed rows; nothing is dropped.
+**Restart.** Every tab gets a new id. Firefox restores the mapping through `sessions.setTabValue`; Chromium falls back to matching open tabs by normalised URL, resolving duplicates by `lastKnownIndex`. Unmatched live rows become closed rows; nothing is dropped. Every pass runs on one module-level chain: boot, panel-open and worker-wake passes queue behind each other, because two passes reading the tab strip at their own starts could see pre-restore and post-restore state in the wrong order and rewrite the bindings to the older one. `runtime.onStartup` waits for the boot pass before reconciling. A pinned bookmark whose restored tab is already `complete` is measured reality, not a hypothesis: a restored tab finishes before the woken worker registers its listeners, no tab event ever delivers the pair, and the bookmark sat grey while its own page showed unbound in the Inbox. The boot pass therefore reapplies the lifecycle rule to the leftovers — exactly one sleeping locked row on an address, exactly one still-free tab on that address, same `autoBindOnRestore` setting; anything looser binds nothing.
 
 **Tab activated.** The note page is a reading surface, not storage: `closeStaleNoteTabs` closes it when the user moves to another tab, and the node and `docs` row survive.
 
@@ -82,7 +82,7 @@ A note is a row of type `doc` plus a `docs` record holding markdown. The tree st
 
 Clicking a note opens `/editor.html?docId=…` in a new browser tab, or focuses the one already open. The editor offers Visual, Markdown and Split modes and serialises back to plain `.md`, so the database never holds editor-specific JSON. TipTap lives only in the editor entry point: importing it into the panel would grow that bundle from ~90 kB to ~1.5 MB.
 
-The page writes a draft on `flush()` at `pagehide`, `beforeunload` and `visibilitychange`, because the background closes the page without warning when the user moves on; without that, the last paragraph was lost.
+The page writes a draft on `flush()` at `pagehide`, `beforeunload` and `visibilitychange`, because the background closes the page without warning when the user moves on; without that, the last paragraph was lost. `flush()` is `async`, and a dying document is not guaranteed to live until IndexedDB commits, so every change is additionally mirrored synchronously into a per-document cache in `localStorage` (`lib/draft-cache.ts`, synchronous by contract — an async cache would die exactly as often as the transaction). On load the cache wins only when it is newer than the `docs` row, the newest write always wins because `localStorage.setItem` completes inside the call, and the entry is cleared once the same text has verifiably reached IndexedDB. Quota errors are swallowed: the database copy still exists.
 
 GFM tables are the storage format, so merged cells are deliberately absent: Tiptap can render `colspan`, but the markdown serialiser writes `| AAA<br>BBB |` and the merge is gone after a reload. A feature that silently loses its result is worse than a missing one.
 
@@ -144,7 +144,7 @@ Two different operations, often confused:
 
 Neither carries `bindings` (tab ids are meaningless after a restart or on another machine) or `jiraConnections` (tokens). A restore validates the entire file with `parseBackup` before writing the first row, and marks every restored tab row `saved`.
 
-Import and export change in the same commit. A field written to the archive but not read back is a silent data loss: `frontMatter` once wrote `start`, `due`, `status` and `labels` while `planImport` ignored them.
+Import and export change in the same commit. A field written to the archive but not read back is a silent data loss: `frontMatter` once wrote `start`, `due`, `status` and `labels` while `planImport` ignored them. A leading `---` block is a header only when every line inside it is `key: value`; a real horizontal rule makes the block body text, which is what the old reader wrote the first row of a note away for. The reader consumes both newlines after the closing delimiter, because the writer emits `---\n\n` and a reader eating one leaves a blank line to accumulate per export-import cycle.
 
 ## Build and release
 
