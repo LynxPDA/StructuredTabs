@@ -21,6 +21,16 @@ export interface BrowserTab {
   /** Zero-based position in the strip; kept on the binding for restart matching. */
   index?: number;
   url?: string;
+  /**
+   * Where the tab is heading when `url` is still empty.
+   *
+   * Chromium reports a tab a middle click just created with `url: ""` and the
+   * real address in `pendingUrl`, and only for a moment. Every row written from
+   * such a tab used to lose the address: the row was created, `onUpdated` never
+   * recognised it as belonging to that URL, and the second update made a second
+   * row.
+   */
+  pendingUrl?: string;
   title?: string;
   favIconUrl?: string;
   active: boolean;
@@ -538,7 +548,7 @@ function bindingFor(tabId: number, nodeId: string, node: TreeNode, info: Browser
     tabId,
     windowId: info?.windowId ?? -1,
     nodeId,
-    lastKnownUrl: info?.url ?? node.url ?? '',
+    lastKnownUrl: info?.url || info?.pendingUrl || node.url || '',
     lastKnownTitle: info?.title ?? node.title,
     lastKnownFavIconUrl: info?.favIconUrl ?? node.favIconUrl,
     ...(typeof info?.index === 'number' ? { lastKnownIndex: info.index } : {}),
@@ -558,13 +568,17 @@ function bindingFor(tabId: number, nodeId: string, node: TreeNode, info: Browser
  */
 function nodeFieldsForTab(node: TreeNode, info: BrowserTab | null): Partial<TreeNode> {
   const isTab = node.type === 'tab';
+  // A tab that is still loading reports `url: ''` while the address sits in
+  // `pendingUrl`. Writing the empty string erased the address the row was just
+  // created with, and the next update could no longer pair the two.
+  const url = info?.url || info?.pendingUrl || node.url;
   return {
     ...(isTab ? { tabState: 'active' as const } : {}),
     // The address is the tab's, pinned or not: a pin keeps the row alive, not the
     // page it was pointing at when the user pressed the lock.
     ...(isTab
       ? {
-          url: info?.url ?? node.url,
+          url,
           favIconUrl: info?.favIconUrl ?? node.favIconUrl,
           ...(info?.favIconUrl ? { lastKnownFavIconUrl: info.favIconUrl } : {}),
         }

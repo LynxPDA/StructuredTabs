@@ -113,6 +113,11 @@ describe('tab lifecycle', () => {
       active: true,
       openerTabId: parentTab.id,
     });
+    await fake.onCreatedNavigationTarget.emit({
+      sourceTabId: parentTab.id,
+      tabId: childTab.id,
+      url: 'https://child.example/',
+    });
     await fake.onCreated.emit({ ...childTab });
     await waitFor(async () => (await db.nodes.count()) === 2);
 
@@ -501,6 +506,12 @@ describe('new tab placement', () => {
       active: true,
       openerTabId,
     });
+    // A real in-page link also fires this; `openerTabId` alone is not evidence.
+    await fake.onCreatedNavigationTarget.emit({
+      sourceTabId: openerTabId,
+      tabId: childTab.id,
+      url: 'https://child.example/',
+    });
     await fake.onCreated.emit({ ...childTab });
     await waitFor(async () => (await db.nodes.count()) === 2);
     const nodes = await db.nodes.toArray();
@@ -542,6 +553,11 @@ describe('new tab placement', () => {
       active: true,
       openerTabId: parentTab.id,
     });
+    await fake.onCreatedNavigationTarget.emit({
+      sourceTabId: parentTab.id,
+      tabId: childTab.id,
+      url: 'https://child.example/',
+    });
     await fake.onCreated.emit({ ...childTab });
     await new Promise((resolve) => setTimeout(resolve, 30));
 
@@ -560,6 +576,11 @@ describe('new tab placement', () => {
       active: true,
       openerTabId: parentTab.id,
     });
+    await fake.onCreatedNavigationTarget.emit({
+      sourceTabId: parentTab.id,
+      tabId: childTab.id,
+      url: 'https://late.example/',
+    });
     await fake.onCreated.emit({ ...childTab });
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(await db.nodes.count()).toBe(1);
@@ -567,7 +588,11 @@ describe('new tab placement', () => {
     // The URL finally arrives; the deferred opener must still be honoured.
     const resolved = { ...childTab, url: 'https://late.example/', title: 'Late' };
     fake.tabs.set(childTab.id, resolved);
-    await fake.onUpdated.emit(childTab.id, { url: 'https://late.example/' }, resolved);
+    await fake.onCreatedNavigationTarget.emit({
+      sourceTabId: parentTab.id,
+      tabId: childTab.id,
+      url: 'https://late.example/',
+    });
     await waitFor(async () => (await db.nodes.count()) === 2);
 
     const child = await db.nodes.toCollection().filter((n) => n.url === 'https://late.example/').first();
@@ -647,6 +672,13 @@ describe('moving a row', () => {
       active: true,
       openerTabId: parentTab.id,
     });
+    // The park is written by the navigation-target event, not by `onCreated`:
+    // `openerTabId` alone also arrives when another application launches a URL.
+    await fake.onCreatedNavigationTarget.emit({
+      sourceTabId: parentTab.id,
+      tabId: childTab.id,
+      url: 'https://late.example/',
+    });
     await fake.onCreated.emit({ ...childTab });
     await waitFor(() => fake.sessionStorage.size > 0);
 
@@ -716,5 +748,132 @@ describe('moving a row', () => {
     const after = await db.nodes.get(doc.id);
     expect(after?.url).toBeUndefined();
     expect(after?.title).toBe('Plan.md');
+  });
+});
+
+describe('a link opened from a page', () => {
+  /**
+   * A tab that a middle click or "open link in new tab" just created.
+   *
+   * Chromium reports it with `url: ""` and a real `pendingUrl`, then fires two
+   * or three `onUpdated` events in the same millisecond. `tab.url ?? tab.pendingUrl`
+   * returned the empty string, the tab was parked, and two handlers then raced
+   * through `await` and created two rows for one tab — the second with no binding
+   * at all, so it outlived its tab as a grey ghost.
+   */
+  it('creates exactly one row when two updates race', async () => {
+    const parentNode = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Parent',
+      url: 'https://race.example/',
+    });
+    const parentTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://race.example/',
+      title: 'Parent',
+      active: true,
+    });
+    await actions.bindTab(parentTab.id, parentNode.id, parentTab);
+    await startSync();
+
+    /*
+     * A `window.open()` with no address yet: the navigation target fires and is
+     * parked, but there is nothing to file. The row can only be created once the
+     * real address arrives, through `onUpdated` — plural, because the browser
+     * sends url, title and favicon as separate updates in the same millisecond.
+     */
+    const childTab = fake.seedTab({
+      windowId: 1,
+      url: '',
+      pendingUrl: '',
+      title: '',
+      active: false,
+      openerTabId: parentTab.id,
+    });
+    await fake.onCreatedNavigationTarget.emit({
+      sourceTabId: parentTab.id,
+      tabId: childTab.id,
+      url: '',
+    });
+    await fake.onCreated.emit({ ...childTab });
+
+    const resolved = { ...childTab, url: 'https://child.example/', title: 'Child' };
+    fake.tabs.set(childTab.id, resolved);
+    // Not awaited one after the other: both handlers enter before either finishes.
+    await Promise.all([
+      fake.onUpdated.emit(childTab.id, { url: 'https://child.example/' }, resolved),
+      fake.onUpdated.emit(childTab.id, { title: 'Child' }, resolved),
+    ]);
+
+    await waitFor(async () => (await db.nodes.count()) === 2);
+    const nodes = await db.nodes.toArray();
+    const children = nodes.filter((node: TreeNode) => node.id !== parentNode.id);
+    expect(children).toHaveLength(1);
+    const binding = await db.bindings.where('nodeId').equals(children[0]?.id ?? '').first();
+    expect(binding?.tabId).toBe(childTab.id);
+  });
+
+  /**
+   * Another application launching a URL is not a child of the tab in front.
+   *
+   * Chrome sets `openerTabId` on those tabs too, which is why the same link
+   * behaved differently depending on which program opened it. There is no
+   * `onCreatedNavigationTarget` for them, and that absence is the whole signal.
+   */
+  it('is not filed under a row when no navigation target fired', async () => {
+    const parentNode = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Parent',
+      url: 'https://external.example/',
+    });
+    const parentTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://external.example/',
+      title: 'Parent',
+      active: true,
+    });
+    await actions.bindTab(parentTab.id, parentNode.id, parentTab);
+    await startSync();
+
+    // An external launch: opener present, no navigation-target event.
+    const launched = fake.seedTab({
+      windowId: 1,
+      url: 'https://from-telegram.example/',
+      title: 'From Telegram',
+      active: true,
+      openerTabId: parentTab.id,
+    });
+    await fake.onCreated.emit({ ...launched });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    expect(await db.nodes.count()).toBe(1);
+    expect(await db.bindings.count()).toBe(1);
+  });
+
+  it('still wakes a sleeping bookmark launched by another application', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Saved',
+      url: 'https://saved.example/',
+    });
+    await db.nodes.update(node.id, { lockUrl: true, tabState: 'saved' });
+    await startSync();
+
+    const launched = fake.seedTab({
+      windowId: 1,
+      url: 'https://saved.example/',
+      title: 'Saved',
+      active: true,
+    });
+    await fake.onCreated.emit({ ...launched });
+
+    await waitFor(async () => (await db.bindings.get(launched.id)) != null);
+    expect((await db.nodes.get(node.id))?.tabState).toBe('active');
   });
 });

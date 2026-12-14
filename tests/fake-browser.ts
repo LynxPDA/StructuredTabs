@@ -71,6 +71,7 @@ export class FakeBrowser {
   onInstalled = new FakeEvent();
   onCommand = new FakeEvent();
   onActionClicked = new FakeEvent();
+  onCreatedNavigationTarget = new FakeEvent();
 
   private tabApi = {
     onCreated: this.onCreated,
@@ -147,6 +148,7 @@ export class FakeBrowser {
       },
     },
     commands: { onCommand: this.onCommand },
+    webNavigation: { onCreatedNavigationTarget: this.onCreatedNavigationTarget },
     sidebarAction: { toggle: async () => undefined, open: async () => undefined },
     action: { onClicked: this.onActionClicked },
     sessions: {

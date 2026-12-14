@@ -22,6 +22,7 @@ const PAGES = {
   '/parent': `<!doctype html><meta charset="utf-8"><title>Parent page</title>
     <h1>Parent</h1><a id="link" href="/child" target="_blank">open child</a>`,
   '/child': `<!doctype html><meta charset="utf-8"><title>Child page</title><h1>Child</h1>`,
+  '/child-external': `<!doctype html><meta charset="utf-8"><title>External page</title><h1>External</h1>`,
 };
 
 const server = createServer((req, res) => {
@@ -161,8 +162,8 @@ try {
       { tabId: parentTabId, placement },
     );
 
-  /** Reads the node created for the child page, if any. */
-  const readChild = () =>
+  /** Reads the nodes created for the child page, all of them. */
+  const readChildren = () =>
     panel.evaluate(async () => {
       const open = () =>
         new Promise((resolve, reject) => {
@@ -177,9 +178,13 @@ try {
         t.onerror = () => reject(t.error);
       });
       db.close();
-      const child = nodes.find((n) => (n.url ?? '').includes('/child'));
-      return child ? { parentId: child.parentId, order: child.order, id: child.id } : null;
+      return nodes
+        .filter((n) => (n.url ?? '').includes('/child'))
+        .map((n) => ({ id: n.id, parentId: n.parentId, order: n.order }));
     });
+
+  /** Reads the node created for the child page, if any. */
+  const readChild = () => readChildren().then((rows) => rows[0] ?? null);
 
   /** Clicks the link that opens a new tab, then waits for the node to appear. */
   const openChildFromParent = async () => {
@@ -204,6 +209,18 @@ try {
   let child = await openChildFromParent();
   check('child mode: node created', child != null);
   check('child mode: nested under opener', child?.parentId === 'node-parent', `parentId=${child?.parentId}`);
+
+  /*
+   * One tab, one row — even though Chromium sends `onCreated` with `url: ""` and
+   * then several `onUpdated` events in the same millisecond. Before the guards,
+   * two of those raced through `await` (`getSettings`, `attachNewTab`) and each
+   * created a row: the second had no binding at all and outlived its tab.
+   */
+  check(
+    'child mode: exactly one row for the link',
+    (await readChildren()).length === 1,
+    `${(await readChildren()).length} row(s)`,
+  );
 
   // --- sibling placement ---
   await seedAndBind('sibling');
@@ -286,6 +303,31 @@ try {
     'a real browser tab was opened',
     (await browser.pages()).length > pagesBefore,
     `${pagesBefore} → ${(await browser.pages()).length}`,
+  );
+
+  /*
+   * A URL launched by another application.
+   *
+   * Chrome also sets `openerTabId` on those tabs, which is why the same link
+   * behaved differently depending on which program opened it. Only a real in-page
+   * navigation fires `webNavigation.onCreatedNavigationTarget`, so this one has to
+   * land in the Inbox instead of becoming a child of whatever tab was in front.
+   */
+  await seedAndBind('child');
+  await panel.evaluate(
+    async ({ parentId, url }) => {
+      // The launch shape Chrome produces for an external program: an opener is
+      // present, `onCreatedNavigationTarget` is not. `tabs.create` reproduces both.
+      await chrome.tabs.create({ url, openerTabId: parentId, active: false });
+    },
+    { parentId: parentTabId, url: `${origin}/child-external` },
+  );
+  await new Promise((r) => setTimeout(r, 1200));
+  const afterExternal = await readTabs();
+  check(
+    'a launch by another application is not nested',
+    !afterExternal.tabs.some((row) => (row.url ?? '').includes('child-external')),
+    afterExternal.tabs.map((row) => row.title).join(' | '),
   );
 
   const errors = [];

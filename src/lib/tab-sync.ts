@@ -9,7 +9,7 @@ import {
 } from './db';
 import { bindTab, dropUnpinnedNode, hasUserMetadata, isFirefox } from './actions';
 import { isEditorUrl } from './urls';
-import { sessionsTabValues, sidePanel, sidebarAction, toolbarAction } from './browser-api';
+import { sessionsTabValues, sidePanel, sidebarAction, toolbarAction, webNavigationApi } from './browser-api';
 import type { NewTabPlacement, TreeNode } from './types';
 import { broadcastChange } from './sync-channel';
 
@@ -120,8 +120,32 @@ function dropPending(tabId: number): void {
 
 function isBlankUrl(url: string | undefined): boolean {
   if (!url) return true;
-  return url === 'about:blank' || url === 'about:newtab' || url === 'about:home';
+  if (url === 'about:blank' || url === 'about:newtab' || url === 'about:home') return true;
+  // Chromium's own new-tab page is a real URL but not user content.
+  return /^(?:chrome|edge|brave|vivaldi|opera):\/\/newtab\/?$/i.test(url);
 }
+
+/**
+ * The address a tab is really on.
+ *
+ * `||`, not `??`: Chromium reports `url: ""` together with a real `pendingUrl` on
+ * a tab a middle click just created. `??` kept the empty string, the tab read as
+ * blank and was parked until the next `onUpdated` — and two of those, racing
+ * through `await`, produced two rows for one tab.
+ */
+function tabUrl(tab: BrowserTabLike, fallback?: string): string {
+  return tab.url || tab.pendingUrl || fallback || '';
+}
+
+/**
+ * Tabs whose row is being created right now.
+ *
+ * The guard has to be synchronous. Chromium fires a second `onUpdated` (title,
+ * favicon, status) in the same millisecond, and both reach `attachNewTab` while
+ * the first is still awaiting IndexedDB: the table has no binding yet, so the
+ * second insert looked legal and left an orphan row with no binding at all.
+ */
+const attachingTabs = new Set<number>();
 
 /** Resolves the parent node for a tab opened from another tab, per settings. */
 async function resolveNewTabParent(
@@ -146,7 +170,30 @@ async function attachNewTab(
   placement: NewTabPlacement,
 ): Promise<boolean> {
   if (tab.id == null) return false;
-  const url = tab.url ?? tab.pendingUrl;
+  if (attachingTabs.has(tab.id)) return true;
+  attachingTabs.add(tab.id);
+  try {
+    return await createAttachedRow(tab, openerTabId, placement);
+  } finally {
+    attachingTabs.delete(tab.id);
+  }
+}
+
+/** The body of `attachNewTab`, guarded against a second concurrent call. */
+async function createAttachedRow(
+  tab: BrowserTabLike,
+  openerTabId: number,
+  placement: NewTabPlacement,
+): Promise<boolean> {
+  if (tab.id == null) return false;
+  /*
+   * A row for this tab may already exist: `openNewTabInTree` reserves it before
+   * the browser reports the tab, and a second event can arrive after the first
+   * one finished (`attachingTabs` only covers concurrent calls). Creating a
+   * second row would leave one of them unbound for good.
+   */
+  if (await db.bindings.get(tab.id)) return true;
+  const url = tabUrl(tab);
   if (isBlankUrl(url)) return false;
 
   const target = await resolveNewTabParent(openerTabId, placement);
@@ -268,30 +315,63 @@ export function createTabSync(): Promise<void> {
 
   syncPromise = init();
 
+  /* ---------------- Page opened a link in a new tab ---------------- */
+  /*
+   * `onCreatedNavigationTarget` — and only it — is the signal that a new tab
+   * came from a link on a page.
+   *
+   * `tab.openerTabId` looks like the same thing and is not: Chrome sets it when
+   * another application (a chat client, a mail reader, the terminal) launches a
+   * URL in a running browser too, so a link from Telegram was filed as a child
+   * of whatever tab happened to be in front — different tools behaved differently
+   * for exactly this reason. This event fires for every in-page navigation and is
+   * silent for an external launch, which makes the rule a fact instead of a guess.
+   */
+  const navigation = webNavigationApi();
+  navigation?.onCreatedNavigationTarget?.addListener(({ sourceTabId, tabId, url }) => {
+    if (tabId == null || sourceTabId == null) return;
+    // Parked before any await: `tabs.onCreated` also lands here, and only one of
+    // the two may create the row. A park already present wins over this one.
+    if (!pendingCreate.has(tabId)) {
+      pendingCreate.set(tabId, { openerTabId: sourceTabId });
+      persistPending();
+    }
+    void (async () => {
+      await syncPromise;
+      if (!ready) return;
+      const parked = pendingCreate.get(tabId);
+      if (!parked) return;
+      const opened = (await browser.tabs.get(tabId).catch(() => null)) as BrowserTabLike | null;
+      if (!opened) {
+        dropPending(tabId);
+        return;
+      }
+      const settings = await getSettings();
+      const attached = await attachNewTab(
+        opened,
+        parked.openerTabId,
+        settings.newTabPlacement ?? 'child',
+      );
+      // A blank tab stays parked: its real address has not arrived yet.
+      if (attached || !isBlankUrl(tabUrl(opened, url))) dropPending(tabId);
+    })();
+  });
+
   /* ---------------- Tab created ---------------- */
   browser.tabs.onCreated.addListener(async (tab) => {
     await syncPromise;
     if (!ready || tab.id == null) return;
-    const settings = await getSettings();
-    const placement = settings.newTabPlacement ?? 'child';
 
-    // No URL yet: remember the opener and finish in `onUpdated`.
-    if (isBlankUrl(tab.url ?? tab.pendingUrl)) {
-      if (tab.openerTabId != null) {
-        pendingCreate.set(tab.id, { openerTabId: tab.openerTabId });
-        persistPending();
-      }
-      return;
-    }
-
-    if (tab.openerTabId != null) {
-      const attached = await attachNewTab(tab as BrowserTabLike, tab.openerTabId, placement);
-      if (attached) return;
-    }
-    // No opener, but a sleeping row already holds this address: wake it instead
-    // of leaving a duplicate in the Inbox.
-    if (await adoptReopenedBookmark(tab as BrowserTabLike)) return;
-    // Otherwise the tab stays in the Inbox until the user files it.
+    /*
+     * No filing from `openerTabId` here on purpose. The row of a link opened
+     * from a page is created by `onCreatedNavigationTarget` above; a tab that
+     * arrives with an opener but no such event was launched by another
+     * application and belongs to the Inbox, not under someone else's row.
+     */
+    if (isBlankUrl(tabUrl(tab))) return;
+    // A sleeping row already holds this address: wake it instead of leaving a
+    // duplicate in the Inbox.
+    await adoptReopenedBookmark(tab as BrowserTabLike);
   });
 
   /* ---------------- Tab removed ---------------- */
@@ -326,20 +406,31 @@ export function createTabSync(): Promise<void> {
     if (!ready) return;
     const binding = await db.bindings.get(tabId);
     if (!binding) {
-      // A tab created before its URL was known: file it now.
-      const pending = pendingCreate.get(tabId);
-      if (pending) {
+      /*
+       * A tab whose row is still pending: a link opened from a page (parked by
+       * `onCreatedNavigationTarget`) or one that `openNewTabInTree` reserved a
+       * moment ago. The park is read and cleared before the first await, so two
+       * `onUpdated` events racing through this block cannot both file it.
+       */
+      const parked = pendingCreate.get(tabId);
+      if (parked) {
         const settings = await getSettings();
         const attached = await attachNewTab(
           tab as BrowserTabLike,
-          pending.openerTabId,
+          parked.openerTabId,
           settings.newTabPlacement ?? 'child',
         );
+        /*
+         * Cleared on success too. `attachNewTab` returns true for a tab that was
+         * already filed (the reservation from `openNewTabInTree`, or the second
+         * of two events), and leaving the park behind would keep the entry in
+         * `storage.session` for a tab id the browser may reuse.
+         */
         if (attached) {
           dropPending(tabId);
           return;
         }
-        if (!isBlankUrl(tab.url ?? info.url)) dropPending(tabId);
+        if (!isBlankUrl(tabUrl(tab as BrowserTabLike, info.url))) dropPending(tabId);
       }
       // Firefox restores the node id from the session store after a restart.
       const restoredNodeId = await nodeIdForTab(tabId);
@@ -353,7 +444,7 @@ export function createTabSync(): Promise<void> {
        * opened from the address bar or a new tab lands here, and without this call
        * it stayed in the Inbox next to its own grey row in the tree.
        */
-      if (info.url != null && !isBlankUrl(tab.url ?? info.url)) {
+      if (info.url != null && !isBlankUrl(tabUrl(tab as BrowserTabLike, info.url))) {
         await adoptReopenedBookmark(tab as BrowserTabLike);
       }
       return;
@@ -698,7 +789,7 @@ interface NodeMatchKeys {
  */
 function pickTabForNode(tabs: BrowserTabLike[], keys: NodeMatchKeys): BrowserTabLike | undefined {
   const score = (tab: BrowserTabLike): number => {
-    const url = normalizeUrl(tab.url ?? tab.pendingUrl);
+    const url = normalizeUrl(tabUrl(tab));
     if (!url) return -1;
     let value = 0;
     if (keys.ownUrl && url === keys.ownUrl) value += 100;
@@ -734,7 +825,7 @@ async function adoptReopenedBookmark(tab: BrowserTabLike): Promise<boolean> {
   if (tab.id == null) return false;
   const settings = await getSettings();
   if (settings.autoBindOnRestore === false) return false;
-  const url = normalizeUrl(tab.url);
+  const url = normalizeUrl(tabUrl(tab));
   if (!url) return false;
 
   /*
@@ -801,13 +892,13 @@ export async function attachRestoredRows(): Promise<number> {
 
   const boundTabIds = new Set(await db.bindings.toCollection().primaryKeys());
   const free = (await browser.tabs.query({})).filter(
-    (tab) => tab.id != null && !boundTabIds.has(tab.id) && normalizeUrl(tab.url ?? tab.pendingUrl) !== '',
+    (tab) => tab.id != null && !boundTabIds.has(tab.id) && normalizeUrl(tabUrl(tab)) !== '',
   );
 
   const taken = new Set<string>();
   let attached = 0;
   for (const tab of free) {
-    const key = normalizeUrl(tab.url ?? tab.pendingUrl);
+    const key = normalizeUrl(tabUrl(tab));
     const node = candidates.get(key);
     if (!node || taken.has(key)) continue;
     taken.add(key);
