@@ -2,6 +2,7 @@ import { browser } from 'wxt/browser';
 import {
   childrenOf,
   compareOrder,
+  countTasks,
   db,
   getSettings,
   isDescendant,
@@ -170,21 +171,13 @@ export async function createNode(input: CreateNodeInput): Promise<TreeNode> {
     };
     await db.docs.put(doc);
     node.docId = doc.id;
-    const { total, done } = countTasksLocal(doc.content);
+    const { total, done } = countTasks(doc.content);
     node.tasksTotal = total;
     node.tasksDone = done;
   }
 
   await db.nodes.put(node);
   return node;
-}
-
-function countTasksLocal(content: string): { total: number; done: number } {
-  const matches = content.match(/^\s*[-*+]\s+\[( |x|X)\]/gm) ?? [];
-  return {
-    total: matches.length,
-    done: matches.filter((m) => /\[[xX]\]/.test(m)).length,
-  };
 }
 
 export async function updateNode(id: string, patch: Partial<TreeNode>): Promise<void> {
@@ -522,7 +515,7 @@ export async function moveNodes(
 export async function updateDocContent(docId: string, content: string): Promise<void> {
   const doc = await db.docs.get(docId);
   if (!doc) return;
-  const { total, done } = countTasksLocal(content);
+  const { total, done } = countTasks(content);
   await db.docs.put({ ...doc, content, updatedAt: Date.now() });
   const nodes = await db.nodes.where('docId').equals(docId).toArray();
   for (const node of nodes) {
@@ -945,15 +938,6 @@ export async function returnNodeToInbox(nodeId: string): Promise<void> {
     await db.nodes.bulkDelete(rows.map((n) => n.id));
   });
   broadcastChange();
-}
-
-export async function getInboxTabs(): Promise<BrowserTab[]> {
-  const [tabs, bindings] = await Promise.all([
-    browser.tabs.query({ currentWindow: true }),
-    db.bindings.toArray(),
-  ]);
-  const bound = new Set(bindings.map((b) => b.tabId));
-  return (tabs as BrowserTab[]).filter((t) => t.id != null && !bound.has(t.id));
 }
 
 /**

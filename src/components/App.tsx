@@ -777,14 +777,6 @@ export function App() {
   }, [nodes, workspaceId]);
 
   /**
-   * Where a new folder or note should land.
-   *
-   * "New" must mean "here": a user who selected a row inside a branch expects
-   * the sibling next to it, not a new root at the bottom of the tree. The
-   * active tab stands in when nothing is selected, so the common case of
-   * filing work while reading a page needs no extra click.
-   */
-  /**
    * Where a new row goes: inside the selected folder, beside the selected row, or at the root.
    *
    * Only the selection counts — see `creationSpotFor`. A collapsed folder is opened
@@ -856,14 +848,6 @@ export function App() {
     selectOnly(created.id);
   }, [creationSpot, openDocPage, selectOnly, workspaceId]);
 
-  /**
-   * Pins the tab the user is looking at, at the spot a new row would take.
-   *
-   * Scrolling a long tree down to the Inbox and dragging the active tab back up
-   * is the most tedious gesture the panel has; this is the same intent in one
-   * click. A tab already inside the structure has nothing to pin, so the button
-   * is hidden in that state rather than opening a duplicate row.
-   */
   /**
    * Pins the tab the user is looking at, at the spot a new row would take.
    *

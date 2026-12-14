@@ -157,29 +157,6 @@ export async function countBoundNodes(ids: readonly string[]): Promise<number> {
   return db.bindings.where('nodeId').anyOf(ids as string[]).count();
 }
 
-/** Returns the node and all of its descendants. */
-export async function subtreeOf(nodeId: string): Promise<TreeNode[]> {
-  const root = await db.nodes.get(nodeId);
-  if (!root) return [];
-  const all = await allNodesOf(root.workspaceId);
-  const byParent = new Map<string | null, TreeNode[]>();
-  for (const node of all) {
-    const key = node.parentId;
-    const arr = byParent.get(key) ?? [];
-    arr.push(node);
-    byParent.set(key, arr);
-  }
-  const out: TreeNode[] = [];
-  const walk = (id: string) => {
-    const node = all.find((n) => n.id === id);
-    if (!node) return;
-    out.push(node);
-    for (const child of byParent.get(id) ?? []) walk(child.id);
-  };
-  walk(root.id);
-  return out;
-}
-
 export async function isDescendant(candidateId: string, ancestorId: string): Promise<boolean> {
   let current = await db.nodes.get(candidateId);
   const guard = new Set<string>();

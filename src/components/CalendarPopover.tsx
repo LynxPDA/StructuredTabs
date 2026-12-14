@@ -53,7 +53,8 @@ export interface CalendarPopoverProps {
 export function CalendarPopover({ anchor, value, onPick, onClose }: CalendarPopoverProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const today = todayIso();
-  const start = isoParts(value ?? '') ?? isoParts(today) ?? { year: 2026, month: 1, day: 1 };
+  // `todayIso()` is always a real calendar day, so the chain never ends empty.
+  const start = isoParts(value ?? '') ?? isoParts(today)!;
   const [shown, setShown] = useState({ year: start.year, month: start.month });
   const [active, setActive] = useState<string>(value ?? today);
   /*

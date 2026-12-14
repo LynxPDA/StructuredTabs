@@ -20,7 +20,6 @@ const FILTER_GROUPS: ReadonlyArray<{
 const ANY_FILTERS = new Set<QuickFilter>(
   FILTER_GROUPS.flatMap((group) => group.filters),
 );
-export { ANY_FILTERS };
 
 export interface ToolbarProps {
   workspaces: Workspace[];
