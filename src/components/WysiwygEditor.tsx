@@ -201,9 +201,12 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
       TaskList,
       TaskItem.configure({ nested: true }),
       Link.configure({ openOnClick: false, autolink: true }),
-      // Resizable so a column can be fitted to its content: without handles
-      // every column took the same width and a long value wrapped into a tower.
-      Table.configure({ resizable: true }),
+      /*
+       * Not resizable: a column width has nowhere to live in markdown, so a drag
+       * survived until the next save and then the columns snapped back to equal
+       * widths. It read as the extension losing the user's work.
+       */
+      Table.configure({ resizable: false }),
       TableRow,
       TableHeader,
       TableCell,

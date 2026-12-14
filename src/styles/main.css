@@ -2907,27 +2907,30 @@ button {
 }
 
 /*
- * Selected cells and resize handles need styles of their own.
+ * Selected cells get styles of their own.
  *
  * `@tiptap/extension-table` marks every cell of a selection with `.selectedCell`
- * and adds a `.column-resize-handle` while a column is dragged, but ships no CSS
- * for either. Without these rules a two-cell selection looked exactly like a
- * one-cell cursor — which is why "selecting cells does not work" was the report:
- * the selection existed and could not be seen.
+ * but ships no CSS for it. Without this rule a two-cell selection looked exactly
+ * like a one-cell cursor — which is why "selecting cells does not work" was the
+ * report: the selection existed and could not be seen.
  */
 .wysiwyg__surface .selectedCell {
   background: var(--accent-soft);
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
+/*
+ * Column resize handles are not drawn at all.
+ *
+ * Markdown has no place for a column width, so a drag could never survive a save:
+ * the table came back with equal columns, and the blue bars looked like state
+ * that had simply failed to persist. A handle is also absolute while a cell is
+ * not a positioning context, so `top: 0; bottom: 0` measured against the editor
+ * and drew a stripe the height of the note. Resizing is off in the extension
+ * config; this rule keeps a stray handle from showing up at all.
+ */
 .wysiwyg__surface .column-resize-handle {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  margin-left: -2px;
-  background: var(--accent);
-  pointer-events: none;
+  display: none;
 }
 
 /* A table wider than the note scrolls in its own box instead of widening it. */
