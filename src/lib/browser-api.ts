@@ -59,6 +59,30 @@ export function toolbarAction(): ActionApi | undefined {
   return (browser as unknown as { browserAction?: ActionApi }).browserAction;
 }
 
+export interface NavigationTarget {
+  sourceTabId: number;
+  tabId: number;
+  url: string;
+}
+
+export interface WebNavigationApi {
+  onCreatedNavigationTarget?: {
+    addListener: (fn: (details: NavigationTarget) => void) => void;
+  };
+}
+
+/**
+ * The one event that reliably distinguishes an in-page link from a launch by
+ * another application.
+ *
+ * SAFETY: `webNavigation` is declared in the manifest but missing from the
+ * generated Chromium-flavoured types, and a test environment may not provide it
+ * at all, so the namespace is probed rather than assumed.
+ */
+export function webNavigationApi(): WebNavigationApi | undefined {
+  return (browser as unknown as { webNavigation?: WebNavigationApi }).webNavigation;
+}
+
 export interface PermissionsApi {
   contains: (permissions: { origins?: string[] }) => Promise<boolean>;
   request: (permissions: { origins?: string[] }) => Promise<boolean>;

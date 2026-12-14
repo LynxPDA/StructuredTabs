@@ -20,6 +20,14 @@ export default defineConfig({
         'storage',
         'unlimitedStorage',
         /*
+         * `webNavigation` is what tells a link clicked on a page from one opened
+         * by another application. `tab.openerTabId` cannot: Chrome sets it on
+         * external launches too, so a link from Telegram was filed as a child of
+         * whatever tab happened to be in front. Only
+         * `onCreatedNavigationTarget` fires for a real in-page navigation.
+         */
+        'webNavigation',
+        /*
          * `cookies` and `contextualIdentities` used to sit here for the workspace
          * container setting. Both are gone with it: `cookies` granted the ability
          * to read every site's cookies, and asking for that without using it is

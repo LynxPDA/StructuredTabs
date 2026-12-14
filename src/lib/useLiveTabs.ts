@@ -24,11 +24,18 @@ export interface LiveTab {
 
 function toLiveTab(tab: BrowserTab & { id?: number }): LiveTab | null {
   if (tab.id == null) return null;
+  /*
+   * `||`, not `??`: a restoring or still-loading tab carries `url: ""` next to a
+   * real `pendingUrl`. With `??` the Inbox listed it as an untitled blank and the
+   * `INTERNAL_URL` filter below still let it through, so it read as a page with
+   * no address rather than the page it was actually on.
+   */
+  const url = tab.url || (tab as { pendingUrl?: string }).pendingUrl || '';
   return {
     id: tab.id,
     windowId: tab.windowId,
-    url: tab.url ?? '',
-    title: tab.title || tab.url || t('common.untitled'),
+    url,
+    title: tab.title || url || t('common.untitled'),
     favIconUrl: tab.favIconUrl,
     active: tab.active,
     discarded: tab.discarded,
@@ -72,8 +79,22 @@ export function useLiveTabs(): { tabs: LiveTab[]; boundTabIds: Set<number>; acti
        * Only the ids: this runs on every tab event, and `tabId` is the primary
        * key, so `toCollection().primaryKeys()` is an index read rather than a
        * full-table hydrate of rows carrying urls and titles the Inbox never uses.
+       *
+       * But a binding whose row is gone is not a filed tab: the node was deleted
+       * (or the database outlived a crashed delete) while the binding lingered,
+       * and the Inbox then hid a tab that exists in no tree until the service
+       * worker happened to reboot. A stale binding is ignored here; `reconcile`
+       * is the one that removes it.
        */
-      const boundIds = await db.bindings.toCollection().primaryKeys();
+      const bindingTabIds = await db.bindings.toCollection().primaryKeys();
+      const boundIds: number[] = [];
+      if (bindingTabIds.length) {
+        const nodes = await db.nodes.bulkGet(
+          (await db.bindings.toArray()).map((binding) => binding.nodeId),
+        );
+        const alive = new Set(bindingTabIds.filter((_, index) => nodes[index] != null));
+        for (const tabId of bindingTabIds) if (alive.has(tabId)) boundIds.push(tabId);
+      }
       if (cancelled) return;
       const list = raw.map(toLiveTab).filter((t): t is LiveTab => t != null);
       // Extension pages and blank tabs are not user content.
