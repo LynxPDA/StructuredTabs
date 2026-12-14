@@ -504,6 +504,12 @@ button {
  * same light blue, so the active tab was invisible. Hover is now neutral and the
  * active row gets both a tinted background and a solid stripe on the left, which
  * survives every combination of hover, selection and the dark theme.
+ *
+ * The active tab uses the accent wash, the selection uses the neutral pill, and
+ * an active *and* selected row keeps the stripe on top of the pill. When both
+ * used the same wash, clearing the selection changed nothing on screen for the
+ * tab the user is on: the close button disappeared while the row stayed blue,
+ * and the row read as still selected.
  */
 .tree-row:hover {
   background: var(--bg-hover);
@@ -513,6 +519,10 @@ button {
   background: var(--bg-active);
 }
 
+/* Selection outranks the active wash: an active *and* selected row is painted
+   like any other selection, and only the stripe says the tab is the current one.
+   This rule sits after the hover rule for that same reason — `.is-active-tab:hover`
+   has the same specificity and would otherwise win while the pointer is on it. */
 .tree-row.is-active-tab {
   background: var(--accent-soft);
   box-shadow: inset 3px 0 0 var(--accent);
@@ -520,6 +530,14 @@ button {
 
 .tree-row.is-active-tab:hover {
   background: var(--accent-soft);
+}
+
+/* After both rules above: same specificity as `.is-active-tab:hover`, so the
+   selection has to come last to stay visible under the pointer. */
+.tree-row.is-selected.is-active-tab,
+.tree-row.is-selected.is-active-tab:hover {
+  background: var(--bg-active);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .tree-row.is-active-tab .row-title {
