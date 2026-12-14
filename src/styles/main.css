@@ -2833,9 +2833,21 @@ button {
   gap: 6px;
 }
 
+/* The row is a flex box and the text sits in a `<p>` that keeps the 0.5em block
+   margin from the prose rules above. That margin pushed the text down while the
+   checkbox stayed at the top of the row, so the two sat 6px apart: bullets and
+   numbers are drawn by the browser outside the box and never showed it. The
+   margin goes, and the label is centred on the first line by hand. */
+.wysiwyg__surface ul[data-type='taskList'] li > div > p {
+  margin: 0;
+}
+
 .wysiwyg__surface ul[data-type='taskList'] li > label {
   flex: 0 0 auto;
-  margin-top: 0.2em;
+  display: flex;
+  align-items: center;
+  /* Half of the row's line-height (22.4px at 14px) minus half the box (13px). */
+  height: 22.4px;
 }
 
 .wysiwyg__surface ul[data-type='taskList'] li > div {

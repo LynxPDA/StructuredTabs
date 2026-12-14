@@ -85,3 +85,28 @@ describe('the two blues in the tree', () => {
     expect(distance).toBeGreaterThan(40);
   });
 });
+
+describe('a task checkbox in the visual editor', () => {
+  /**
+   * The row is a flex box: the checkbox on the left, the text in a `<p>` on the
+   * right. That `<p>` inherited the 0.5em block margin from the prose rules, so
+   * the text slid six pixels below a checkbox pinned to the top of the row.
+   *
+   * Bullets and numbers are drawn by the browser outside the box and never
+   * showed the gap, which is why the defect only surfaced on checklists.
+   */
+  it('drops the paragraph margin that pushed the text below the box', () => {
+    const rule = rulesFor(".wysiwyg__surface ul[data-type='taskList'] li > div > p");
+    expect(rule.length).toBeGreaterThan(0);
+    expect(rule.join('\n')).toMatch(/margin:\s*0;/);
+  });
+
+  it('centres the box on the row rather than leaving it at the top', () => {
+    const rule = rulesFor(".wysiwyg__surface ul[data-type='taskList'] li > label");
+    expect(rule.length).toBeGreaterThan(0);
+    const body = rule.join('\n');
+    expect(body).toContain('align-items: center');
+    // A fixed height equal to one line, so a wrapped row keeps the box on its first line.
+    expect(body).toMatch(/height:\s*22\.4px;/);
+  });
+});
