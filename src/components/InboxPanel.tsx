@@ -6,6 +6,7 @@ import { asDragSource, type DragSource } from '@/lib/dnd';
 import { t } from '@/lib/i18n';
 import { applySelection, type SelectionState } from '@/lib/useData';
 import type { LiveTab } from '@/lib/useLiveTabs';
+import type { RevealRequest } from '@/lib/locate';
 
 export interface InboxPanelProps {
   tabs: LiveTab[];
@@ -22,6 +23,9 @@ export interface InboxPanelProps {
   onToggleOpen: () => void;
   /** Called with every dragged row when rows are dropped here to leave the tree. */
   onSendToInbox: (nodeIds: readonly string[]) => void;
+  /** A one-shot request to scroll to and focus one Inbox row. */
+  revealRequest: RevealRequest | null;
+  onRevealDone: (token: number) => void;
 }
 
 /** An empty selection; a fresh set is created so callers never share one. */
@@ -100,6 +104,7 @@ function InboxRow({
         isSelected ? ' is-selected' : ''
       }${dragging ? ' is-dragging' : ''}`}
       aria-pressed={isSelected}
+      data-tab-id={tab.id}
       onClick={(event) => {
         /*
          * A modified click only paints the selection. It must not activate the
@@ -144,6 +149,8 @@ export function InboxPanel({
   clickActivates,
   onToggleOpen,
   onSendToInbox,
+  revealRequest,
+  onRevealDone,
 }: InboxPanelProps) {
   const unbound = useMemo(
     () => tabs.filter((tab) => !boundTabIds.has(tab.id)),
@@ -229,6 +236,17 @@ export function InboxPanel({
       },
     });
   }, [onSendToInbox]);
+
+  useEffect(() => {
+    if (!revealRequest || revealRequest.kind !== 'inbox') return;
+    const row = dropRef.current?.querySelector<HTMLElement>(
+      `.inbox-row[data-tab-id="${revealRequest.tabId}"]`,
+    );
+    if (!row) return;
+    row.scrollIntoView({ block: 'nearest' });
+    row.focus();
+    onRevealDone(revealRequest.token);
+  }, [onRevealDone, open, revealRequest, unbound]);
 
   return (
     <section

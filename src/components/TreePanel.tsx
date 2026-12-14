@@ -24,6 +24,7 @@ import { t } from '@/lib/i18n';
 import type { AdoptTarget } from '@/lib/actions';
 import type { PinActiveTab } from '@/lib/types';
 import type { TreeNode } from '@/lib/types';
+import type { RevealRequest } from '@/lib/locate';
 
 export interface TreePanelProps {
   nodes: TreeNode[];
@@ -82,6 +83,9 @@ export interface TreePanelProps {
   onAddDoc: () => void;
   /** Pins the active browser tab; `null` when it is already part of the tree. */
   onPinActiveTab: PinActiveTab;
+  /** A one-shot request to scroll to and focus the revealed row. */
+  revealRequest: RevealRequest | null;
+  onRevealDone: (token: number) => void;
 }
 
 export interface SubtreeTotals {
@@ -268,6 +272,8 @@ export function TreePanel(props: TreePanelProps) {
     onAddFolder,
     onAddDoc,
     onPinActiveTab,
+    revealRequest,
+    onRevealDone,
   } = props;
 
   const [drop, setDrop] = useState<DropState>({
@@ -700,6 +706,35 @@ export function TreePanel(props: TreePanelProps) {
   };
 
   for (const root of tree.roots) renderNode(root, 0);
+
+  /*
+   * The reveal request waits for the DOM rather than assuming the render that
+   * started the workspace switch already produced the row. A collapsed Jira
+   * block is local state too, so it has to be opened first and the effect runs
+   * again once the child rows exist.
+   */
+  useEffect(() => {
+    if (!revealRequest || revealRequest.kind !== 'node') return;
+    if (revealRequest.workspaceId !== workspaceId) return;
+    const target = nodes.find((node) => node.id === revealRequest.nodeId);
+    if (!target) return;
+    const jiraFolder = target.jiraIssue?.folderNodeId;
+    if (jiraFolder && jiraCollapsed.has(jiraFolder)) {
+      setJiraCollapsed((current) => {
+        const next = new Set(current);
+        next.delete(jiraFolder);
+        return next;
+      });
+      return;
+    }
+    const element = rootRef.current?.querySelector<HTMLElement>(
+      `[data-node-id="${CSS.escape(revealRequest.nodeId)}"]`,
+    );
+    if (!element) return;
+    element.scrollIntoView({ block: 'nearest' });
+    element.focus();
+    onRevealDone(revealRequest.token);
+  }, [jiraCollapsed, nodes, onRevealDone, revealRequest, workspaceId]);
 
   /*
    * The root target is the whole column only while the workspace is empty.

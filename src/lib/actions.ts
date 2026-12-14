@@ -188,6 +188,48 @@ export async function updateNode(id: string, patch: Partial<TreeNode>): Promise<
   await db.nodes.update(id, { ...next, updatedAt: Date.now() });
 }
 
+/**
+ * Collapses every folder of a workspace except the ancestors of `targetNodeId`,
+ * which are opened. Passing `null` collapses the whole workspace for the Inbox.
+ * Only rows whose `collapsed` value actually changes are written.
+ */
+export async function isolateFolderPath(
+  workspaceId: string,
+  targetNodeId: string | null,
+): Promise<void> {
+  await db.transaction('rw', db.nodes, async () => {
+    const rows = await db.nodes.where('workspaceId').equals(workspaceId).toArray();
+    const keepOpen = new Set<string>();
+    if (targetNodeId) {
+      const byId = new Map(rows.map((node) => [node.id, node]));
+      const seen = new Set<string>();
+      let current = byId.get(targetNodeId);
+      while (current) {
+        if (seen.has(current.id)) break;
+        seen.add(current.id);
+        if (current.parentId) keepOpen.add(current.parentId);
+        current = current.parentId ? byId.get(current.parentId) : undefined;
+      }
+    }
+    const changed: Array<{ node: TreeNode; collapsed: boolean }> = [];
+    for (const node of rows) {
+      if (node.type !== 'folder') continue;
+      const collapsed = keepOpen.has(node.id) === false;
+      if (node.collapsed === collapsed) continue;
+      changed.push({ node, collapsed });
+    }
+    if (changed.length === 0) return;
+    const now = Date.now();
+    await db.nodes.bulkUpdate(
+      changed.map(({ node, collapsed }) => ({
+        key: node.id,
+        changes: { collapsed, updatedAt: now },
+      })),
+    );
+  });
+  broadcastChange();
+}
+
 /** Stores the single Jira connection, replacing any previous rows atomically. */
 export async function saveJiraConnection(connection: JiraConnection): Promise<void> {
   await db.transaction('rw', db.jiraConnections, async () => {

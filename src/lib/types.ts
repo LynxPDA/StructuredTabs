@@ -33,6 +33,33 @@ export function canPinActiveTab(
   return !boundTabIds.has(activeTabId);
 }
 
+/**
+ * "Show the active tab in the structure" as the toolbar sees it.
+ *
+ * The button stays on screen and only becomes disabled when there is no target:
+ * an internal page or an empty tab is neither in the tree nor in the Inbox.
+ */
+export interface RevealActiveTab {
+  enabled: boolean;
+  reveal: () => void;
+}
+
+/**
+ * Whether the active tab has somewhere to be shown.
+ *
+ * A bound tab goes to its tree row; an unbound tab visible in the Inbox is
+ * shown there. Internal and empty tabs are absent from both lists and have no
+ * row to focus.
+ */
+export function canRevealActiveTab(
+  activeTabId: number | null,
+  visibleTabIds: ReadonlySet<number>,
+  boundTabIds: ReadonlySet<number>,
+): boolean {
+  if (activeTabId == null) return false;
+  return boundTabIds.has(activeTabId) || visibleTabIds.has(activeTabId);
+}
+
 export const STATUS_ORDER: ReadonlyArray<NodeStatus> = ['todo', 'in_progress', 'blocked', 'done'];
 
 /** The dot colour each local status stands for, used when Jira names no colour. */

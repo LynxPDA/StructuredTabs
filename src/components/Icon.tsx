@@ -62,6 +62,10 @@ const paths = {
   'folder-open':
     'M3 6.75A1.75 1.75 0 0 1 4.75 5h3.4c.46 0 .9.18 1.23.5l.87.75h4.05A1.75 1.75 0 0 1 16 8v.5M3 16.25V6.75M3.4 16.25h11.2a1 1 0 0 0 .96-.72l1.3-4.56a.75.75 0 0 0-.72-.97H6.22a1 1 0 0 0-.96.72L3.4 16.25Z',
   pin: 'M7.5 3h5M10 3v5.5M10 8.5 6.5 12v1.5h7V12L10 8.5ZM10 13.5V17',
+  locate:
+    'M10 16.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM10 2.5v3M10 14.5v3M2.5 10h3M14.5 10h3M10 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z',
+  palette:
+    'M10 3a7 7 0 1 0 0 14c1 0 1.8-.8 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H14a3 3 0 0 0 3-3c0-3-3.1-5-7-5ZM6.5 8.5h.01M9 6h.01M12.5 6.5h.01M15 9.5h.01',
   /*
    * A circular arrow: the refresh button carries no label of its own, so the
    * glyph has to read as "run this again". Kept inside the 20px box with an

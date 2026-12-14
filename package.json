@@ -20,6 +20,7 @@
     "e2e:inbox-latency": "node scripts/e2e-inbox-latency.mjs",
     "e2e:jira": "node scripts/e2e-jira.mjs",
     "e2e:lifecycle": "node scripts/e2e-lifecycle.mjs",
+    "e2e:locate": "node scripts/e2e-locate.mjs",
     "e2e:notes": "node scripts/e2e-notes.mjs",
     "e2e:notes-ui": "node scripts/e2e-notes-ui.mjs",
     "e2e:polish": "node scripts/e2e-polish.mjs",

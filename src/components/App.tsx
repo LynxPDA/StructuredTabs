@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { Toolbar } from './Toolbar';
 import { TreePanel } from './TreePanel';
@@ -11,6 +11,7 @@ import {
   bindTab,
   createNode,
   createWorkspace,
+  isolateFolderPath,
   deleteNode,
   detachFolderJira,
   type DetachMode,
@@ -72,8 +73,9 @@ import { Dialog, Notice, useDialog } from './Dialog';
 import { syncJiraFolder, type SyncOutcome } from '@/lib/jira-sync';
 import type { JiraConnection } from '@/lib/jira-client';
 import type { JiraFolderConfig } from '@/lib/types';
-import { canPinActiveTab } from '@/lib/types';
+import { canPinActiveTab, canRevealActiveTab, type RevealActiveTab } from '@/lib/types';
 import type { NodeStatus, Settings, TreeNode, Workspace } from '@/lib/types';
+import { resolveActiveTabTarget, type RevealRequest } from '@/lib/locate';
 
 /** Hands bytes to the browser as a download without touching host permissions. */
 function downloadBytes(data: Uint8Array, fileName: string, type = 'application/zip'): void {
@@ -129,9 +131,15 @@ export function App() {
   // One row by primary key, not the whole bindings table: this is read on every
   // tab activation just to highlight one tree row.
   const activeTabNodeId = useBoundNodeId(activeTabId);
+  const visibleTabIds = useMemo(() => new Set(tabs.map((tab) => tab.id)), [tabs]);
 
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<ReadonlySet<QuickFilter>>(new Set());
+  const [revealRequest, setRevealRequest] = useState<RevealRequest | null>(null);
+  const revealTokenRef = useRef(0);
+  const finishReveal = useCallback((token: number) => {
+    setRevealRequest((current) => (current?.token === token ? null : current));
+  }, []);
   const toggleFilter = useCallback((filter: QuickFilter) => {
     setFilters((current) => {
       const next = new Set(current);
@@ -883,6 +891,51 @@ export function App() {
   }, [activeTabId, adoptTab, boundTabIds, creationSpot, workspaceId]);
 
   /**
+   * Shows the active tab: either its tree row in whichever workspace owns it, or
+   * its row in the Inbox. There is no automatic follow mode; only a click moves
+   * the tree.
+   */
+  const revealActiveTab = useMemo<RevealActiveTab>(() => {
+    const enabled = canRevealActiveTab(activeTabId, visibleTabIds, boundTabIds);
+    return {
+      enabled,
+      reveal: () => {
+        if (!enabled || activeTabId == null) return;
+        void (async () => {
+          const token = ++revealTokenRef.current;
+          const target = await resolveActiveTabTarget(activeTabId);
+          if (!target || token !== revealTokenRef.current) return;
+          setQuery('');
+          setFilters(new Set());
+          if (target.kind === 'inbox') {
+            if (workspaceId) await isolateFolderPath(workspaceId, null);
+            if (token !== revealTokenRef.current) return;
+            await saveSettings({ inboxOpen: true });
+            selectOnly(null);
+            if (token !== revealTokenRef.current) return;
+            setRevealRequest({ token, kind: 'inbox', tabId: target.tabId });
+            return;
+          }
+          const node = target.node;
+          await isolateFolderPath(node.workspaceId, node.id);
+          if (token !== revealTokenRef.current) return;
+          if (node.workspaceId !== workspaceId) {
+            await saveSettings({ activeWorkspaceId: node.workspaceId });
+          }
+          if (token !== revealTokenRef.current) return;
+          selectOnly(node.id);
+          setRevealRequest({
+            token,
+            kind: 'node',
+            nodeId: node.id,
+            workspaceId: node.workspaceId,
+          });
+        })();
+      },
+    };
+  }, [activeTabId, boundTabIds, selectOnly, visibleTabIds, workspaceId]);
+
+  /**
    * Saves the whole database as a ZIP: `structuredtabs-backup.json` inside, plus
    * one human-readable folder tree with the notes as `.md` files. A blob URL keeps
    * the file inside the browser: no host permission and no download API involved.
@@ -1013,12 +1066,8 @@ export function App() {
   }, [notify, selectOnly]);
 
   const handleCollapseAll = useCallback(async () => {
-    for (const node of nodes) {
-      if (node.type === 'folder' && !node.collapsed) {
-        await updateNode(node.id, { collapsed: true });
-      }
-    }
-  }, [nodes]);
+    if (workspaceId) await isolateFolderPath(workspaceId, null);
+  }, [workspaceId]);
 
   if (!settings || !activeWorkspace) {
     return <div className="tree-empty">{t('app.loading')}</div>;
@@ -1055,6 +1104,7 @@ export function App() {
         onExportBackup={() => void handleExportBackup()}
         onImportBackup={() => void handleImportBackup()}
         onPinActiveTab={pinActiveTab}
+        onRevealActiveTab={revealActiveTab}
       />
 
       <main className="app__main">
@@ -1100,6 +1150,8 @@ export function App() {
           onConfigureJira={handleConfigureJira}
           onDetachJira={(node) => void handleDetachJira(node.id)}
           syncingJiraIds={syncingJiraIds}
+          revealRequest={revealRequest}
+          onRevealDone={finishReveal}
         />
 
         <InboxPanel
@@ -1110,6 +1162,8 @@ export function App() {
           clickActivates={settings.inboxClickActivates !== false}
           onToggleOpen={() => void patchSettings({ inboxOpen: !settings.inboxOpen })}
           onSendToInbox={(nodeIds) => void handleSendToInbox(nodeIds)}
+          revealRequest={revealRequest}
+          onRevealDone={finishReveal}
         />
       </main>
 

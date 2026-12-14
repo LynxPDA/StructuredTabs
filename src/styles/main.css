@@ -293,12 +293,14 @@ button {
  * button.
  */
 .icon-button--pin:disabled,
-.icon-button--pin.is-idle {
+.icon-button--pin.is-idle,
+.icon-button--locate:disabled {
   opacity: 0.35;
   cursor: default;
 }
 
-.icon-button--pin:disabled:hover {
+.icon-button--pin:disabled:hover,
+.icon-button--locate:disabled:hover {
   background: transparent;
   color: var(--fg-dim);
 }

@@ -5,7 +5,7 @@ import { WorkspaceMenu } from './WorkspaceMenu';
 import { saveSettings } from '@/lib/db';
 import { t } from '@/lib/i18n';
 import { quickFilterLabel, type QuickFilter } from '@/lib/useData';
-import type { PinActiveTab, Settings, Workspace } from '@/lib/types';
+import type { PinActiveTab, RevealActiveTab, Settings, Workspace } from '@/lib/types';
 
 /** Chips are grouped by intent: lifecycle first, then note type, then status. */
 const FILTER_GROUPS: ReadonlyArray<{
@@ -49,6 +49,8 @@ export interface ToolbarProps {
   onImportWorkspaceZip: () => void;
   /** Pins the active browser tab; disabled when it is already filed. */
   onPinActiveTab: PinActiveTab;
+  /** Shows the active tab in the tree or the Inbox; disabled without a target. */
+  onRevealActiveTab: RevealActiveTab;
   /** Shows or hides the search row and the filter chips. */
   onToggleShowFilter: () => void;
   /** Refreshes every Jira folder of the workspace; hidden when there are none. */
@@ -85,6 +87,7 @@ export function Toolbar(props: ToolbarProps) {
     onExportWorkspaceZip,
     onImportWorkspaceZip,
     onPinActiveTab,
+    onRevealActiveTab,
     onToggleShowFilter,
     onRefreshAllJira,
     jiraFolderCount,
@@ -249,6 +252,16 @@ export function Toolbar(props: ToolbarProps) {
           active tab was already filed.
         */}
         <div className="toolbar__pair">
+          <button
+            type="button"
+            className="icon-button icon-button--locate"
+            title={t('toolbar.revealActiveTab')}
+            aria-label={t('toolbar.revealActiveTab')}
+            disabled={!onRevealActiveTab.enabled}
+            onClick={onRevealActiveTab.reveal}
+          >
+            <Icon name="locate" size={16} />
+          </button>
           <button
             type="button"
             className={`icon-button icon-button--pin${onPinActiveTab.enabled ? '' : ' is-idle'}`}
