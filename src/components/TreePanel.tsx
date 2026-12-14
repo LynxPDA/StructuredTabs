@@ -19,6 +19,7 @@ import {
 } from '@/lib/useData';
 import { accentStyle, resolveAccents, type AccentKey } from '@/lib/colors';
 import { compareOrder } from '@/lib/db';
+import { jiraBlockOffset } from '@/lib/layout';
 import { t } from '@/lib/i18n';
 import type { AdoptTarget } from '@/lib/actions';
 import type { PinActiveTab } from '@/lib/types';
@@ -593,24 +594,10 @@ export function TreePanel(props: TreePanelProps) {
     return { first: issues[0], count: issues.length };
   };
 
-  /**
-   * Left edge of the folder's own icon, where the Jira block frame begins.
-   *
-   * Inside a row (`gap: 5px`), the folder icon sits after:
-   * - colour stripe: `3px` + `4px` right margin + `5px` flex gap (`2px` when
-   *   inherited from an ancestor, so `-1px`);
-   * - status dot: `8px` + `5px` flex gap;
-   * - caret slot: `14px` + `5px` flex gap.
-   * Total from `paddingLeft`: `44px` (`43px` when the stripe is inherited).
-   * Starting both the twisty and the closing hairline here indents the block
-   * under the folder's icon rather than running a full-bleed divider across the
-   * tree column.
-   */
+  // Left edge of the folder's own icon — see `jiraBlockOffset` in `lib/layout`.
   const blockOffset = (node: TreeNode, depth: number): number => {
     const accent = accents.get(node.id);
-    const pad = 4 + depth * 14 + (accentStyle(accent).color ? 6 : 0);
-    const stripe = accent?.inherited ? 2 : 3;
-    return pad + stripe + 4 + 5 + 8 + 5 + 14 + 5;
+    return jiraBlockOffset(depth, !!accentStyle(accent).color, !!accent?.inherited);
   };
 
   const renderNode = (node: TreeNode, depth: number) => {

@@ -23,6 +23,7 @@ import {
   type NodeAccent,
 } from '@/lib/colors';
 import { formatIsoDayMonth, formatIsoDate, todayIso } from '@/lib/dates';
+import { rowPaddingLeft } from '@/lib/layout';
 import { t } from '@/lib/i18n';
 import { STATUS_ORDER, dotColor, type TreeNode } from '@/lib/types';
 
@@ -458,7 +459,7 @@ export function TreeRow(props: TreeRowProps) {
       <div
         ref={rowRef}
         className={classes}
-        style={{ paddingLeft: 4 + depth * 14 + (accentPaint.color ? 6 : 0) }}
+        style={{ paddingLeft: rowPaddingLeft(depth, !!accentPaint.color) }}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         onClick={(event) => {
