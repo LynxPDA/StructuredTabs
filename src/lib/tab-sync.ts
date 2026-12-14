@@ -830,7 +830,7 @@ async function runReconcilePass(): Promise<void> {
    * is the only observer left, and it keeps the very same exact picture the
    * lifecycle rule demands.
    */
-  await adoptBookmarksInRestoredTabs();
+  await adoptBookmarksInRestoredTabs(freeTabs);
 
   const settings = await getSettings();
   if (!settings.activeWorkspaceId) {
@@ -916,29 +916,29 @@ async function adoptReopenedBookmark(tab: BrowserTabLike): Promise<boolean> {
 /**
  * Wakes sleeping bookmarks whose pages are already open in restored tabs.
  *
- * The same exact picture `adoptReopenedBookmark` demands, applied by the boot
- * pass to everything it could not deliver: exactly one sleeping locked row on
- * an address, exactly one still-free tab on that same address. Anything looser
- * — two rows on one address, two tabs, an unlocked row — stays as it was.
- * The same setting governs both paths.
+ * The same rule `adoptReopenedBookmark` applies, run by the boot pass over the
+ * tabs still free after the candidates loop: exactly one sleeping locked row on
+ * an address and exactly one free tab on that same address. Unlocked sleeping
+ * rows are not bookmark candidates, and anything looser — two locked rows, two
+ * tabs — stays as it was. The same setting governs both paths.
  */
-async function adoptBookmarksInRestoredTabs(): Promise<number> {
+async function adoptBookmarksInRestoredTabs(freeTabs: BrowserTabLike[]): Promise<number> {
   const settings = await getSettings();
   if (settings.autoBindOnRestore === false) return 0;
   const boundNodeIds = new Set(await db.bindings.orderBy('nodeId').keys());
   const rows = new Map(
-    [...(await uniqueSavedRowsByUrl()).entries()].filter(
-      ([, node]) => node.lockUrl && !boundNodeIds.has(node.id),
+    [...(await uniqueSavedRowsByUrl(true)).entries()].filter(
+      ([, node]) => !boundNodeIds.has(node.id),
     ),
   );
   if (rows.size === 0) return 0;
 
-  // Only the tabs still free after the candidates loop, counted per address:
-  // a second free tab on the same address makes the pairing a guess.
+  // Free tabs counted per address: a second free tab on the same address makes
+  // the pairing a guess. Re-read bindings so a tab taken by the UI since the
+  // pass started is not stolen from its new owner.
   const boundTabIds = new Set(await db.bindings.toCollection().primaryKeys());
-  const tabs = (await browser.tabs.query({})) as BrowserTabLike[];
   const byUrl = new Map<string, { tab: BrowserTabLike; count: number }>();
-  for (const tab of tabs) {
+  for (const tab of freeTabs) {
     if (tab.id == null || boundTabIds.has(tab.id)) continue;
     const key = normalizeUrl(tabUrl(tab));
     if (!key || isBlankUrl(key)) continue;
@@ -959,22 +959,18 @@ async function adoptBookmarksInRestoredTabs(): Promise<number> {
 }
 
 /**
- * Attaches restored rows to pages that are already open.
+ * Rows by normalized address, for addresses that exactly one row claims.
  *
- * A restore leaves every tab row `saved`, because no binding survived — the
- * `bindings` table is not part of a backup, since tab ids mean nothing on another
- * machine. That is correct but reads as wrong: when the user restores a backup in
- * a window where those pages are open (importing from another profile, say), the
- * whole tree shows as closed while the tabs sit right there.
- *
- * Only an exact address match on an unbound tab is taken, and only when exactly
- * one row matches: with two rows on the same address there is no way to tell which
- * one the tab belongs to, and guessing would bind the wrong row. `reconcile` owns
- * the ambiguous cases, where it pairs by the tab's previous position.
+ * `lockedOnly` narrows the pool to bookmark rows, matching the lifecycle rule;
+ * an unlocked sleeping row must not make a bookmark pairing look ambiguous.
  */
-/** Rows by normalized address, for addresses that exactly one row claims. */
-async function uniqueSavedRowsByUrl(): Promise<Map<string, TreeNode>> {
-  const sleeping = await db.nodes.filter((node) => node.type === 'tab' && node.tabState === 'saved').toArray();
+async function uniqueSavedRowsByUrl(lockedOnly = false): Promise<Map<string, TreeNode>> {
+  const sleeping = await db.nodes
+    .filter(
+      (node) =>
+        node.type === 'tab' && node.tabState === 'saved' && (!lockedOnly || node.lockUrl === true),
+    )
+    .toArray();
   const counts = new Map<string, TreeNode[]>();
   for (const node of sleeping) {
     const key = normalizeUrl(node.url);

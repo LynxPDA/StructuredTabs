@@ -214,6 +214,39 @@ describe('reconcileBindings', () => {
     expect((await db.nodes.get(node.id))?.tabState).toBe('active');
   });
 
+  it('wakes the locked bookmark even when an unlocked sleeping row shares the address', async () => {
+    const locked = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Bookmark',
+      url: 'https://saved.example/mixed',
+    });
+    const unlocked = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Ordinary tab',
+      url: 'https://saved.example/mixed',
+    });
+    await db.nodes.update(locked.id, { lockUrl: true, tabState: 'saved' });
+    await db.nodes.update(unlocked.id, { tabState: 'saved' });
+    const restored = fake.seedTab({
+      windowId: 1,
+      url: 'https://saved.example/mixed',
+      title: 'Mixed',
+      active: true,
+    });
+
+    await sync.reconcileBindings();
+
+    const binding = await db.bindings.where('nodeId').equals(locked.id).first();
+    expect(binding?.tabId).toBe(restored.id);
+    expect((await db.nodes.get(locked.id))?.tabState).toBe('active');
+    expect(await db.bindings.where('nodeId').equals(unlocked.id).first()).toBeUndefined();
+    expect((await db.nodes.get(unlocked.id))?.tabState).toBe('saved');
+  });
+
   it('leaves the tab unbound when two sleeping rows share the address', async () => {
     for (const title of ['First', 'Second']) {
       const node = await actions.createNode({
