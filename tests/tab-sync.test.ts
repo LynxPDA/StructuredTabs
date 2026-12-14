@@ -877,3 +877,61 @@ describe('a link opened from a page', () => {
     expect((await db.nodes.get(node.id))?.tabState).toBe('active');
   });
 });
+
+describe('a link that points at a sleeping bookmark', () => {
+  /**
+   * The bookmark wins, and no row is left behind.
+   *
+   * `tabs.onCreated` no longer files from `openerTabId`, so the bookmark check
+   * could not run before the navigation-target event had already created a row.
+   * The row was bound to nothing — the tab belonged to the bookmark — and it
+   * outlived its tab as a grey line nobody could explain.
+   */
+  it('wakes the bookmark instead of adding a second row beside it', async () => {
+    const bookmark = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Saved child',
+      url: 'https://booked.example/',
+    });
+    await db.nodes.update(bookmark.id, { lockUrl: true, tabState: 'saved' });
+
+    const parentNode = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Parent',
+      url: 'https://parent.example/',
+    });
+    const parentTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://parent.example/',
+      title: 'Parent',
+      active: true,
+    });
+    await actions.bindTab(parentTab.id, parentNode.id, parentTab);
+    await startSync();
+
+    const childTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://booked.example/',
+      title: 'Child',
+      active: true,
+      openerTabId: parentTab.id,
+    });
+    await fake.onCreatedNavigationTarget.emit({
+      sourceTabId: parentTab.id,
+      tabId: childTab.id,
+      url: 'https://booked.example/',
+    });
+    await fake.onCreated.emit({ ...childTab });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    expect(await db.nodes.count()).toBe(2);
+    const nodes = await db.nodes.toArray();
+    expect(nodes.some((node: TreeNode) => node.parentId === parentNode.id)).toBe(false);
+    expect((await db.bindings.get(childTab.id))?.nodeId).toBe(bookmark.id);
+    expect((await db.nodes.get(bookmark.id))?.tabState).toBe('active');
+  });
+});

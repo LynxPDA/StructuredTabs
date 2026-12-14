@@ -196,6 +196,19 @@ async function createAttachedRow(
   const url = tabUrl(tab);
   if (isBlankUrl(url)) return false;
 
+  /*
+   * A link that points at a page the user already keeps as a bookmark wakes that
+   * row instead of adding a second one next to it.
+   *
+   * `adoptReopenedBookmark` cannot do this on its own: `tabs.onCreated` no longer
+   * files from `openerTabId` and the navigation-target event has usually filed the
+   * row before the URL is known, so the bookmark check has to run here, where the
+   * address is finally available. Skipping it produced a row that never received
+   * the binding — the tab belonged to the bookmark — and that row outlived its tab
+   * as a grey ghost nobody could explain.
+   */
+  if (placement !== 'inbox' && (await adoptReopenedBookmark(tab))) return true;
+
   const target = await resolveNewTabParent(openerTabId, placement);
   if (!target) return false;
 
