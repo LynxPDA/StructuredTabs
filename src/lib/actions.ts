@@ -594,14 +594,23 @@ export async function bindTab(tabId: number, nodeId: string, tab?: BrowserTab): 
   const favIconUrl =
     info?.favIconUrl ?? (await browser.tabs.get(tabId).catch(() => null))?.favIconUrl;
   const withIcon = info ? ({ ...info, favIconUrl } as BrowserTab) : null;
-  // One node ↔ one live tab. Re-binding must evict the previous row, otherwise
-  // a reopened or session-restored tab would leave a dangling binding behind.
-  const stale = await db.bindings.where('nodeId').equals(nodeId).toArray();
-  for (const row of stale) {
-    if (row.tabId !== tabId) await db.bindings.delete(row.tabId);
-  }
-  await db.bindings.put(bindingFor(tabId, nodeId, node, withIcon));
-  await db.nodes.update(nodeId, nodeFieldsForTab(node, withIcon));
+  /*
+   * One node ↔ one live tab is an invariant, not an accident of ordering: the
+   * read of the node's old rows, their eviction, the write of the new one and
+   * the row update all happen inside one rw transaction. As separate operations
+   * they let a second binder — the panel and the worker both bind, and two
+   * browser events can arrive in one millisecond — pass the "does this node
+   * already have a tab" check before the first finished, and one node ended up
+   * with two tabs: the first binding reappeared after the second pass.
+   */
+  await db.transaction('rw', db.bindings, db.nodes, async () => {
+    const stale = await db.bindings.where('nodeId').equals(nodeId).toArray();
+    for (const row of stale) {
+      if (row.tabId !== tabId) await db.bindings.delete(row.tabId);
+    }
+    await db.bindings.put(bindingFor(tabId, nodeId, node, withIcon));
+    await db.nodes.update(nodeId, nodeFieldsForTab(node, withIcon));
+  });
   /*
    * `bindTab` is the one place every binding passes through, so this is the one
    * place that can tell the panel a tab stopped being free. Without it the Inbox

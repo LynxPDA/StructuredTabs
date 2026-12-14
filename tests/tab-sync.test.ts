@@ -73,6 +73,68 @@ describe('events that arrive while the worker is still booting', () => {
   });
 });
 
+describe('reconcile pass serialisation', () => {
+  /*
+   * A pass reads the tab list once and trusts that snapshot through the whole
+   * matching. Two passes running concurrently meant the second worked from a
+   * stale list: the same free tab got bound to a second row, silently
+   * overwriting the first binding. Passes now queue on a single chain.
+   *
+   * The gate shows it: the browser's tab list stays frozen while the first
+   * pass waits inside, and the count of passes that reached the browser is
+   * checked while the startup event arrives in the middle.
+   */
+  it('runs a second reconcile pass only after the first has finished', async () => {
+    await startSync();
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Bound',
+      url: 'https://serial.example/',
+    });
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: 'https://serial.example/',
+      title: 'Bound',
+      active: true,
+    });
+    await actions.bindTab(tab.id, node.id, tab);
+
+    const realQuery = fake.api.tabs.query;
+    let reads = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fake.api.tabs.query = async (query: Parameters<typeof realQuery>[0]) => {
+      reads += 1;
+      if (reads === 1) await gate;
+      return realQuery(query);
+    };
+    try {
+      const boot = sync.reconcileBindings();
+      // The same event the browser fires on startup; its handler must not
+      // start a pass of its own while the queued one is still inside.
+      const startup = fake.onStartup.emit();
+      // A macrotask later every microtask chain has run through: if the
+      // startup handler could still start its own pass, it has arrived here.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(reads).toBe(1);
+      release();
+      await Promise.all([boot, startup]);
+      expect(reads).toBe(2);
+      // The end state: one binding for the one tab, and its row is alive.
+      const rows = await db.bindings.toArray();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.nodeId).toBe(node.id);
+      expect((await db.nodes.get(node.id))?.tabState).toBe('active');
+    } finally {
+      fake.api.tabs.query = realQuery;
+    }
+  });
+});
+
 describe('tab lifecycle', () => {
   it('does not create nodes for tabs that stay in the Inbox', async () => {
     await startSync();
@@ -258,6 +320,36 @@ describe('a note row and its page', () => {
 
     expect((await db.nodes.get(node.id))?.title).toBe('План спринта');
   });
+
+  /*
+   * `tabState` describes tab rows only. The browser tab of a note row is this
+   * extension's own page, and it used to write `discarded` onto the note the
+   * moment the page was thrown out of memory: the field was there, but it
+   * lied, and every consumer had to remember which rows it really describes.
+   */
+  it('does not mark a note row sleeping when its editor tab was discarded', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'doc',
+      title: 'Заметка',
+      docContent: '# Заметка\n',
+    });
+    const tab = fake.seedTab({
+      windowId: 1,
+      url: `moz-extension://test/editor.html?docId=${node.docId}`,
+      title: 'Заметка',
+      active: true,
+      discarded: true,
+    });
+    await actions.bindTab(tab.id, node.id, tab);
+    await startSync();
+
+    await fake.onUpdated.emit(tab.id, { status: 'complete' }, { ...tab });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    expect((await db.nodes.get(node.id))?.tabState).toBeUndefined();
+  });
 });
 
 describe('restart reconciliation', () => {
@@ -342,6 +434,34 @@ describe('restart reconciliation', () => {
 
     expect(await db.bindings.get(999)).toBeUndefined();
     expect((await db.nodes.get(node.id))?.tabState).toBe('saved');
+  });
+
+  /*
+   * The same sweep used to settle note rows too: an editor tab that died while
+   * the worker slept left its binding behind, and the pass marked the note
+   * itself sleeping. A note row is not a live tab — losing the editor page is
+   * losing the binding and nothing else.
+   */
+  it('drops a note binding without making the note row sleeping', async () => {
+    await startSync();
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'doc',
+      title: 'Note.md',
+      docContent: 'text',
+    });
+    await db.bindings.put({
+      tabId: 998,
+      windowId: 1,
+      nodeId: node.id,
+      lastKnownUrl: `moz-extension://test/editor.html?docId=${node.docId}`,
+    });
+
+    await sync.reconcileBindings();
+
+    expect(await db.bindings.get(998)).toBeUndefined();
+    expect((await db.nodes.get(node.id))?.tabState).toBeUndefined();
   });
 });
 
@@ -455,6 +575,43 @@ describe('close helpers', () => {
 
     expect(await db.bindings.get(first.id)).toBeUndefined();
     expect((await db.bindings.get(second.id))?.nodeId).toBe(node.id);
+  });
+
+  /*
+   * "One node ↔ one live tab" has to hold when two binders race, not only
+   * when they take turns. Both used to read "does this node already have a
+   * tab?" before either wrote, both heard "no", and both wrote their binding;
+   * the whole body of `bindTab` is one rw transaction now, so IndexedDB
+   * serialises the second behind the first and its eviction sees the row.
+   */
+  it('keeps one binding per node when two bind calls race', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Race',
+      url: 'https://race.example/',
+    });
+    const first = fake.seedTab({
+      windowId: 1,
+      url: 'https://race.example/',
+      title: 'A',
+      active: true,
+    });
+    const second = fake.seedTab({
+      windowId: 1,
+      url: 'https://race.example/',
+      title: 'B',
+      active: false,
+    });
+
+    await Promise.all([
+      actions.bindTab(first.id, node.id, first),
+      actions.bindTab(second.id, node.id, second),
+    ]);
+
+    const rows = await db.bindings.where('nodeId').equals(node.id).toArray();
+    expect(rows).toHaveLength(1);
   });
 
   it('closing then reopening a pinned node keeps a single binding', async () => {

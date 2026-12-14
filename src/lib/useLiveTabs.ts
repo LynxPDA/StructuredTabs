@@ -76,25 +76,21 @@ export function useLiveTabs(): { tabs: LiveTab[]; boundTabIds: Set<number>; acti
         windowId != null ? { windowId } : { currentWindow: true },
       )) as (BrowserTab & { id?: number })[];
       /*
-       * Only the ids: this runs on every tab event, and `tabId` is the primary
-       * key, so `toCollection().primaryKeys()` is an index read rather than a
-       * full-table hydrate of rows carrying urls and titles the Inbox never uses.
+       * The bindings table read once per refresh: it is the whole point of the
+       * pass, and a second read for the same ids would just double the cost of
+       * every tab event.
        *
-       * But a binding whose row is gone is not a filed tab: the node was deleted
+       * A binding whose row is gone is not a filed tab: the node was deleted
        * (or the database outlived a crashed delete) while the binding lingered,
        * and the Inbox then hid a tab that exists in no tree until the service
        * worker happened to reboot. A stale binding is ignored here; `reconcile`
        * is the one that removes it.
        */
-      const bindingTabIds = await db.bindings.toCollection().primaryKeys();
-      const boundIds: number[] = [];
-      if (bindingTabIds.length) {
-        const nodes = await db.nodes.bulkGet(
-          (await db.bindings.toArray()).map((binding) => binding.nodeId),
-        );
-        const alive = new Set(bindingTabIds.filter((_, index) => nodes[index] != null));
-        for (const tabId of bindingTabIds) if (alive.has(tabId)) boundIds.push(tabId);
-      }
+      const rows = await db.bindings.toArray();
+      const nodeRows = await db.nodes.bulkGet(rows.map((binding) => binding.nodeId));
+      const boundIds = rows
+        .filter((_binding, index) => nodeRows[index] != null)
+        .map((binding) => binding.tabId);
       if (cancelled) return;
       const list = raw.map(toLiveTab).filter((t): t is LiveTab => t != null);
       // Extension pages and blank tabs are not user content.

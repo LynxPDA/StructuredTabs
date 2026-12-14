@@ -87,11 +87,18 @@ function sessionArea(): SessionArea | undefined {
   return storage?.session;
 }
 
-/** Writes the pending map through to the session area, best effort. */
-function persistPending(): void {
+/**
+ * Writes the pending map through to the session area.
+ *
+ * Returns the write, not a throwaway: the navigation-target handler awaits it
+ * before any other await, because the idle worker can be stopped the moment the
+ * event handling ends, and a mirror that never committed loses the opener — the
+ * exact loss this mirror exists to prevent.
+ */
+function persistPending(): Promise<void> {
   const area = sessionArea();
-  if (!area) return;
-  void area.set({ [PENDING_KEY]: Object.fromEntries(pendingCreate) }).catch(() => undefined);
+  if (!area) return Promise.resolve();
+  return area.set({ [PENDING_KEY]: Object.fromEntries(pendingCreate) }).catch(() => undefined);
 }
 
 /** Reloads the pending map after a service-worker restart. */
@@ -263,6 +270,25 @@ async function setSessionNodeId(tabId: number, nodeId: string): Promise<void> {
 let syncPromise: Promise<void> | null = null;
 
 /**
+ * One reconcile pass at a time; passes queue up on this chain.
+ *
+ * A pass begins by reading the tab list and the bindings once, and the whole
+ * matching trusts those snapshots. `createTabSync()`'s init and
+ * `runtime.onStartup` fire on the same browser start and both used to start a
+ * pass right away; the second kept working from a snapshot taken before the
+ * first had written anything — it re-ran the stale sweep over bindings the first
+ * had just re-created and re-bound a free tab the first had already claimed,
+ * overwriting that binding and leaving the first row `active` with no tab.
+ */
+let reconcileChain: Promise<void> = Promise.resolve();
+
+/** Starts a reconcile pass once the pass in flight, if any, has finished. */
+export function reconcileBindings(): Promise<void> {
+  reconcileChain = reconcileChain.then(runReconcilePass, runReconcilePass);
+  return reconcileChain;
+}
+
+/**
  * True once the boot pass has finished.
  *
  * A module-level flag, not a local of `createTabSync`. `onRemoved` used to pass its
@@ -345,11 +371,16 @@ export function createTabSync(): Promise<void> {
     if (tabId == null || sourceTabId == null) return;
     // Parked before any await: `tabs.onCreated` also lands here, and only one of
     // the two may create the row. A park already present wins over this one.
+    let mirrored: Promise<void> = Promise.resolve();
     if (!pendingCreate.has(tabId)) {
       pendingCreate.set(tabId, { openerTabId: sourceTabId });
-      persistPending();
+      mirrored = persistPending();
     }
     void (async () => {
+      // The mirror commits before anything else may await: an idle worker
+      // stopped right after the event would otherwise die with the park kept
+      // only in memory.
+      await mirrored;
       await syncPromise;
       if (!ready) return;
       const parked = pendingCreate.get(tabId);
@@ -523,8 +554,17 @@ export function createTabSync(): Promise<void> {
     if (node.type === 'tab' && title != null && title !== node.title && !node.customTitle) {
       patch.title = title;
     }
-    if (tab.discarded) patch.tabState = 'discarded';
-    else if (node.tabState === 'discarded') patch.tabState = 'active';
+    /*
+     * The sleep state is a tab-row field — the same rule as for the address,
+     * the icon and the title just above. The `doc` row's browser tab is this
+     * extension's own note page, and it wrote `discarded`/`active` straight
+     * onto the note: the field was there, but it lied, and every consumer had
+     * to remember which rows it really describes.
+     */
+    if (node.type === 'tab') {
+      if (tab.discarded) patch.tabState = 'discarded';
+      else if (node.tabState === 'discarded') patch.tabState = 'active';
+    }
 
     await db.nodes.update(node.id, patch);
     await db.bindings.put({
@@ -553,6 +593,10 @@ export function createTabSync(): Promise<void> {
 
   /* ---------------- Lifecycle ---------------- */
   browser.runtime.onStartup.addListener(async () => {
+    // Let the boot pass that is already running finish first: it was started by
+    // the same browser start, and a pass must not start while another one is
+    // still trusting its own snapshot of the tab list.
+    await syncPromise;
     await ensureInitialData();
     await reconcileBindings();
   });
@@ -680,7 +724,7 @@ async function closeStaleNoteTabs(activeTabId: number): Promise<void> {
  * that had followed a link inside the pinned site would come back unbound and
  * leave the bookmark grey.
  */
-export async function reconcileBindings(): Promise<void> {
+async function runReconcilePass(): Promise<void> {
   const tabs = (await browser.tabs.query({})) as BrowserTabLike[];
   const bindings = await db.bindings.toArray();
   const openByTabId = new Map(
@@ -719,7 +763,9 @@ export async function reconcileBindings(): Promise<void> {
       const rows = await db.nodes.bulkGet(staleNodeIds);
       const wake: { key: string; changes: Partial<TreeNode> }[] = [];
       for (const node of rows) {
-        if (!node || node.tabState === 'saved') continue;
+        // Only tab rows sleep: a note whose editor tab went away lost its
+        // binding and nothing else — the row was never a live tab to begin with.
+        if (!node || node.type !== 'tab' || node.tabState === 'saved') continue;
         wake.push({ key: node.id, changes: { tabState: 'saved', updatedAt: Date.now() } });
       }
       await db.bindings.bulkDelete(stale.map((binding) => binding.tabId));
