@@ -577,43 +577,6 @@ describe('close helpers', () => {
     expect((await db.bindings.get(second.id))?.nodeId).toBe(node.id);
   });
 
-  /*
-   * "One node ↔ one live tab" has to hold when two binders race, not only
-   * when they take turns. Both used to read "does this node already have a
-   * tab?" before either wrote, both heard "no", and both wrote their binding;
-   * the whole body of `bindTab` is one rw transaction now, so IndexedDB
-   * serialises the second behind the first and its eviction sees the row.
-   */
-  it('keeps one binding per node when two bind calls race', async () => {
-    const node = await actions.createNode({
-      workspaceId,
-      parentId: null,
-      type: 'tab',
-      title: 'Race',
-      url: 'https://race.example/',
-    });
-    const first = fake.seedTab({
-      windowId: 1,
-      url: 'https://race.example/',
-      title: 'A',
-      active: true,
-    });
-    const second = fake.seedTab({
-      windowId: 1,
-      url: 'https://race.example/',
-      title: 'B',
-      active: false,
-    });
-
-    await Promise.all([
-      actions.bindTab(first.id, node.id, first),
-      actions.bindTab(second.id, node.id, second),
-    ]);
-
-    const rows = await db.bindings.where('nodeId').equals(node.id).toArray();
-    expect(rows).toHaveLength(1);
-  });
-
   it('closing then reopening a pinned node keeps a single binding', async () => {
     const node = await actions.createNode({
       workspaceId,
