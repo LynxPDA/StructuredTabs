@@ -262,3 +262,43 @@ describe('a closing window', () => {
     expect((await db.nodes.get(keep.id))?.tabState).toBe('saved');
   });
 });
+
+describe('two binders race for the same node', () => {
+  /*
+   * Both the panel and the worker bind, and Chromium can deliver two browser
+   * events in the same millisecond. Outside a transaction the read of a node's
+   * old rows, their eviction and the write of the new one were separate
+   * operations: a second binder passed the "already has a tab" check before the
+   * first finished, and the first binding reappeared after the second pass.
+   */
+  it('leaves exactly one binding for a node bound by two tabs at once', async () => {
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'tab',
+      title: 'Race',
+      url: 'https://race.example/page',
+    });
+    const first = fake.seedTab({
+      windowId: 1,
+      url: 'https://race.example/page',
+      title: 'First',
+      active: true,
+    });
+    const second = fake.seedTab({
+      windowId: 1,
+      url: 'https://race.example/page',
+      title: 'Second',
+      active: false,
+    });
+
+    await Promise.all([
+      actions.bindTab(first.id, node.id, first),
+      actions.bindTab(second.id, node.id, second),
+    ]);
+
+    // One node owns one tab: whichever binder won, exactly one row is left.
+    const rows = await db.bindings.where('nodeId').equals(node.id).toArray();
+    expect(rows).toHaveLength(1);
+  });
+});
