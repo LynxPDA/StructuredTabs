@@ -196,32 +196,34 @@ try {
     }
   }
 
-  // Leaving the note closes its page: the tab is a reading surface, not a
-  // destination, and a stale one only clutters the strip.
+  // Moving to another tab keeps the note page open: switching away to check
+  // something and coming back is normal reading.
   if (editorPage) {
     await panel.bringToFront();
     await new Promise((r) => setTimeout(r, 1200));
-    check('leaving the note closes its page', (await countNotePages()) === 0);
+    const kept = (await browser.pages()).find((p) => p.url().includes('/editor.html'));
+    check(
+      'leaving the note keeps its page open',
+      kept === editorPage && !editorPage.isClosed() && (await countNotePages()) === 1,
+    );
   }
 
-  // The note row itself must survive that: only the page went away.
+  // The note row itself is still in the tree.
   const rowsAfter = await panel.evaluate(() => document.querySelectorAll('.tree-row').length);
   check('the note row stays in the tree', rowsAfter >= 1, `rows=${rowsAfter}`);
 
-  // Reopening works and lands on the same document, with the edit kept.
+  // Clicking the note again reuses the page that is already open.
   await panel.evaluate(() => {
     const row = document.querySelector('.tree-row');
     row?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   });
-  let reopened = null;
-  for (let i = 0; i < 60; i += 1) {
-    const pages = await browser.pages();
-    reopened = pages.find((p) => p.url().includes('/editor.html'));
-    if (reopened) break;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  check('clicking the note again reopens its page', reopened != null);
-  check('reopening does not duplicate the page', (await countNotePages()) === 1);
+  await new Promise((r) => setTimeout(r, 800));
+  const afterClick = (await browser.pages()).find((p) => p.url().includes('/editor.html'));
+  check('clicking the note again keeps its page', afterClick != null);
+  check(
+    'one click does not duplicate the page',
+    (await countNotePages()) === 1 && (editorPage == null || afterClick === editorPage),
+  );
 
   const errors = [];
   panel.on('pageerror', (e) => errors.push(e.message));

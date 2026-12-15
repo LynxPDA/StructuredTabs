@@ -94,9 +94,8 @@ export function EditorPage({ docId }: EditorPageProps) {
   /**
    * Writes the pending draft immediately.
    *
-   * The note tab is closed as soon as the user looks elsewhere, so a debounce
-   * still in flight would take the last keystrokes with it. Every path that can
-   * end the page's life calls this first.
+   * A debounce still in flight would take the last keystrokes with it if the
+   * page disappeared first, so every path that can end its life calls this.
    */
   const flush = useCallback(() => {
     clearTimeout(timer.current);
@@ -139,8 +138,8 @@ export function EditorPage({ docId }: EditorPageProps) {
   );
 
   useEffect(() => {
-    // `pagehide` fires for a closed tab; `visibilitychange` is the reliable one
-    // in Firefox when a panel closes the tab behind the page's back.
+    // `pagehide` fires for a closed tab; `visibilitychange` also covers a tab
+    // hidden behind another one, before the page can be discarded or closed.
     const onHide = () => flush();
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') flush();

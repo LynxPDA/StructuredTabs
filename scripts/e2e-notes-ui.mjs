@@ -97,9 +97,8 @@ try {
   await seedDoc(seedPage);
 
   /*
-   * One page, resized as needed. Opening a note page for each width looked
-   * tidier and broke: the background closes note pages the user has left, so the
-   * first page was shut underneath the test the moment a second one appeared.
+   * One page, resized as needed, so the measurements run against the same
+   * editor instance at each width.
    */
   const page = await browser.newPage();
   await page.setViewport({ width: 380, height: 760 });

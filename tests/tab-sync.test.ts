@@ -322,6 +322,41 @@ describe('a note row and its page', () => {
   });
 
   /*
+   * Moving to another tab is not closing the note. The editor page used to be
+   * shut on activation, so checking something on another page lost the note's
+   * tab and its scroll position; only closing the tab itself may unbind it.
+   */
+  it('leaves the note page open when another tab becomes active', async () => {
+    await startSync();
+    const node = await actions.createNode({
+      workspaceId,
+      parentId: null,
+      type: 'doc',
+      title: 'Заметка',
+      docContent: '# Заметка\n',
+    });
+    const editorTab = fake.seedTab({
+      windowId: 1,
+      url: `moz-extension://test/editor.html?docId=${node.docId}`,
+      title: 'Заметка',
+      active: false,
+    });
+    await actions.bindTab(editorTab.id, node.id, editorTab);
+    const otherTab = fake.seedTab({
+      windowId: 1,
+      url: 'https://other.example/',
+      title: 'Other',
+      active: true,
+    });
+
+    await fake.onActivated.emit({ tabId: otherTab.id });
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    expect(fake.tabs.has(editorTab.id)).toBe(true);
+    expect((await db.bindings.get(editorTab.id))?.nodeId).toBe(node.id);
+  });
+
+  /*
    * `tabState` describes tab rows only. The browser tab of a note row is this
    * extension's own page, and it used to write `discarded` onto the note the
    * moment the page was thrown out of memory: the field was there, but it

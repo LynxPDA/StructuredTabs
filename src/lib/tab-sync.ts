@@ -8,7 +8,6 @@ import {
   uid,
 } from './db';
 import { bindTab, dropUnpinnedNode, hasUserMetadata, isFirefox } from './actions';
-import { isEditorUrl } from './urls';
 import { sessionsTabValues, sidePanel, sidebarAction, toolbarAction, webNavigationApi } from './browser-api';
 import type { NewTabPlacement, TreeNode } from './types';
 import { broadcastChange } from './sync-channel';
@@ -583,7 +582,6 @@ export function createTabSync(): Promise<void> {
     const binding = await db.bindings.get(tabId);
     const nodeId = binding?.nodeId ?? (await nodeIdForTab(tabId));
     if (nodeId) await db.nodes.update(nodeId, { lastAccessedAt: Date.now() });
-    void closeStaleNoteTabs(tabId);
   });
 
   /* ---------------- Tab moved ---------------- */
@@ -660,7 +658,7 @@ async function handleTabRemoved(tabId: number): Promise<void> {
   if (!node) return;
 
   if (node.type !== 'tab') {
-    // The editor page closed: the note is a reading surface, not a live tab.
+    // The editor page closed: the note is not a live tab, so only the binding goes.
     broadcastChange();
     return;
   }
@@ -685,36 +683,6 @@ async function handleTabRemoved(tabId: number): Promise<void> {
     await dropUnpinnedNode(node);
   }
   broadcastChange();
-}
-
-/**
- * Closes note pages the user has left.
- *
- * A note page is a reading surface next to the page it is about, not a
- * destination of its own: once another tab is focused, keeping it open only
- * clutters the strip. Only the note tab is closed — the `.md` row in the tree is
- * untouched, and a click reopens the note.
- */
-async function closeStaleNoteTabs(activeTabId: number): Promise<void> {
-  const all = (await browser.tabs.query({})) as BrowserTabLike[];
-  const active = all.find((tab) => tab.id === activeTabId);
-  if (!active || isEditorUrl(active.url)) return;
-  let closed = 0;
-  for (const tab of all) {
-    if (tab.id == null || tab.id === activeTabId) continue;
-    if (tab.windowId !== active.windowId) continue;
-    if (!isEditorUrl(tab.url)) continue;
-    await db.bindings.delete(tab.id);
-    try {
-      await browser.tabs.remove(tab.id);
-    } catch {
-      /* already closed */
-    }
-    closed += 1;
-  }
-  // Only when something actually closed: this runs on every activation, and a
-  // broadcast per click wakes every live query in the panel for no reason.
-  if (closed > 0) broadcastChange();
 }
 
 /**
