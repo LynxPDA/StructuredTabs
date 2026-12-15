@@ -20,7 +20,7 @@ StructuredTabs keeps a tree instead. A folder can hold folders, tabs and notes t
 
 **Rows carry properties.** Status, start and due dates, a short note and an accent colour, in a card that expands from the row. Dates are typed and shown day first (`31.12.2026`) and stored as `YYYY-MM-DD`, so they compare as dates rather than as text. An accent stripe sits in its own fixed slot, so a coloured row and its plain neighbours keep the same title alignment.
 
-**The current tab is one click away.** The toolbar's locate button opens the workspace and path of the tab you are looking at, collapses every other folder in that workspace, clears search and filters, unfolds a folded Jira block and focuses the row. An unbound tab opens Unsorted and focuses its row; browser and extension pages have nothing to show, so the button is disabled for them. Nothing moves by itself when you switch tabs.
+**The current tab is one click away.** The toolbar's locate button opens the workspace and path of the tab you are looking at, collapses every other folder in that workspace, clears search and filters, unfolds a folded Jira block and focuses the row. An unbound tab opens Unsorted, selects its row there and focuses it; browser and extension pages have nothing to show, so the button is disabled for them. Nothing moves by itself when you switch tabs.
 
 **Jira folders.** A folder can mirror a JQL query. Its own rows — notes, subfolders, filed tabs — stay on top, and the issues the query returns live below a `Jira · N` separator that folds them shut in one click. The list is the query's: it follows the `ORDER BY`, and an issue that drops out of the result leaves the folder. A custom title, a note and a colour are never overwritten by a refresh.
 

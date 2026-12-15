@@ -243,6 +243,8 @@ export function InboxPanel({
       `.inbox-row[data-tab-id="${revealRequest.tabId}"]`,
     );
     if (!row) return;
+    const id = String(revealRequest.tabId);
+    setSelection({ ids: new Set([id]), anchor: id });
     row.scrollIntoView({ block: 'nearest' });
     row.focus();
     onRevealDone(revealRequest.token);

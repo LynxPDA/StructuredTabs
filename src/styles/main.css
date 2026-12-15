@@ -1097,6 +1097,12 @@ button {
   color: var(--fg);
 }
 
+/* The title carries its own dim colour for unselected rows; selection lifts it
+   the same way the tree row lifts its text. */
+.inbox-row.is-selected .inbox-row__title {
+  color: var(--fg);
+}
+
 /* ---------------------------------------------------------------- markdown */
 
 .md-editor {

@@ -437,6 +437,8 @@ try {
         const box = row.getBoundingClientRect();
         return {
           focused: document.activeElement === row,
+          selected: row.classList.contains('is-selected'),
+          pressed: row.getAttribute('aria-pressed'),
           visible: box.height > 0 && box.bottom > 0 && box.top < window.innerHeight,
         };
       }, gammaTabId);
@@ -447,8 +449,10 @@ try {
   })();
   const afterGamma = await dbState();
   check(
-    'an unbound tab opens the Inbox and focuses its row',
-    Boolean(inboxFocus?.focused && inboxFocus?.visible) && afterGamma.settings.inboxOpen === true,
+    'an unbound tab opens the Inbox, selects and focuses its row',
+    Boolean(inboxFocus?.focused && inboxFocus?.selected && inboxFocus?.visible) &&
+      inboxFocus?.pressed === 'true' &&
+      afterGamma.settings.inboxOpen === true,
     JSON.stringify({ inboxFocus, settings: afterGamma.settings }),
   );
   check(
