@@ -71,7 +71,7 @@ try {
 
   // Resolve the real tab id of the parent page via the extension's own API.
   const parentTabId = await panel.evaluate(async (url) => {
-    const tabs = await chrome.tabs.query({});
+    const tabs = await globalThis.chrome.tabs.query({});
     return tabs.find((t) => t.url === url)?.id ?? null;
   }, `${origin}/parent`);
   check('found parent tab', parentTabId != null, `tabId=${parentTabId}`);
@@ -318,7 +318,7 @@ try {
     async ({ parentId, url }) => {
       // The launch shape Chrome produces for an external program: an opener is
       // present, `onCreatedNavigationTarget` is not. `tabs.create` reproduces both.
-      await chrome.tabs.create({ url, openerTabId: parentId, active: false });
+      await globalThis.chrome.tabs.create({ url, openerTabId: parentId, active: false });
     },
     { parentId: parentTabId, url: `${origin}/child-external` },
   );

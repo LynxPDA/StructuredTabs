@@ -84,7 +84,7 @@ const browser = await puppeteer.launch({
 
 let failures = 0;
 const check = (label, ok, detail) => {
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail !== undefined ? `  ${detail}` : ''}`);
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label}${detail === undefined ? '' : `  ${detail}`}`);
   if (!ok) failures += 1;
 };
 
