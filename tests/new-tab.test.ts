@@ -1,10 +1,9 @@
 /**
  * Opening a browser tab from inside the tree.
  *
- * The row must exist before the tab does. `tabs.onCreated` fires for every new
- * tab and files it according to `newTabPlacement`, so a row created afterwards
- * would leave two lines for one tab: one where the user asked for it, one where
- * the setting puts new tabs.
+ * The row must exist before the tab does. Otherwise a later browser event for
+ * the same tab could reach `attachNewTab` before the binding is written and add
+ * a second row for one tab.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { FakeBrowser, waitFor } from './fake-browser';
@@ -105,8 +104,9 @@ describe('opening a new tab from the tree', () => {
   });
 
   /*
-   * The reservation has to be readable by the sync pass, otherwise the tab the
-   * user just opened is filed a second time at the default spot.
+   * The reservation has to be readable by the sync pass: `attachNewTab` bows out
+   * when the tab already has a binding, so a later event cannot add a second
+   * row for the same tab.
    */
   it('does not let the tab sync add a second row for the same tab', async () => {
     await actions.openNewTabInTree({ workspaceId, parentId: null });

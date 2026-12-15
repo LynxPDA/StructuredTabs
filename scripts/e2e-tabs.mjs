@@ -236,10 +236,10 @@ try {
   /*
    * A tab opened from the tree, not from the browser's "+".
    *
-   * The row has to exist before the tab is reported, otherwise `tabs.onCreated`
-   * files the same tab again at `newTabPlacement` and the user gets two lines for
-   * one tab. The title is ours until the page supplies one: `about:blank`, or the
-   * browser's own new-tab URL, is not a name.
+   * The row has to exist before the tab is reported, otherwise a browser event
+   * for the same tab could reach `attachNewTab` before the binding and give it a
+   * second row. The title is ours until the page supplies one: `about:blank`, or
+   * the browser's own new-tab URL, is not a name.
    */
   const readTabs = () =>
     panel.evaluate(async () => {

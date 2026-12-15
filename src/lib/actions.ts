@@ -1259,12 +1259,10 @@ export async function setNodeColor(nodeId: string, color: string | undefined): P
  * So the tab is created with no URL at all — exactly what pressing "+" does — and
  * whatever the browser shows is what the row starts as.
  *
- * The row is created *before* the tab can be reported, because `tab-sync` sees
- * every new tab through `tabs.onCreated` and files it according to
- * `newTabPlacement`. Without this reservation the same tab would get a second row
- * at the default spot, and the user would find two lines for one tab. The
- * reservation is consumed by `attachNewTab`, which returns early when the tab
- * already has a binding.
+ * The row is created *before* the tab can be reported. A browser event for the
+ * same tab could otherwise reach `attachNewTab` before the binding is written and
+ * produce a second row for one tab; the reservation is consumed by
+ * `attachNewTab`, which returns early when the tab already has a binding.
  */
 export async function openNewTabInTree(input: {
   workspaceId: string;

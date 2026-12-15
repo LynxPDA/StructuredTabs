@@ -28,7 +28,7 @@ StructuredTabs keeps a tree instead. A folder can hold folders, tabs and notes t
 
 **Unsorted tabs are always in sight.** Every open tab that is not filed yet is listed at the bottom of the panel, in a strip that folds to one line: drag one into the tree to file it, drag a row out to send it back. Clicking a row switches to that tab — the setting behind the gear turns that off when filing a batch, so a click only selects. Ctrl/Cmd-click or Shift-click takes several at once, and dragging any of them files the whole batch in the order shown. A folder goes with its contents — its tabs return to Unsorted and its notes go with it. Browser and extension pages are never listed — a sidebar that lists itself is noise.
 
-**New tabs land where you expect.** The toolbar opens a browser tab exactly as the browser's own "+" would, and files it under the selected row in one step, so it never appears in the unsorted list first. The same rule places a new folder or note: inside a selected folder, beside a selected tab or note, and at the root when nothing is selected — clicking the empty area below the rows clears the selection. Links opened from a structured tab follow their opener; the workspace menu switches that to "next to it" or "leave unsorted".
+**New tabs land where you expect.** The toolbar opens a browser tab exactly as the browser's own "+" would, and files it under the selected row in one step, so it never appears in the unsorted list first. The same rule places a new folder or note: inside a selected folder, beside a selected tab or note, and at the root when nothing is selected — clicking the empty area below the rows clears the selection. Links opened from a structured tab follow their opener; the settings menu switches that to "next to it" or "leave unsorted".
 
 **Workspaces.** Independent trees — "Work", "Side project" — each with its own folders and notes.
 
@@ -38,7 +38,7 @@ StructuredTabs keeps a tree instead. A folder can hold folders, tabs and notes t
 
 **Backup and exchange.** One JSON file holds every workspace, row and note. A folder exports as an Obsidian-ready ZIP, and a folder of `.md` files imports as a new workspace. A restore validates the file first and asks before replacing anything.
 
-**English and Russian.** Follows the browser's language on first run and switches from the workspace menu.
+**English and Russian.** Follows the browser's language on first run and switches from the settings menu.
 
 ## Screens
 

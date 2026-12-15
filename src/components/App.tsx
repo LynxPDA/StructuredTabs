@@ -834,10 +834,10 @@ export function App() {
   /**
    * Opens a new browser tab and files it under the selected row.
    *
-   * The row exists before the tab does: `tabs.onCreated` fires for every new tab
-   * and would file this one again at the default spot, leaving two lines for one
-   * tab. `bindTab` runs as soon as the tab has an id, and `attachNewTab` bows out
-   * when it finds a binding already there.
+   * The row exists before the tab does so that a browser event for the same tab
+   * cannot reach `attachNewTab` before the binding and add a second row. `bindTab`
+   * runs as soon as the tab has an id, and `attachNewTab` bows out when it finds
+   * a binding already there.
    */
   const handleAddTab = useCallback(async () => {
     if (!workspaceId) return;
