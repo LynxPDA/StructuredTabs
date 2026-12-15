@@ -33,17 +33,24 @@ jobs:
       - name: Check types, tests, builds and archives
         run: npm run deploy
 
-      # Vendor bundles produce 6 known warnings; any error or warning growth fails.
+      # Six vendor warnings plus the Android notice for data_collection_permissions
+      # are expected; any error or different warning fails.
       - name: Lint Firefox manifest and bundle
         run: |
-          node -e '
-            const { execFileSync } = require("node:child_process");
+          node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            import { lintBudgetProblem } from "./scripts/release.mjs";
             const raw = execFileSync(
               "npx",
               ["web-ext", "lint", "--source-dir", ".output/firefox-mv3", "--output", "json"],
               { encoding: "utf8" }
             );
-            const { errors = 0, warnings = 0 } = JSON.parse(raw).summary ?? {};
+            const report = JSON.parse(raw);
+            const { errors = 0, warnings = 0 } = report.summary ?? {};
             console.log(`web-ext lint: ${errors} error(s), ${warnings} warning(s)`);
-            if (errors > 0 || warnings > 6) process.exit(1);
+            const problem = lintBudgetProblem(report);
+            if (problem) {
+              console.error(`web-ext lint: ${problem}`);
+              process.exit(1);
+            }
           '
