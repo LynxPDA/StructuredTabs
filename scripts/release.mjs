@@ -36,7 +36,37 @@ import { pathToFileURL } from 'node:url';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const VERSION_RE = /^(\d+)\.(\d+)\.(\d+)$/;
 const COMMIT_RE = /^([a-z]+)(?:\([^)]+\))?(!)?:\s*(.+)$/;
-const MAX_VENDOR_WARNINGS = 6;
+
+/**
+ * The `web-ext lint` warning budget: six vendor assignments inside the bundled
+ * libraries plus the formal Android notice for `data_collection_permissions`.
+ * Counted by code so an unexpected warning cannot hide under the total.
+ */
+const EXPECTED_WARNING_CODES = {
+  UNSAFE_VAR_ASSIGNMENT: 6,
+  KEY_FIREFOX_ANDROID_UNSUPPORTED_BY_MIN_VERSION: 1,
+};
+
+/**
+ * Returns a description of why a `web-ext lint` JSON report is over budget, or
+ * `null` when it matches the known warnings.
+ */
+export function lintBudgetProblem(report) {
+  const errors = report.summary?.errors ?? 0;
+  if (errors > 0) return `${errors} error(s)`;
+  const counts = new Map();
+  for (const warning of report.warnings ?? []) {
+    const code = warning.code ?? 'unknown';
+    counts.set(code, (counts.get(code) ?? 0) + 1);
+  }
+  const over = [];
+  for (const [code, count] of counts) {
+    const allowed = EXPECTED_WARNING_CODES[code] ?? 0;
+    if (count > allowed) over.push(`${code} ×${count} (allowed ${allowed})`);
+  }
+  if (over.length > 0) return `unexpected warning(s): ${over.join(', ')}`;
+  return null;
+}
 
 /** Parses a strict `MAJOR.MINOR.PATCH` string into numeric parts. */
 export function parseVersion(raw) {
@@ -245,10 +275,10 @@ function verifyWebExtLint() {
     { cwd: ROOT, encoding: 'utf8' },
   );
   const report = JSON.parse(raw);
-  const { errors = 0, warnings = 0 } = report.summary ?? {};
-  if (errors > 0 || warnings > MAX_VENDOR_WARNINGS) {
+  const problem = lintBudgetProblem(report);
+  if (problem) {
     throw new Error(
-      `web-ext lint reported ${errors} error(s) and ${warnings} warning(s) (budget: 0 errors, <= ${MAX_VENDOR_WARNINGS} vendor warnings).`,
+      `web-ext lint reported ${problem} (budget: 0 errors, 6 vendor + 1 Android warning).`,
     );
   }
 }

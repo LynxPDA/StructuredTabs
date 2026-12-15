@@ -23,3 +23,10 @@ export function resolveTargetVersion(options: {
   override?: string;
 }): { version: string; bump: string; reason: string };
 export function formatReleaseNotes(commits: CommitEntry[]): string;
+
+export interface LintReport {
+  summary?: { errors?: number; warnings?: number };
+  warnings?: Array<{ code?: string }>;
+}
+
+export function lintBudgetProblem(report: LintReport): string | null;

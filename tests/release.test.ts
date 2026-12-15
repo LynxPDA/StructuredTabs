@@ -4,6 +4,7 @@ import {
   classifyCommit,
   compareVersions,
   formatReleaseNotes,
+  lintBudgetProblem,
   parseVersion,
   resolveTargetVersion,
   suggestBump,
@@ -105,5 +106,37 @@ describe('release version math and Conventional Commit classification', () => {
     expect(notes).toContain('Features:\n- feat(tabs): open tab in tree (aaa1111)');
     expect(notes).toContain('Fixes:\n- fix(editor): resolve language (bbb2222)');
     expect(notes).toContain('Internal & docs:\n- docs: move architecture doc (ccc3333)');
+  });
+});
+
+describe('web-ext lint warning budget', () => {
+  const vendor = { code: 'UNSAFE_VAR_ASSIGNMENT' };
+  const android = { code: 'KEY_FIREFOX_ANDROID_UNSUPPORTED_BY_MIN_VERSION' };
+
+  it('accepts the six vendor warnings plus the Android notice', () => {
+    const report = {
+      summary: { errors: 0 },
+      warnings: [...Array(6).fill(vendor), android],
+    };
+    expect(lintBudgetProblem(report)).toBeNull();
+  });
+
+  it('rejects any error', () => {
+    expect(lintBudgetProblem({ summary: { errors: 1 }, warnings: [] })).toBe('1 error(s)');
+  });
+
+  it('rejects an extra vendor warning or an unknown code', () => {
+    expect(
+      lintBudgetProblem({
+        summary: { errors: 0 },
+        warnings: [...Array(7).fill(vendor), android],
+      }),
+    ).toBe('unexpected warning(s): UNSAFE_VAR_ASSIGNMENT ×7 (allowed 6)');
+    expect(
+      lintBudgetProblem({
+        summary: { errors: 0 },
+        warnings: [{ code: 'SOMETHING_NEW' }],
+      }),
+    ).toBe('unexpected warning(s): SOMETHING_NEW ×1 (allowed 0)');
   });
 });
