@@ -84,3 +84,17 @@
 - **Проверки.** `npm run check` — типы чисто, 36 файлов / 444 теста, обе сборки; `npm run deploy` — версия 0.5.3, оба архива по 624 kB, `deploy.mjs --verify` подтвердил свежесть. Отрицательная проверка: без `structured-tabs-0.5.3-chrome.zip` `--verify` завершился с кодом 1 и назвал файл (`is older than src/` и `was not produced`), после возврата архива снова прошёл. `npm run e2e` — 15 наборов, 275 проверок, 0 падений за 47.7 с; `npm run e2e:firefox` — пройдено; `npx web-ext lint --source-dir .output/firefox-mv3` — 0 ошибок, 0 уведомлений, 7 предупреждений (1 про Android и 6 вендорных `UNSAFE_VAR_ASSIGNMENT`).
 - **Скриншоты и документация.** `npm run screens` и `npm run screens -- --lang=en --out=docs/img` отработали без ошибок страницы; визуально проверены выравнивание цветных/унаследованных строк, кнопка показа вкладки, чип «Просрочено», кнопка и поповер цвета в обоих языках (поповер из 8 цветов помещается в панель 380 px, `title` у открытой кнопки снят). Обновлены `README.md`, `docs/ARCHITECTURE.md` и `AGENTS.md`; витрина `docs/img` — 7 изменённых PNG в коммите `a3a498b`.
 - **Коммиты.** `fab6ea7` `fix(tree): keep the accent stripe from shifting rows`; `546a5f3` `feat(tree): reveal the active tab in the tree or the inbox`; `9e83b17` `feat(tree): filter by overdue and accent colour`; `a3a498b` `docs: refresh the showcase screenshots from the fixed build`; закрытие плана — этим коммитом.
+
+### Страница заметки остаётся открытой при переключении вкладок
+
+Обратная связь после 0.6.0: уход с заметки на другую вкладку закрывал её страницу — возвращаться приходилось заново. Фоновый обработчик `tabs.onActivated` вызывал `closeStaleNoteTabs`: при активации любой не-заметочной вкладки он закрывал все вкладки `/editor.html` того же окна и удалял их привязки. Для заметки это было лишним: `.md`-строка и `docs` и без того переживают закрытие страницы.
+
+- Убраны `closeStaleNoteTabs`, её вызов из `tabs.onActivated` и ставшая ненужной `isEditorUrl` в `src/lib/urls.ts`; обновление `lastAccessedAt` на активации осталось.
+- Закрытие страницы вкладкой (крестиком) по-прежнему снимает только привязку: строка и текст заметки целы, клик открывает её заново.
+- Сброс черновика на `pagehide`/`beforeunload`/`visibilitychange` в `EditorPage` остался — вкладку всё ещё могут закрыть или выгрузить в любой момент.
+- Регрессия: `tests/tab-sync.test.ts` — «leaves the note page open when another tab becomes active»; `scripts/e2e-notes.mjs` проверяет, что после ухода на панель открыта та же страница и что повторный клик не открывает вторую.
+- Заодно поправлены устаревшие комментарии про `tabs.onCreated` и `newTabPlacement` (поведение «+» из 0.6.0 решено не менять), а в README настройки размещения и языка отнесены к меню настроек, где они и живут.
+
+**Метрики:** 36 файлов / 448 тестов; `npm run deploy` — оба архива 0.6.0 по 624 kB, `deploy.mjs --verify` подтвердил свежесть; e2e Chrome 15 наборов / 275 проверок / 0 падений за 47.8 с; Firefox E2E passed; `web-ext lint` 0 ошибок / 0 уведомлений / 7 предупреждений.
+
+**Коммиты:** `17d039e` `fix(tabs): keep note pages open when switching tabs`; `89c49fd` `docs: describe new-tab filing as it now works`; `744206e` `style: clear lint findings in the touched e2e scripts`; запись в плане — этим коммитом.
