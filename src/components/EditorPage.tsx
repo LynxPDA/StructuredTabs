@@ -52,6 +52,15 @@ export function EditorPage({ docId }: EditorPageProps) {
   const [draft, setDraft] = useState('');
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [title, setTitle] = useState('');
+  /**
+   * True once the document's text has been copied into `draft`.
+   *
+   * The editor must not mount against the empty initial draft: the note then
+   * arrives from IndexedDB in an effect, `setContent` replaces the whole document
+   * and maps the selection to the end of the inserted range — the caret landed
+   * at the bottom of a long note even with `autofocus: 'start'`.
+   */
+  const [draftReady, setDraftReady] = useState(false);
   const loadedId = useRef<string | null>(null);
   /** Latest text, readable from the unload handlers without re-subscribing. */
   const draftRef = useRef('');
@@ -85,6 +94,7 @@ export function EditorPage({ docId }: EditorPageProps) {
     setDraft(content);
     draftRef.current = content;
     setTitle(doc.title);
+    setDraftReady(true);
   }, [doc]);
 
   useEffect(() => {
@@ -254,19 +264,19 @@ export function EditorPage({ docId }: EditorPageProps) {
       </header>
 
       <div className="editor-page__body">
-        {mode === 'wysiwyg' && (
+        {draftReady && mode === 'wysiwyg' && (
           <div className="editor-page__pane">
             <WysiwygEditor value={draft} onChange={handleChange} autoFocus />
           </div>
         )}
-        {(mode === 'markdown' || mode === 'split') && (
+        {draftReady && (mode === 'markdown' || mode === 'split') && (
           <div className="editor-page__pane">
             <div className="editor-page__surface">
               <MarkdownEditor value={draft} onChange={handleChange} autoFocus />
             </div>
           </div>
         )}
-        {mode === 'split' && (
+        {draftReady && mode === 'split' && (
           <div className="editor-page__pane">
             <MarkdownView
               content={draft}

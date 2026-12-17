@@ -44,8 +44,23 @@ try {
   await panel.waitForSelector('.toolbar', { timeout: 20000 });
   await new Promise((r) => setTimeout(r, 1000));
 
+  /**
+   * A note long enough to scroll and ending in a link.
+   *
+   * Sixty paragraphs push the bottom well past the editor viewport, so a caret
+   * placed at the end (the old `autofocus: 'end'`) is visible as `scrollTop > 0`
+   * and a caret in the last paragraph. The final line is a markdown link, which
+   * both the visual editor and the split preview have to render.
+   */
+  const longNote =
+    '# Заметка\n\n- [x] готово\n- [ ] не готово\n\n' +
+    Array.from({ length: 60 }, (_, index) => `Абзац ${index + 1}: ${'текст '.repeat(18)}`).join(
+      '\n\n',
+    ) +
+    '\n\n[Ссылка на пример](https://example.com/)';
+
   // Seed a folder with one note directly in IndexedDB.
-  await panel.evaluate(async () => {
+  await panel.evaluate(async (noteContent) => {
     const open = () =>
       new Promise((res, rej) => {
         const req = indexedDB.open('structuredtabs');
@@ -91,12 +106,12 @@ try {
         id: 'doc-1',
         workspaceId: ws.id,
         title: 'Заметка.md',
-        content: '# Заметка\n\n- [x] готово\n- [ ] не готово\n',
+        content: noteContent,
         updatedAt: now,
       }),
     );
     db.close();
-  });
+  }, longNote);
 
   await panel.reload({ waitUntil: 'networkidle2' });
   await panel.waitForSelector('.tree-row', { timeout: 20000 });
@@ -159,6 +174,67 @@ try {
 
     const title = await editorPage.title();
     check('the page title is the note title', title.startsWith('Заметка'), title);
+
+    // --- the visual editor opens at the start of a long note ---
+    const opening = await editorPage.evaluate(() => {
+      const scroll = document.querySelector('.wysiwyg__scroll');
+      const selection = window.getSelection();
+      const anchor = selection?.anchorNode;
+      return {
+        scrollTop: scroll?.scrollTop ?? -1,
+        scrollHeight: scroll?.scrollHeight ?? 0,
+        clientHeight: scroll?.clientHeight ?? 0,
+        anchorText: (anchor?.textContent ?? '').slice(0, 24),
+      };
+    });
+    check(
+      'the long note really scrolls',
+      opening.scrollHeight > opening.clientHeight + 200,
+      JSON.stringify(opening),
+    );
+    check(
+      'the visual editor opens scrolled to the top',
+      opening.scrollTop === 0,
+      `scrollTop=${opening.scrollTop}`,
+    );
+    check(
+      'the caret starts at the top of the note',
+      opening.anchorText.startsWith('Заметка'),
+      JSON.stringify(opening.anchorText),
+    );
+
+    // --- switching Markdown -> Visual lands at the start again ---
+    const buttons = await editorPage.evaluate(() =>
+      [...document.querySelectorAll('.editor-page__bar .btn')].map((button) => button.textContent?.trim() ?? ''),
+    );
+    await editorPage.evaluate(() => {
+      const markdown = [...document.querySelectorAll('.editor-page__bar .btn')].find(
+        (button) => button.textContent?.trim() === 'Markdown',
+      );
+      markdown?.click();
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    await editorPage.evaluate(() => {
+      const visual = [...document.querySelectorAll('.editor-page__bar .btn')].find(
+        (button) => button.textContent?.trim() === 'Визуальный',
+      );
+      visual?.click();
+    });
+    await new Promise((r) => setTimeout(r, 800));
+    const switched = await editorPage.evaluate(() => {
+      const scroll = document.querySelector('.wysiwyg__scroll');
+      const selection = window.getSelection();
+      const anchor = selection?.anchorNode;
+      return {
+        scrollTop: scroll?.scrollTop ?? -1,
+        anchorText: (anchor?.textContent ?? '').slice(0, 24),
+      };
+    });
+    check(
+      'Markdown -> Visual lands at the start again',
+      switched.scrollTop === 0 && switched.anchorText.startsWith('Заметка'),
+      JSON.stringify({ ...switched, buttons }),
+    );
 
     const rendered = await editorPage.$$eval('.editor-page', (els) =>
       els.map((e) => e.textContent ?? '').join(' '),

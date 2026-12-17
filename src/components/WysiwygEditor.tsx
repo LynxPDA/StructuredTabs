@@ -218,7 +218,7 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
     extensions,
     content: value,
     contentType: 'markdown',
-    autofocus: autoFocus ? 'end' : false,
+    autofocus: autoFocus ? 'start' : false,
     editorProps: {
       attributes: {
         class: 'wysiwyg__surface',
@@ -238,14 +238,22 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
     },
   });
 
+  /** The last `value` seen by the sync effect; the mount value is already loaded. */
+  const syncedValue = useRef(value);
+
   /**
    * Adopt an outside edit (switching modes, a checkbox in the preview).
    *
    * Comparing against the current markdown first is what stops the loop where
-   * every `onUpdate` feeds back into `setContent`.
+   * every `onUpdate` feeds back into `setContent`. The initial value is skipped:
+   * the editor was built from it, and the markdown serialiser trims a trailing
+   * newline, so a round-trip comparison would otherwise replace the whole
+   * document on mount and move the caret to its end.
    */
   useEffect(() => {
     if (!editor || externalChange.current) return;
+    if (value === syncedValue.current) return;
+    syncedValue.current = value;
     const current = editor.getMarkdown();
     if (current === value) return;
     editor.commands.setContent(value, { emitUpdate: false, contentType: 'markdown' });

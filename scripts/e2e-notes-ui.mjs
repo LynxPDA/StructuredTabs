@@ -466,9 +466,15 @@ try {
    * outside a table and the command menu inside one, so clicking it after the
    * column test opens the menu, not the picker — which is the behaviour that made
    * the menu look unreachable in the first place.
+   *
+   * The target is the note's own paragraph, not any `<p>`: the editor opens at
+   * the start of the note, so the table inserted above it sits first in the
+   * document and its cells hold paragraphs too.
    */
   await page.evaluate(() => {
-    const paragraph = document.querySelector('.wysiwyg__surface p');
+    const paragraph = [...document.querySelectorAll('.wysiwyg__surface p')].find(
+      (node) => !node.closest('table'),
+    );
     const box = paragraph.getBoundingClientRect();
     paragraph.dispatchEvent(
       new MouseEvent('mousedown', {
@@ -480,7 +486,9 @@ try {
   });
   await page.mouse.click(
     ...(await page.evaluate(() => {
-      const paragraph = document.querySelector('.wysiwyg__surface p');
+      const paragraph = [...document.querySelectorAll('.wysiwyg__surface p')].find(
+        (node) => !node.closest('table'),
+      );
       const box = paragraph.getBoundingClientRect();
       return [box.x + 2, box.y + box.height / 2];
     })),
