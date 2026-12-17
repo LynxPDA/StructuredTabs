@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { Icon } from './Icon';
+import { ContextMenu } from './ContextMenu';
 import { NodePropsDrawer } from './NodePropsDrawer';
 import { TaskBadge } from './Badges';
 import { useDropState, dropPositionFor, asDragSource, type DragSource } from '@/lib/dnd';
@@ -91,6 +92,8 @@ export interface TreeRowProps {
   onDeleteSelected?: () => void;
   /** Detaches an attached folder from its query, with the panel's own question. */
   onDetachJira?: (node: TreeNode) => void;
+  /** Copies a tab row's address and reports the outcome through the panel's notice. */
+  onCopyLink: (url: string) => void;
 }
 
 function Favicon({ node, isActive }: { node: TreeNode; isActive: boolean }) {
@@ -165,6 +168,7 @@ export function TreeRow(props: TreeRowProps) {
     dragNodeIds,
     onDeleteSelected,
     onDetachJira,
+    onCopyLink,
   } = props;
 
   const rowRef = useRef<HTMLDivElement>(null);
@@ -188,6 +192,7 @@ export function TreeRow(props: TreeRowProps) {
   const [draft, setDraft] = useState(node.customTitle ?? node.title);
   const [hovered, setHovered] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number; url: string } | null>(null);
   const paletteRef = useRef<HTMLDivElement>(null);
   const accentRef = useRef<HTMLButtonElement>(null);
   const drop = useDropState();
@@ -501,6 +506,20 @@ export function TreeRow(props: TreeRowProps) {
           cancelOpen();
           setDraft(node.customTitle ?? node.title);
           setEditing(true);
+        }}
+        onContextMenu={(event) => {
+          /*
+           * Only a tab row with a real address gets the custom menu: folders and
+           * notes have nothing to copy, and an empty address would put an empty
+           * string on the clipboard. During a rename the field keeps the native
+           * menu so its own copy and paste still work.
+           */
+          if (editing || node.type !== 'tab' || !node.url) return;
+          if ((event.target as HTMLElement).closest('input')) return;
+          event.preventDefault();
+          cancelOpen();
+          setPaletteOpen(false);
+          setMenuAt({ x: event.clientX, y: event.clientY, url: node.url });
         }}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
@@ -908,6 +927,22 @@ export function TreeRow(props: TreeRowProps) {
       {/* In `document.body`: the scrolling tree clipped a palette opened on a row
           near its lower edge. */}
       {palette && createPortal(palette, document.body)}
+
+      {menuAt && (
+        <ContextMenu
+          x={menuAt.x}
+          y={menuAt.y}
+          items={[
+            {
+              id: 'copy-link',
+              label: t('common.copyLink'),
+              icon: 'copy',
+              onSelect: () => onCopyLink(menuAt.url),
+            },
+          ]}
+          onClose={() => setMenuAt(null)}
+        />
+      )}
     </div>
   );
 }

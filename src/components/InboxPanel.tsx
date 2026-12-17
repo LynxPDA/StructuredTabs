@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { draggable, dropTargetForElements } from '@atlaskit/pragmatic-drag-and-drop/element/adapter';
 import { browser } from 'wxt/browser';
 import { Icon } from './Icon';
+import { ContextMenu } from './ContextMenu';
 import { asDragSource, type DragSource } from '@/lib/dnd';
 import { t } from '@/lib/i18n';
 import { applySelection, type SelectionState } from '@/lib/useData';
@@ -26,6 +27,8 @@ export interface InboxPanelProps {
   /** A one-shot request to scroll to and focus one Inbox row. */
   revealRequest: RevealRequest | null;
   onRevealDone: (token: number) => void;
+  /** Copies an Inbox row's address and reports the outcome through the panel's notice. */
+  onCopyLink: (url: string) => void;
 }
 
 /** An empty selection; a fresh set is created so callers never share one. */
@@ -60,6 +63,7 @@ interface InboxRowProps {
   clickActivates: boolean;
   onSelect: (tab: LiveTab, modifiers?: { additive?: boolean; range?: boolean }) => void;
   onActivate: (tab: LiveTab) => void;
+  onCopyLink: (url: string) => void;
 }
 
 function InboxRow({
@@ -70,10 +74,12 @@ function InboxRow({
   clickActivates,
   onSelect,
   onActivate,
+  onCopyLink,
 }: InboxRowProps) {
   const ref = useRef<HTMLButtonElement>(null);
   const [dragging, setDragging] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number; url: string } | null>(null);
 
   // A tab that first showed a placeholder and later a real icon must not stay
   // stuck on the globe it fell back to.
@@ -97,43 +103,66 @@ function InboxRow({
   }, [dragTabIds, tab.id, tab.title, tab.url]);
 
   return (
-    <button
-      ref={ref}
-      type="button"
-      className={`inbox-row${isActive ? ' is-active' : ''}${
-        isSelected ? ' is-selected' : ''
-      }${dragging ? ' is-dragging' : ''}`}
-      aria-pressed={isSelected}
-      data-tab-id={tab.id}
-      onClick={(event) => {
-        /*
-         * A modified click only paints the selection. It must not activate the
-         * tab: picking five tabs to file would otherwise drag the user through
-         * five pages, and the panel is a list to choose from, not a switcher.
-         */
-        if (event.ctrlKey || event.metaKey || event.shiftKey) {
-          onSelect(tab, { additive: event.ctrlKey || event.metaKey, range: event.shiftKey });
-          return;
-        }
-        onSelect(tab);
-        if (clickActivates) onActivate(tab);
-      }}
-      title={tab.url}
-    >
-      {tab.favIconUrl && !failed ? (
-        <img
-          src={tab.favIconUrl}
-          alt=""
-          width={13}
-          height={13}
-          className="row-favicon"
-          onError={() => setFailed(true)}
+    <>
+      <button
+        ref={ref}
+        type="button"
+        className={`inbox-row${isActive ? ' is-active' : ''}${
+          isSelected ? ' is-selected' : ''
+        }${dragging ? ' is-dragging' : ''}`}
+        aria-pressed={isSelected}
+        data-tab-id={tab.id}
+        onClick={(event) => {
+          /*
+           * A modified click only paints the selection. It must not activate the
+           * tab: picking five tabs to file would otherwise drag the user through
+           * five pages, and the panel is a list to choose from, not a switcher.
+           */
+          if (event.ctrlKey || event.metaKey || event.shiftKey) {
+            onSelect(tab, { additive: event.ctrlKey || event.metaKey, range: event.shiftKey });
+            return;
+          }
+          onSelect(tab);
+          if (clickActivates) onActivate(tab);
+        }}
+        onContextMenu={(event) => {
+          // A right click is about the address, not about selection or activation.
+          if (!tab.url) return;
+          event.preventDefault();
+          setMenuAt({ x: event.clientX, y: event.clientY, url: tab.url });
+        }}
+        title={tab.url}
+      >
+        {tab.favIconUrl && !failed ? (
+          <img
+            src={tab.favIconUrl}
+            alt=""
+            width={13}
+            height={13}
+            className="row-favicon"
+            onError={() => setFailed(true)}
+          />
+        ) : (
+          <Icon name="globe" size={11} className="row-favicon--missing" />
+        )}
+        <span className="inbox-row__title">{tab.title}</span>
+      </button>
+      {menuAt && (
+        <ContextMenu
+          x={menuAt.x}
+          y={menuAt.y}
+          items={[
+            {
+              id: 'copy-link',
+              label: t('common.copyLink'),
+              icon: 'copy',
+              onSelect: () => onCopyLink(menuAt.url),
+            },
+          ]}
+          onClose={() => setMenuAt(null)}
         />
-      ) : (
-        <Icon name="globe" size={11} className="row-favicon--missing" />
       )}
-      <span className="inbox-row__title">{tab.title}</span>
-    </button>
+    </>
   );
 }
 
@@ -151,6 +180,7 @@ export function InboxPanel({
   onSendToInbox,
   revealRequest,
   onRevealDone,
+  onCopyLink,
 }: InboxPanelProps) {
   const unbound = useMemo(
     () => tabs.filter((tab) => !boundTabIds.has(tab.id)),
@@ -283,6 +313,7 @@ export function InboxPanel({
                 clickActivates={clickActivates}
                 onSelect={handleSelect}
                 onActivate={activate}
+                onCopyLink={onCopyLink}
               />
             ))
           )}

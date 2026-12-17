@@ -76,6 +76,7 @@ import type { JiraFolderConfig } from '@/lib/types';
 import { canPinActiveTab, canRevealActiveTab, type RevealActiveTab } from '@/lib/types';
 import type { NodeStatus, Settings, TreeNode, Workspace } from '@/lib/types';
 import { resolveActiveTabTarget, type RevealRequest } from '@/lib/locate';
+import { copyText } from '@/lib/clipboard';
 
 /** Hands bytes to the browser as a download without touching host permissions. */
 function downloadBytes(data: Uint8Array, fileName: string, type = 'application/zip'): void {
@@ -161,6 +162,15 @@ export function App() {
    */
   const [renameId, setRenameId] = useState<string | null>(null);
   const notify = useCallback((text: string) => setNotice(text), []);
+  /** Copies an address and confirms the outcome in the shared notice. */
+  const handleCopyLink = useCallback(
+    (url: string) => {
+      void copyText(url).then((ok) => {
+        notify(ok ? t('common.linkCopied') : t('common.linkCopyFailed'));
+      });
+    },
+    [notify],
+  );
   const [selection, setSelection] = useState<SelectionState>({ ids: new Set(), anchor: null });
   const selectOnly = useCallback(
     (id: string | null) =>
@@ -1154,6 +1164,7 @@ export function App() {
           onRefreshJira={handleRefreshJira}
           onConfigureJira={handleConfigureJira}
           onDetachJira={(node) => void handleDetachJira(node.id)}
+          onCopyLink={handleCopyLink}
           syncingJiraIds={syncingJiraIds}
           revealRequest={revealRequest}
           onRevealDone={finishReveal}
@@ -1167,6 +1178,7 @@ export function App() {
           clickActivates={settings.inboxClickActivates !== false}
           onToggleOpen={() => void patchSettings({ inboxOpen: !settings.inboxOpen })}
           onSendToInbox={(nodeIds) => void handleSendToInbox(nodeIds)}
+          onCopyLink={handleCopyLink}
           revealRequest={revealRequest}
           onRevealDone={finishReveal}
         />

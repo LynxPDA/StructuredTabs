@@ -15,6 +15,7 @@
     "dev": "wxt",
     "e2e": "node scripts/e2e-all.mjs",
     "e2e:calendar": "node scripts/e2e-calendar.mjs",
+    "e2e:copy-link": "node scripts/e2e-copy-link.mjs",
     "e2e:filters": "node scripts/e2e-filters.mjs",
     "e2e:firefox": "node scripts/e2e-firefox.mjs",
     "e2e:inbox": "node scripts/e2e-inbox.mjs",

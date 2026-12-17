@@ -27,6 +27,9 @@ const en = {
   'common.untitled': 'Untitled',
   'common.expand': 'Expand',
   'common.collapse': 'Collapse',
+  'common.copyLink': 'Copy link',
+  'common.linkCopied': 'Link copied',
+  'common.linkCopyFailed': 'Could not copy the link',
 
   'accent.slate': 'Grey',
   'accent.red': 'Red',
@@ -341,6 +344,9 @@ const ru: Record<TranslationKey, string> = {
   'common.untitled': 'Без названия',
   'common.expand': 'Развернуть',
   'common.collapse': 'Свернуть',
+  'common.copyLink': 'Скопировать ссылку',
+  'common.linkCopied': 'Ссылка скопирована',
+  'common.linkCopyFailed': 'Не удалось скопировать ссылку',
 
   'accent.slate': 'Серый',
   'accent.red': 'Красный',

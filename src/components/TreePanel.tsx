@@ -65,6 +65,8 @@ export interface TreePanelProps {
   onConfigureJira: (node: TreeNode) => void;
   /** Detaches an attached folder, with the panel's own question. */
   onDetachJira: (node: TreeNode) => void;
+  /** Copies a tab row's address and reports the outcome through the panel's notice. */
+  onCopyLink: (url: string) => void;
   /** Folder ids whose Jira refresh is running right now. */
   syncingJiraIds: ReadonlySet<string>;
   /** Wakes every sleeping tab of a branch; folders only. */
@@ -267,6 +269,7 @@ export function TreePanel(props: TreePanelProps) {
     onRefreshJira,
     onConfigureJira,
     onDetachJira,
+    onCopyLink,
     syncingJiraIds,
     onMoveNode,
     onAdoptTab,
@@ -639,6 +642,7 @@ export function TreePanel(props: TreePanelProps) {
         onRefreshJira={onRefreshJira}
         onConfigureJira={onConfigureJira}
         onDetachJira={onDetachJira}
+        onCopyLink={onCopyLink}
         isJiraSyncing={syncingJiraIds.has(node.id)}
         onNavigate={handleNavigate}
         onClearSelection={onClearSelection}

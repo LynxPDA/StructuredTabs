@@ -1329,6 +1329,13 @@ button {
   justify-content: center;
 }
 
+/* A right-click menu is placed at the pointer with fixed coordinates, so it
+   escapes the scrolling tree and sits above the colour and calendar popovers. */
+.menu.row-menu {
+  position: fixed;
+  z-index: 90;
+}
+
 .menu__item-text {
   flex: 1 1 auto;
   min-width: 0;

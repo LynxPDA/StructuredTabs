@@ -603,13 +603,14 @@ try {
   check('background context exists', Boolean(eventPage?.hasBackground), JSON.stringify(eventPage));
 
   /**
-   * The editor fixes of iteration 15, measured in Firefox: a long note opens at
-   * the top, and a Ctrl+click on a link opens a new tab while a plain click
-   * stays inside the text.
+   * The three fixes of iteration 15, measured in Firefox: a long note opens at
+   * the top, a Ctrl+click on a link opens a new tab while a plain click stays
+   * inside the text, and the tree's right-click menu hands the address to the
+   * clipboard API.
    *
-   * The note is seeded directly in IndexedDB, because the content context
-   * cannot navigate to `moz-extension://` pages and the panel is already open
-   * as a tab.
+   * The note and the tab are seeded directly in IndexedDB, because the content
+   * context cannot navigate to `moz-extension://` pages and the panel is already
+   * open as a tab.
    */
   await driverServer.request('POST', `/session/${driverServer.sessionId}/moz/context`, {
     context: 'content',
@@ -663,6 +664,74 @@ try {
   `);
   await new Promise((resolve) => setTimeout(resolve, 2500));
   await driverServer.waitFor('.tree-row[data-node-id="node-ff-tab"]', 15000);
+
+  // --- right-click copy link in the tree ---
+  await driverServer.execute(`
+    window.__ffCalls = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text) => { window.__ffCalls.push(text); } },
+    });
+    const row = document.querySelector('.tree-row[data-node-id="node-ff-tab"] .row-title');
+    row.scrollIntoView({ block: 'center' });
+    const box = row.getBoundingClientRect();
+    window.__ffPoint = { x: Math.round(box.x + 20), y: Math.round(box.y + box.height / 2) };
+    return true;
+  `);
+  const ffPoint = await driverServer.execute(`return window.__ffPoint;`);
+  await driverServer.request('POST', `/session/${driverServer.sessionId}/actions`, {
+    actions: [{
+      type: 'pointer',
+      id: 'mouse',
+      parameters: { pointerType: 'mouse' },
+      actions: [
+        { type: 'pointerMove', duration: 0, x: ffPoint.x, y: ffPoint.y },
+        { type: 'pointerDown', button: 2 },
+        { type: 'pointerUp', button: 2 },
+      ],
+    }],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  const ffMenu = await driverServer.execute(`
+    const menu = document.querySelector('.row-menu');
+    return menu ? { text: menu.textContent ?? '', role: menu.getAttribute('role') } : null;
+  `);
+  check(
+    'Firefox: a right click on a tab row opens the copy menu',
+    ffMenu?.role === 'menu' && ffMenu.text.includes('Copy link'),
+    JSON.stringify(ffMenu),
+  );
+  await driverServer.execute(`document.querySelector('.row-menu .menu__item')?.click(); return true;`);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  const ffCopied = await driverServer.execute(`
+    return {
+      calls: window.__ffCalls ?? null,
+      notice: document.querySelector('.notice__text')?.textContent ?? null,
+      menu: Boolean(document.querySelector('.row-menu')),
+    };
+  `);
+  check(
+    'Firefox: the menu copies the address and confirms it',
+    ffCopied.calls?.length === 1 &&
+      ffCopied.calls[0] === 'https://example.com/' &&
+      ffCopied.notice === 'Link copied' &&
+      ffCopied.menu === false,
+    JSON.stringify(ffCopied),
+  );
+  const ffFolder = await driverServer.execute(`
+    const row = document.querySelector('.tree-row[data-node-id="node-ff-doc"]');
+    if (!row) return null;
+    const event = new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: 20, clientY: 20,
+    });
+    row.dispatchEvent(event);
+    return { prevented: event.defaultPrevented, menu: Boolean(document.querySelector('.row-menu')) };
+  `);
+  check(
+    'Firefox: a note row keeps the native menu',
+    ffFolder?.prevented === false && ffFolder?.menu === false,
+    JSON.stringify(ffFolder),
+  );
 
   // --- the editor opens at the start and follows a Ctrl+click ---
   await driverServer.request('POST', `/session/${driverServer.sessionId}/moz/context`, {
