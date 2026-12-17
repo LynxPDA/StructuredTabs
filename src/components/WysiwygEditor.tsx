@@ -12,10 +12,13 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
+import type { EditorView } from '@tiptap/pm/view';
+import { isAllowedUri } from '@tiptap/extension-link';
 import StarterKit from '@tiptap/starter-kit';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import Link from '@tiptap/extension-link';
+import { browser } from 'wxt/browser';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { Markdown } from '@tiptap/markdown';
 import type { Editor } from '@tiptap/react';
@@ -31,6 +34,55 @@ export interface WysiwygEditorProps {
   placeholder?: string;
   autoFocus?: boolean;
 }
+
+/**
+ * Opens the link under a Ctrl/Cmd-click in a new tab.
+ *
+ * Variant B: a plain click is left to ProseMirror so the caret lands in the
+ * link and its text can be edited without a modifier; the modifier is what
+ * opens the page. The handler lives at module level so the editor options keep
+ * their identity: `@tiptap/react` compares them by reference and a fresh
+ * `editorProps` on every render makes it call `view.setProps` and
+ * `updateState`, which would reset the selection.
+ */
+function handleLinkClick(view: EditorView, pos: number, event: MouseEvent): boolean {
+  if (event.button !== 0) return false;
+  if (!event.ctrlKey && !event.metaKey) return false;
+  let href = '';
+  const linkMark = view.state.doc
+    .resolve(pos)
+    .marks()
+    .find((mark) => mark.type.name === 'link');
+  if (linkMark) {
+    href = typeof linkMark.attrs.href === 'string' ? linkMark.attrs.href : '';
+  }
+  if (!href) {
+    // The link may sit in a leaf the mark does not cover; fall back to the
+    // anchor element under the pointer, but only inside this editor.
+    const target = event.target as HTMLElement | null;
+    const anchor = target?.closest?.('a[href]');
+    if (anchor && view.dom.contains(anchor)) href = anchor.getAttribute('href') ?? '';
+  }
+  if (!href || !isAllowedUri(href)) return false;
+  /*
+   * Chromium throws synchronously on a URL it rejects, before a promise even
+   * exists, so the call needs a try as well as a catch. The click still counts
+   * as handled: leaving it to ProseMirror would move the caret after the link.
+   */
+  try {
+    void browser.tabs.create({ url: href }).catch(() => undefined);
+  } catch {
+    // The browser refused the address; the note itself is untouched.
+  }
+  event.preventDefault();
+  return true;
+}
+
+/** Stable for the editor's lifetime: see `handleLinkClick`. */
+const EDITOR_PROPS = {
+  attributes: { class: 'wysiwyg__surface' },
+  handleClick: handleLinkClick,
+};
 
 /** Toolbar buttons, grouped so the bar stays readable at panel width. */
 const GROUPS: ReadonlyArray<
@@ -178,6 +230,9 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
   const [dropActive, setDropActive] = useState(false);
   /** Open link popover, seeded with the address already under the cursor. */
   const [linkDraft, setLinkDraft] = useState<string | null>(null);
+  const linkInputRef = useRef<HTMLInputElement>(null);
+  /** Wrapper the table right-click handler is bound to without an inline JSX prop. */
+  const contentRef = useRef<HTMLDivElement>(null);
   /** Open table size picker, before a table exists. */
   const [tablePicker, setTablePicker] = useState(false);
   /** Open table menu, while the cursor is inside a table. */
@@ -219,12 +274,7 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
     content: value,
     contentType: 'markdown',
     autofocus: autoFocus ? 'start' : false,
-    editorProps: {
-      attributes: {
-        class: 'wysiwyg__surface',
-        ...(placeholder ? { 'data-placeholder': placeholder } : {}),
-      },
-    },
+    editorProps: EDITOR_PROPS,
     onUpdate: ({ editor: instance }) => {
       // The change came from typing, not from the parent pushing a new value.
       // The flag is cleared in `finally`: an `onChange` that throws would
@@ -240,6 +290,45 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
 
   /** The last `value` seen by the sync effect; the mount value is already loaded. */
   const syncedValue = useRef(value);
+
+  useEffect(() => {
+    if (linkDraft === null) return;
+    linkInputRef.current?.focus();
+  }, [linkDraft]);
+
+  /*
+   * The placeholder is an editor attribute, so it is set on the live view when
+   * the prop changes. Putting it into `editorProps` instead made the options
+   * differ from the previous render whenever the prop toggled, and
+   * `@tiptap/react` then called `setOptions` with a new `view.setProps`.
+   */
+  useEffect(() => {
+    if (!editor) return;
+    const element = editor.view.dom;
+    if (placeholder) element.setAttribute('data-placeholder', placeholder);
+    else element.removeAttribute('data-placeholder');
+  }, [editor, placeholder]);
+
+  /*
+   * Right click inside a table opens the same menu as the toolbar button.
+   * Pressing the insert button a second time was the only way in, which is not
+   * something a user discovers; the context menu is where they look. Bound in
+   * an effect rather than as a JSX prop so the wrapper stays a plain container.
+   */
+  useEffect(() => {
+    const element = contentRef.current;
+    if (!element) return;
+    const onContextMenu = (event: MouseEvent) => {
+      if (!editor.isActive('table')) return;
+      event.preventDefault();
+      setTablePicker(false);
+      // Anchor to the point under the pointer, so the menu opens there
+      // rather than jumping to a toolbar button far away.
+      setTableMenu({ anchor: event.target as HTMLElement });
+    };
+    element.addEventListener('contextmenu', onContextMenu);
+    return () => element.removeEventListener('contextmenu', onContextMenu);
+  }, [editor]);
 
   /**
    * Adopt an outside edit (switching modes, a checkbox in the preview).
@@ -431,14 +520,17 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
             event.preventDefault();
             const url = linkDraft.trim();
             // An empty address is how a link is removed, not a no-op.
-            if (!url) editor.chain().focus().extendMarkRange('link').unsetLink().run();
-            else editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
+            if (url) {
+              editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
+            } else {
+              editor.chain().focus().extendMarkRange('link').unsetLink().run();
+            }
             setLinkDraft(null);
           }}
         >
           <input
+            ref={linkInputRef}
             className="props-input"
-            autoFocus
             value={linkDraft}
             placeholder="https://"
             onChange={(event) => setLinkDraft(event.target.value)}
@@ -459,22 +551,7 @@ export function WysiwygEditor({ value, onChange, placeholder, autoFocus }: Wysiw
         </form>
       )}
       <div className="wysiwyg__scroll">
-        {/*
-          Right click inside a table opens the same menu as the toolbar button.
-          Pressing the insert button a second time was the only way in, which is
-          not something a user discovers; the context menu is where they look.
-        */}
-        <div
-          className="wysiwyg__content"
-          onContextMenu={(event) => {
-            if (!editor.isActive('table')) return;
-            event.preventDefault();
-            setTablePicker(false);
-            // Anchor to the point under the pointer, so the menu opens there
-            // rather than jumping to a toolbar button far away.
-            setTableMenu({ anchor: event.target as HTMLElement });
-          }}
-        >
+        <div ref={contentRef} className="wysiwyg__content">
           <EditorContent editor={editor} />
         </div>
       </div>

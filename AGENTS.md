@@ -238,6 +238,9 @@ Workflow `.github/workflows/release.yml` проверяет, что тег со�
 - Страница заметки — отдельный документ и разрешает язык сама из `settings.language`; `navigator.language` у неё свой.
 - Чекбоксы: индекс по порядку `.task-checkbox` в DOM, `readOnly` не шлёт `change` — нужен `onClick`.
 - Синтетический `blur` не доходит до React: в e2e нужен настоящий `input.blur()`.
+- **Визуальный редактор открывается в начале заметки.** `autofocus: 'start'`, а не `'end'`; `EditorPage` не монтирует редактор, пока текст не пришёл из базы (поздний `setContent` уводит каретку в конец). В `WysiwygEditor` синхронизация пропускает первое сравнение: сериализатор срезает конечный перевод строки, и `setContent` на монтировании снова увёл бы каретку.
+- **Ссылки в редакторе — вариант Б**: обычный клик правит текст ссылки (ProseMirror сам ставит каретку), Ctrl/Cmd+клик открывает новую вкладку через `browser.tabs.create`. `editorProps` и `handleClick` держать на уровне модуля: `@tiptap/react` сравнивает опции по ссылке, новый объект вызывает `setOptions` → `view.setProps` + `updateState` и сбрасывает выделение. Встроенный `openOnClick` TipTap не различает модификаторы, не включать.
+- Ссылки предпросмотра (`MarkdownView`) — `a` с `target="_blank"` и `rel="noopener noreferrer"`, иначе клик уводит страницу редактора. Служебный `node` из react-markdown в DOM не прокидывать (и в `input` тоже).
 
 ### Jira и разрешения
 

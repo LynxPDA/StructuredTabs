@@ -236,6 +236,126 @@ try {
       JSON.stringify({ ...switched, buttons }),
     );
 
+    // --- links: pointer cursor, plain click edits, Ctrl+click opens ---
+    const linkInfo = await editorPage.evaluate(() => {
+      const link = document.querySelector('.wysiwyg__surface a');
+      if (!link) return null;
+      link.scrollIntoView({ block: 'center' });
+      const box = link.getBoundingClientRect();
+      return {
+        href: link.getAttribute('href'),
+        cursor: getComputedStyle(link).cursor,
+        x: box.x + 12,
+        y: box.y + box.height / 2,
+      };
+    });
+    check('the visual editor renders the link', linkInfo != null, JSON.stringify(linkInfo));
+    check(
+      'the link shows a pointer cursor',
+      linkInfo?.cursor === 'pointer',
+      JSON.stringify(linkInfo),
+    );
+    if (linkInfo) {
+      const openExamplePages = async () =>
+        (await browser.pages()).filter((page) => page.url().startsWith('https://example.com/')).length;
+      const pagesBefore = await openExamplePages();
+      await editorPage.mouse.click(linkInfo.x, linkInfo.y);
+      await new Promise((r) => setTimeout(r, 600));
+      const plain = await editorPage.evaluate(() => {
+        const selection = window.getSelection();
+        const anchor = selection?.anchorNode;
+        const element = anchor?.nodeType === 3 ? anchor.parentElement : anchor;
+        return {
+          anchorText: (anchor?.textContent ?? '').slice(0, 24),
+          anchorTag: element?.tagName ?? null,
+          offset: selection?.anchorOffset ?? -1,
+          scrollTop: document.querySelector('.wysiwyg__scroll')?.scrollTop ?? -1,
+        };
+      });
+      check(
+        'a plain click puts the caret in the link text and opens nothing',
+        plain.anchorText.includes('Ссылка') && plain.anchorTag === 'A' && (await openExamplePages()) === pagesBefore,
+        JSON.stringify({ ...plain, pages: await openExamplePages(), before: pagesBefore }),
+      );
+
+      // Ctrl+click follows the link in a new tab without moving the caret.
+      const caretBeforeCtrl = plain.offset;
+      await editorPage.keyboard.down('Control');
+      await editorPage.mouse.click(linkInfo.x, linkInfo.y);
+      await editorPage.keyboard.up('Control');
+      await new Promise((r) => setTimeout(r, 1000));
+      const pagesAfterCtrl = await browser.pages();
+      const opened = pagesAfterCtrl.filter((page) => page.url().startsWith('https://example.com/'));
+      const caretAfterCtrl = await editorPage.evaluate(() => {
+        const selection = window.getSelection();
+        return {
+          text: (selection?.anchorNode?.textContent ?? '').slice(0, 24),
+          offset: selection?.anchorOffset ?? -1,
+        };
+      });
+      check(
+        'Ctrl+click opens the link in a new tab',
+        opened.length === pagesBefore + 1,
+        JSON.stringify({ before: pagesBefore, after: opened.length, urls: pagesAfterCtrl.map((page) => page.url()) }),
+      );
+      check(
+        'Ctrl+click leaves the caret where it was',
+        caretAfterCtrl.text.includes('Ссылка') && caretAfterCtrl.offset === caretBeforeCtrl,
+        JSON.stringify({ before: caretBeforeCtrl, after: caretAfterCtrl }),
+      );
+    }
+
+    // --- split preview links open in a new tab and keep the editor ---
+    await editorPage.evaluate(() => {
+      const split = [...document.querySelectorAll('.editor-page__bar .btn')].find(
+        (button) => button.textContent?.trim() === 'Сплит',
+      );
+      split?.click();
+    });
+    await new Promise((r) => setTimeout(r, 800));
+    const previewLink = await editorPage.evaluate(() => {
+      const link = document.querySelector('.md-preview a');
+      if (!link) return null;
+      link.scrollIntoView({ block: 'center' });
+      const box = link.getBoundingClientRect();
+      return {
+        href: link.getAttribute('href'),
+        target: link.getAttribute('target'),
+        rel: link.getAttribute('rel'),
+        x: box.x + box.width / 2,
+        y: box.y + box.height / 2,
+      };
+    });
+    check(
+      'the preview link opens in a new tab',
+      previewLink != null &&
+        previewLink.target === '_blank' &&
+        (previewLink.rel ?? '').includes('noopener') &&
+        (previewLink.rel ?? '').includes('noreferrer'),
+      JSON.stringify(previewLink),
+    );
+    if (previewLink) {
+      const pagesBefore = (await browser.pages()).filter((page) => page.url().startsWith('https://example.com/')).length;
+      const editorUrl = editorPage.url();
+      await editorPage.mouse.click(previewLink.x, previewLink.y);
+      await new Promise((r) => setTimeout(r, 1000));
+      const pagesAfter = await browser.pages();
+      const opened = pagesAfter.filter((page) => page.url().startsWith('https://example.com/')).length;
+      check(
+        'a preview click opens a new tab and leaves the editor page',
+        opened === pagesBefore + 1 && editorPage.url() === editorUrl && !editorPage.isClosed(),
+        JSON.stringify({ editorUrl, now: editorPage.url(), before: pagesBefore, after: opened }),
+      );
+    }
+    // Back to the visual editor for the checkbox flow below.
+    await editorPage.evaluate(() => {
+      const visual = [...document.querySelectorAll('.editor-page__bar .btn')].find(
+        (button) => button.textContent?.trim() === 'Визуальный',
+      );
+      visual?.click();
+    });
+    await new Promise((r) => setTimeout(r, 700));
+
     const rendered = await editorPage.$$eval('.editor-page', (els) =>
       els.map((e) => e.textContent ?? '').join(' '),
     );

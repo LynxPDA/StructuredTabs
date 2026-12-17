@@ -602,6 +602,213 @@ try {
   `, [ADDON_ID]);
   check('background context exists', Boolean(eventPage?.hasBackground), JSON.stringify(eventPage));
 
+  /**
+   * The editor fixes of iteration 15, measured in Firefox: a long note opens at
+   * the top, and a Ctrl+click on a link opens a new tab while a plain click
+   * stays inside the text.
+   *
+   * The note is seeded directly in IndexedDB, because the content context
+   * cannot navigate to `moz-extension://` pages and the panel is already open
+   * as a tab.
+   */
+  await driverServer.request('POST', `/session/${driverServer.sessionId}/moz/context`, {
+    context: 'content',
+  });
+  await focusPanel();
+  await driverServer.executeAsync(`
+    const open = () => new Promise((resolve, reject) => {
+      const request = indexedDB.open('structuredtabs');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const database = await open();
+    await new Promise((resolve, reject) => {
+      const tx = database.transaction(
+        ['workspaces', 'nodes', 'docs', 'meta', 'bindings'], 'readwrite',
+      );
+      for (const store of ['workspaces', 'nodes', 'docs', 'meta', 'bindings']) {
+        tx.objectStore(store).clear();
+      }
+      const now = Date.now();
+      tx.objectStore('workspaces').put({
+        id: 'ws-ff', name: 'FF', icon: '', order: 'a0', createdAt: now, updatedAt: now,
+      });
+      const content = Array.from(
+        { length: 60 },
+        (_, index) => 'Абзац ' + (index + 1) + ': ' + 'текст '.repeat(18),
+      ).join('\\n\\n') + '\\n\\n[Ссылка на пример](https://example.com/)';
+      tx.objectStore('docs').put({
+        id: 'doc-ff', workspaceId: 'ws-ff', title: 'Проба.md', content, updatedAt: now,
+      });
+      tx.objectStore('nodes').put({
+        id: 'node-ff-doc', workspaceId: 'ws-ff', parentId: null, type: 'doc',
+        docId: 'doc-ff', order: 'a0', title: 'Проба.md', collapsed: false,
+        createdAt: now, updatedAt: now,
+      });
+      tx.objectStore('nodes').put({
+        id: 'node-ff-tab', workspaceId: 'ws-ff', parentId: null, type: 'tab',
+        order: 'a1', title: 'Example', url: 'https://example.com/', tabState: 'saved',
+        collapsed: false, createdAt: now, updatedAt: now,
+      });
+      tx.objectStore('meta').put({
+        key: 'settings',
+        value: { activeWorkspaceId: 'ws-ff', inboxOpen: true, language: 'en' },
+      });
+      tx.oncomplete = () => resolve(undefined);
+      tx.onerror = () => reject(tx.error);
+    });
+    database.close();
+    window.location.reload();
+    done(true);
+  `);
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  await driverServer.waitFor('.tree-row[data-node-id="node-ff-tab"]', 15000);
+
+  // --- the editor opens at the start and follows a Ctrl+click ---
+  await driverServer.request('POST', `/session/${driverServer.sessionId}/moz/context`, {
+    context: 'chrome',
+  });
+  await driverServer.execute(`
+    const policy = WebExtensionPolicy.getByID(arguments[0]);
+    const url = 'moz-extension://' + policy.mozExtensionHostname + '/editor.html?docId=doc-ff';
+    const win = Services.wm.getMostRecentWindow('navigator:browser');
+    win.openTrustedLinkIn(url, 'tab');
+    return url;
+  `, [ADDON_ID]);
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  await driverServer.request('POST', `/session/${driverServer.sessionId}/moz/context`, {
+    context: 'content',
+  });
+  const editorHandle = await (async () => {
+    const handles = await driverServer.request('GET', `/session/${driverServer.sessionId}/window/handles`);
+    for (const handle of handles) {
+      await driverServer.request('POST', `/session/${driverServer.sessionId}/window`, { handle });
+      const url = await driverServer.request('GET', `/session/${driverServer.sessionId}/url`);
+      if (String(url).includes('/editor.html')) return handle;
+    }
+    return null;
+  })();
+  check('Firefox: the editor page opened', Boolean(editorHandle), String(editorHandle));
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  const ffEditor = await driverServer.execute(`
+    const scroll = document.querySelector('.wysiwyg__scroll');
+    const selection = window.getSelection();
+    const link = document.querySelector('.wysiwyg__surface a');
+    return {
+      scrollTop: scroll?.scrollTop ?? -1,
+      scrollHeight: scroll?.scrollHeight ?? 0,
+      clientHeight: scroll?.clientHeight ?? 0,
+      anchor: (selection?.anchorNode?.textContent ?? '').slice(0, 24),
+      cursor: link ? getComputedStyle(link).cursor : null,
+    };
+  `);
+  check(
+    'Firefox: the visual editor opens scrolled to the top',
+    ffEditor.scrollHeight > ffEditor.clientHeight + 200 && ffEditor.scrollTop === 0,
+    JSON.stringify(ffEditor),
+  );
+  check(
+    'Firefox: the caret starts at the top of the note',
+    String(ffEditor.anchor).startsWith('Абзац 1'),
+    JSON.stringify(ffEditor.anchor),
+  );
+  check(
+    'Firefox: a link shows the pointer cursor',
+    ffEditor.cursor === 'pointer',
+    String(ffEditor.cursor),
+  );
+  const ffLink = await driverServer.execute(`
+    const link = document.querySelector('.wysiwyg__surface a');
+    link.scrollIntoView({ block: 'center' });
+    const box = link.getBoundingClientRect();
+    return { x: Math.round(box.x + 12), y: Math.round(box.y + box.height / 2) };
+  `);
+  // A plain click places the caret in the link text and opens no tab.
+  await driverServer.request('POST', `/session/${driverServer.sessionId}/actions`, {
+    actions: [{
+      type: 'pointer',
+      id: 'mouse',
+      parameters: { pointerType: 'mouse' },
+      actions: [
+        { type: 'pointerMove', duration: 0, x: ffLink.x, y: ffLink.y },
+        { type: 'pointerDown', button: 0 },
+        { type: 'pointerUp', button: 0 },
+      ],
+    }],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  const ffPlain = await driverServer.execute(`
+    const selection = window.getSelection();
+    const anchor = selection?.anchorNode;
+    const element = anchor?.nodeType === 3 ? anchor.parentElement : anchor;
+    return {
+      text: (anchor?.textContent ?? '').slice(0, 24),
+      tag: element?.tagName ?? null,
+      offset: selection?.anchorOffset ?? -1,
+    };
+  `);
+  check(
+    'Firefox: a plain click puts the caret in the link text',
+    String(ffPlain.text).includes('Ссылка') && ffPlain.tag === 'A',
+    JSON.stringify(ffPlain),
+  );
+  // WebDriver drops a held modifier when the key source and the pointer source
+  // are separate, so the Control key is released after its own pause and the
+  // click is sent while the key source still holds it down.
+  await driverServer.request('POST', `/session/${driverServer.sessionId}/actions`, {
+    actions: [{
+      type: 'key',
+      id: 'keyboard',
+      parameters: { pointerType: 'mouse' },
+      actions: [
+        { type: 'keyDown', value: '\uE009' },
+        { type: 'pause', duration: 50 },
+        { type: 'pause', duration: 50 },
+        { type: 'pause', duration: 50 },
+        { type: 'keyUp', value: '\uE009' },
+      ],
+    }, {
+      type: 'pointer',
+      id: 'mouse',
+      parameters: { pointerType: 'mouse' },
+      actions: [
+        { type: 'pointerMove', duration: 0, x: ffLink.x, y: ffLink.y },
+        { type: 'pointerDown', button: 0 },
+        { type: 'pointerUp', button: 0 },
+      ],
+    }],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  await driverServer.request('POST', `/session/${driverServer.sessionId}/moz/context`, {
+    context: 'chrome',
+  });
+  const ffTabs = await driverServer.execute(`
+    const win = Services.wm.getMostRecentWindow('navigator:browser');
+    return win.gBrowser.tabs.map((tab) => tab.linkedBrowser?.currentURI?.spec ?? '');
+  `);
+  check(
+    'Firefox: Ctrl+click opens the link in a new tab',
+    ffTabs.filter((url) => url === 'https://example.com/').length === 1,
+    JSON.stringify(ffTabs),
+  );
+  await driverServer.request('POST', `/session/${driverServer.sessionId}/moz/context`, {
+    context: 'content',
+  });
+  await driverServer.request('POST', `/session/${driverServer.sessionId}/window`, {
+    handle: editorHandle,
+  });
+  const ffAfterCtrl = await driverServer.execute(`
+    const selection = window.getSelection();
+    return {
+      text: (selection?.anchorNode?.textContent ?? '').slice(0, 24),
+      offset: selection?.anchorOffset ?? -1,
+    };
+  `);
+  check(
+    'Firefox: Ctrl+click leaves the caret where it was',
+    String(ffAfterCtrl.text).includes('Ссылка') && ffAfterCtrl.offset === ffPlain.offset,
+    JSON.stringify({ before: ffPlain.offset, after: ffAfterCtrl }),
+  );
 
   console.log(
     failures === 0

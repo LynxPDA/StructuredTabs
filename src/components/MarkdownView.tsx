@@ -31,8 +31,17 @@ export function taskLineNumbers(content: string): number[] {
  */
 export function MarkdownView({ content, onToggleTask, className }: MarkdownViewProps) {
   const components: Components = {
+    /*
+     * A link in the preview opens a new tab instead of navigating the editor
+     * page away: the note page is where the work is, and following the link in
+     * place lost the editor tab. `react-markdown` first runs `href` through its
+     * URL filter, so the sanitised address is what reaches the anchor.
+     */
+    a({ node: _node, ...rest }) {
+      return <a {...rest} target="_blank" rel="noopener noreferrer" />;
+    },
     input(props) {
-      const { type, checked, ...rest } = props as { type?: string; checked?: boolean };
+      const { type, checked, node: _node, ...rest } = props;
       if (type !== 'checkbox') return <input type={type} checked={checked} readOnly {...rest} />;
       if (!onToggleTask) {
         return <input type="checkbox" checked={Boolean(checked)} readOnly />;

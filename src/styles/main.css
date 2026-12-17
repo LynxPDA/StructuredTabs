@@ -3045,6 +3045,7 @@ button {
 .wysiwyg__surface a {
   color: var(--accent);
   text-decoration: none;
+  cursor: pointer;
 }
 
 .wysiwyg__surface a:hover {
